@@ -1,4 +1,4 @@
-//! Test infrastructure: tolerance comparison, convolutions as compute definitions, golden files, ONNX test-case loading, ptxas checks, op-family case generators, running lowered graphs, random graph generation and shrinking, and tensorized products.
+//! Test infrastructure: tolerance comparison, convolutions as compute definitions, golden files, ONNX test-case loading, ptxas checks, op-family case generators, the target models' checks, running lowered graphs, random graph generation and shrinking, and tensorized products.
 
 pub mod compare;
 pub mod convolution;
@@ -7,6 +7,7 @@ pub mod families;
 pub mod generate;
 pub mod golden;
 pub mod lowered;
+pub mod models;
 pub mod onnx_tests;
 pub mod pipelined;
 pub mod ptxas;

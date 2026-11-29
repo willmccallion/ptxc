@@ -1,11 +1,11 @@
-//! Input sets and cached ONNX Runtime references.
+//! Input sets and cached ONNX Runtime and PyTorch references.
 
 use ptxc_core::Dim;
 use ptxc_testkit::compare::{Tolerance, compare};
-use ptxc_testkit::data::{DataError, workspace_root};
+use ptxc_testkit::data::{DataError, Export, Precision, workspace_root};
 use ptxc_testkit::reference::{
-    ImageSource, InputSet, ReferenceError, Seed, input_set_id, inputs, ort_reference,
-    ort_reference_under,
+    ImageSource, InputSet, ReferenceError, Seed, Tool, input_set_id, inputs, reference,
+    reference_under,
 };
 use std::path::{Path, PathBuf};
 
@@ -39,8 +39,16 @@ fn input_sets_read_in_input_order() {
 
 #[test]
 fn input_sets_are_named_and_made_as_the_baselines_cli_does() {
-    let images = InputSet::Images { source: ImageSource::ImageNetV2, count: Dim::new(16) };
-    let validation = InputSet::Images { source: ImageSource::ImageNet, count: Dim::new(8) };
+    let images = InputSet::Images {
+        source: ImageSource::ImageNetV2,
+        count: Dim::new(16),
+        precision: Precision::F32,
+    };
+    let validation = InputSet::Images {
+        source: ImageSource::ImageNet,
+        count: Dim::new(8),
+        precision: Precision::F16,
+    };
     let random = InputSet::Random {
         model: "gpt2",
         batch: Dim::new(2),
@@ -52,8 +60,8 @@ fn input_sets_are_named_and_made_as_the_baselines_cli_does() {
 
     assert_eq!(images.name(), "imagenetv2-16");
     assert_eq!(images.command(), command("images --source imagenetv2 --count 16"));
-    assert_eq!(validation.name(), "imagenet-val-8");
-    assert_eq!(validation.command(), command("images --source imagenet --count 8"));
+    assert_eq!(validation.name(), "imagenet-val-8-f16");
+    assert_eq!(validation.command(), command("images --source imagenet --count 8 --dtype f16"));
     assert_eq!(random.name(), "gpt2-batch2-sequence64-seed7");
     assert_eq!(random.command(), command("random --model gpt2 --batch 2 --sequence 64 --seed 7"));
 }
@@ -77,7 +85,9 @@ fn the_reference_is_read_from_its_tool_directory() {
     let _bytes: u64 =
         std::fs::copy(fixture().join("input_1.pb"), tool.join("output_0.pb")).unwrap();
 
-    let outputs = ort_reference_under(&temp.path().join("reference"), &model, &fixture()).unwrap();
+    let outputs =
+        reference_under(&temp.path().join("reference"), Tool::OnnxRuntime, &model, &fixture())
+            .unwrap();
 
     let [output] = outputs.as_slice() else { panic!("{} outputs", outputs.len()) };
     assert_eq!(compare(output, &inputs(&fixture()).unwrap()[1], Tolerance::Exact), Ok(()));
@@ -88,7 +98,8 @@ fn a_missing_reference_names_the_command_that_caches_it() {
     let temp = tempfile::tempdir().unwrap();
     let (model, _) = cached_model(temp.path());
 
-    let error = ort_reference_under(&temp.path().join("reference"), &model, &fixture());
+    let error =
+        reference_under(&temp.path().join("reference"), Tool::OnnxRuntime, &model, &fixture());
 
     let Err(ReferenceError::Missing(DataError::NotFetched { fetch, .. })) = error else {
         panic!("{error:?}")
@@ -105,7 +116,8 @@ fn several_cached_versions_are_ambiguous() {
         std::fs::create_dir_all(directory.join(version)).unwrap();
     }
 
-    let error = ort_reference_under(&temp.path().join("reference"), &model, &fixture());
+    let error =
+        reference_under(&temp.path().join("reference"), Tool::OnnxRuntime, &model, &fixture());
 
     let Err(ReferenceError::Ambiguous { mut found, .. }) = error else { panic!("{error:?}") };
     found.sort();
@@ -133,7 +145,8 @@ fn a_reference_directory_without_an_ort_version_is_missing() {
     let (model, directory) = cached_model(temp.path());
     std::fs::create_dir_all(directory.join("torch-2.14.1")).unwrap();
 
-    let error = ort_reference_under(&temp.path().join("reference"), &model, &fixture());
+    let error =
+        reference_under(&temp.path().join("reference"), Tool::OnnxRuntime, &model, &fixture());
 
     assert!(
         matches!(error, Err(ReferenceError::Missing(DataError::NotFetched { .. }))),
@@ -146,11 +159,82 @@ fn the_workspace_reference_is_looked_up_under_data_reference() {
     let temp = tempfile::tempdir().unwrap();
     let (model, _) = cached_model(temp.path());
 
-    let error = ort_reference(&model, &fixture());
+    let error = reference(Tool::OnnxRuntime, &model, &fixture());
 
     let Err(ReferenceError::Missing(DataError::NotFetched { path, .. })) = error else {
         panic!("{error:?}")
     };
     let expected = workspace_root().unwrap().join("data/reference").join(MODEL_SHA256);
     assert!(path.starts_with(&expected), "{}", path.display());
+}
+
+const RESNET50_F16: Export = Export { model: "resnet50", precision: Precision::F16 };
+
+/// `tool`'s directory `version`, cached for `model` on the fixture under
+/// `directory`, holding the fixture's second input as its one output.
+fn cache_output(directory: &Path, version: &str) {
+    let tool = directory.join(version);
+    std::fs::create_dir_all(&tool).unwrap();
+    let _bytes: u64 =
+        std::fs::copy(fixture().join("input_1.pb"), tool.join("output_0.pb")).unwrap();
+}
+
+#[test]
+fn each_tool_reads_only_its_own_cached_outputs() {
+    let temp = tempfile::tempdir().unwrap();
+    let (model, directory) = cached_model(temp.path());
+    let root = temp.path().join("reference");
+    cache_output(&directory, "torch-2.14.1+cu130");
+
+    let pytorch = reference_under(&root, Tool::PyTorch(RESNET50_F16), &model, &fixture());
+    let onnx_runtime = reference_under(&root, Tool::OnnxRuntime, &model, &fixture());
+
+    assert_eq!(pytorch.unwrap().len(), 1);
+    assert!(matches!(onnx_runtime, Err(ReferenceError::Missing(_))), "{onnx_runtime:?}");
+}
+
+#[test]
+fn a_missing_pytorch_reference_names_the_export_it_runs() {
+    let temp = tempfile::tempdir().unwrap();
+    let (model, _) = cached_model(temp.path());
+
+    let error = reference_under(
+        &temp.path().join("reference"),
+        Tool::PyTorch(RESNET50_F16),
+        &model,
+        &fixture(),
+    );
+
+    let Err(ReferenceError::Missing(DataError::NotFetched { path, fetch })) = error else {
+        panic!("{error:?}")
+    };
+    assert!(path.ends_with("torch-<version>"), "{}", path.display());
+    let expected = format!(
+        "uv run --project baselines ptxc-baselines reference --tool torch --model resnet50-f16 \
+         --inputs {}",
+        fixture().display()
+    );
+    assert_eq!(fetch, expected);
+}
+
+#[test]
+fn an_input_set_binds_the_symbolic_dims_its_models_take() {
+    let images = InputSet::Images {
+        source: ImageSource::ImageNetV2,
+        count: Dim::new(16),
+        precision: Precision::F16,
+    };
+    let random = InputSet::Random {
+        model: "bert-base",
+        batch: Dim::new(2),
+        sequence: Dim::new(64),
+        seed: Seed::new(0),
+    };
+
+    let image_dims = images.import_options().symbolic_dims;
+    let random_dims = random.import_options().symbolic_dims;
+
+    assert_eq!(image_dims.len(), 1);
+    assert_eq!(image_dims["batch"], Dim::new(16));
+    assert_eq!((random_dims["batch"], random_dims["sequence"]), (Dim::new(2), Dim::new(64)));
 }

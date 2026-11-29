@@ -11,7 +11,7 @@ use crate::ui;
 use anyhow::Context;
 use ptxc_graph::Graph;
 use ptxc_onnx::{ImportOptions, import_model};
-use ptxc_testkit::reference::{ReferenceError, inputs, ort_reference_under, reference_root};
+use ptxc_testkit::reference::{ReferenceError, Tool, inputs, reference_root, reference_under};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -107,7 +107,7 @@ fn check_case(
     tally: &mut Tally,
 ) -> anyhow::Result<()> {
     let (model, input_set) = (directory.join(MODEL), directory.join(INPUTS));
-    let expected = match ort_reference_under(references, &model, &input_set) {
+    let expected = match reference_under(references, Tool::OnnxRuntime, &model, &input_set) {
         Ok(outputs) => outputs,
         Err(ReferenceError::Missing(_)) => {
             tally.unreferenced += 1;

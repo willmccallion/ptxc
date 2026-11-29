@@ -1,6 +1,6 @@
 //! Finding the workspace and its data.
 
-use ptxc_testkit::data::{DataError, onnx_node_tests, workspace_root};
+use ptxc_testkit::data::{DataError, Export, Precision, onnx_node_tests, workspace_root};
 use std::path::Path;
 
 #[test]
@@ -29,12 +29,25 @@ fn the_node_tests_live_under_the_pinned_tag() {
 }
 
 #[test]
-fn a_missing_model_names_the_command_that_exports_it() {
-    let Err(DataError::NotFetched { path, fetch }) = ptxc_testkit::data::model("no-such-model")
-    else {
-        panic!()
-    };
+fn a_missing_model_names_the_command_that_exports_it_in_its_precision() {
+    for (precision, directory, option) in [
+        (Precision::F32, "no-such-model", ""),
+        (Precision::F16, "no-such-model-f16", " --dtype f16"),
+    ] {
+        let export = Export { model: "no-such-model", precision };
 
-    assert!(path.ends_with("data/models/no-such-model/model.onnx"));
-    assert_eq!(fetch, "uv run --project baselines ptxc-baselines export --model no-such-model");
+        let Err(DataError::NotFetched { path, fetch }) = ptxc_testkit::data::model(export) else {
+            panic!()
+        };
+
+        assert!(
+            path.ends_with(format!("data/models/{directory}/model.onnx")),
+            "{}",
+            path.display()
+        );
+        let expected = format!(
+            "uv run --project baselines ptxc-baselines export --model no-such-model{option}"
+        );
+        assert_eq!(fetch, expected);
+    }
 }

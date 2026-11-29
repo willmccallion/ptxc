@@ -1,0 +1,66 @@
+//! The target models' accuracy checks.
+
+use ptxc_core::{ElementCount, HostTensor};
+use ptxc_testkit::compare::OutputsMismatch;
+use ptxc_testkit::data::{DataError, Export, Precision};
+use ptxc_testkit::models::{
+    BERT_BASE, BERT_BASE_F16, MLP, ModelCheck, RESNET50, RESNET50_F16, RESNET50_UNFOLDED,
+};
+use ptxc_testkit::reference::{ReferenceError, Tool};
+
+#[test]
+fn f16_checks_read_pytorch_s_outputs_for_their_own_export() {
+    for (f16, f32) in [(&RESNET50_F16, &RESNET50), (&BERT_BASE_F16, &BERT_BASE)] {
+        assert_eq!(f16.export, Export { model: f32.export.model, precision: Precision::F16 });
+        assert_eq!(f16.tool, Tool::PyTorch(f16.export));
+        assert_eq!(f16.longest_reduction, f32.longest_reduction);
+    }
+}
+
+#[test]
+fn resnet50_s_longest_reduction_is_a_3x3_convolution_over_512_channels() {
+    assert_eq!(RESNET50.longest_reduction, ElementCount::new(4608));
+}
+
+#[test]
+fn the_unfolded_resnet50_is_its_own_export_on_resnet50_s_images() {
+    assert_eq!(RESNET50_UNFOLDED.export.name(), "resnet50-unfolded");
+    assert_eq!(RESNET50_UNFOLDED.inputs, RESNET50.inputs);
+}
+
+#[test]
+fn resnet50_in_f16_runs_on_the_f32_model_s_images_rounded_to_f16() {
+    assert_eq!(RESNET50.inputs.name(), "imagenetv2-16");
+    assert_eq!(RESNET50_F16.inputs.name(), "imagenetv2-16-f16");
+}
+
+#[test]
+fn bert_base_in_f16_runs_on_the_f32_model_s_token_ids() {
+    assert_eq!(BERT_BASE_F16.inputs, BERT_BASE.inputs);
+}
+
+#[test]
+fn a_missing_export_fails_with_the_command_that_makes_it() {
+    let check =
+        ModelCheck { export: Export { model: "no-such-model", precision: Precision::F16 }, ..MLP };
+
+    let error = check.reference_run();
+
+    let Err(ReferenceError::Missing(DataError::NotFetched { fetch, .. })) = error else {
+        panic!("{error:?}")
+    };
+    assert_eq!(fetch, check.export.command());
+}
+
+#[test]
+fn outputs_are_held_to_their_type_s_tolerance_widened_by_the_longest_reduction() {
+    let expected = [HostTensor::vector(vec![1.0_f32].into())];
+    let actual = [HostTensor::vector(vec![1.0005_f32].into())];
+    let check = |length| ModelCheck { longest_reduction: ElementCount::new(length), ..MLP };
+
+    let unwidened = check(1).compare(&actual, &expected);
+    let widened = check(100).compare(&actual, &expected);
+
+    assert!(matches!(unwidened, Err(OutputsMismatch::Output { .. })), "{unwidened:?}");
+    assert_eq!(widened, Ok(()));
+}

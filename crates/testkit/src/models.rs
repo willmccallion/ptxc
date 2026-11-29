@@ -1,0 +1,132 @@
+//! The target models' accuracy checks: which export of each model runs on
+//! which input set, whose outputs it must match there, and how closely
+//! (TESTING.md).
+
+use crate::compare::{OutputsMismatch, Tolerance, compare_outputs};
+use crate::data::{DataError, Export, Precision, model};
+use crate::reference::{ImageSource, InputSet, ReferenceError, Seed, Tool, inputs, reference};
+use ptxc_core::{Dim, ElementCount, HostTensor};
+use std::path::PathBuf;
+
+/// A target model's export, the input set it is checked on, the tool whose
+/// outputs it must match there, and its longest reduction, which widens the
+/// tolerance by its square root.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ModelCheck {
+    /// The export.
+    pub export: Export,
+    /// The input set.
+    pub inputs: InputSet,
+    /// The tool.
+    pub tool: Tool,
+    /// The most terms any of the model's sums adds.
+    pub longest_reduction: ElementCount,
+}
+
+/// An input set and a tool's outputs on it.
+#[derive(Clone, Debug)]
+pub struct ReferenceRun {
+    /// The input set's tensors, in input order.
+    pub inputs: Vec<HostTensor>,
+    /// The tool's outputs, in output order.
+    pub outputs: Vec<HostTensor>,
+}
+
+impl ModelCheck {
+    /// The export's ONNX file, which must exist.
+    pub fn model(&self) -> Result<PathBuf, DataError> {
+        model(self.export)
+    }
+
+    /// The input set, and the tool's cached outputs on it.
+    pub fn reference_run(&self) -> Result<ReferenceRun, ReferenceError> {
+        let model = self.model()?;
+        let directory = self.inputs.directory()?;
+        let outputs = reference(self.tool, &model, &directory)?;
+        Ok(ReferenceRun { inputs: inputs(&directory)?, outputs })
+    }
+
+    /// Compares `actual`, the model's outputs on the input set, with
+    /// `expected`, the tool's, each within the tolerance of its element type
+    /// widened for the longest reduction.
+    pub fn compare(
+        &self,
+        actual: &[HostTensor],
+        expected: &[HostTensor],
+    ) -> Result<(), OutputsMismatch> {
+        compare_outputs(actual, expected, |dtype| {
+            Tolerance::for_dtype(dtype).for_reduction(self.longest_reduction)
+        })
+    }
+}
+
+const SEQUENCE: Dim = Dim::new(128);
+
+const fn random(model: &'static str, batch: u64) -> InputSet {
+    InputSet::Random { model, batch: Dim::new(batch), sequence: SEQUENCE, seed: Seed::new(0) }
+}
+
+const fn f32_export(model: &'static str) -> Export {
+    Export { model, precision: Precision::F32 }
+}
+
+const fn images(precision: Precision) -> InputSet {
+    InputSet::Images { source: ImageSource::ImageNetV2, count: Dim::new(16), precision }
+}
+
+/// The three-layer MLP, against ONNX Runtime.
+pub const MLP: ModelCheck = ModelCheck {
+    export: f32_export("mlp"),
+    inputs: random("mlp", 4),
+    tool: Tool::OnnxRuntime,
+    longest_reduction: ElementCount::new(784),
+};
+
+/// ResNet-50 on 16 ImageNetV2 images, against ONNX Runtime.
+pub const RESNET50: ModelCheck = ModelCheck {
+    export: f32_export("resnet50"),
+    inputs: images(Precision::F32),
+    tool: Tool::OnnxRuntime,
+    longest_reduction: ElementCount::new(3 * 3 * 512),
+};
+
+/// ResNet-50 exported with its batch normalisations, which the standard
+/// passes fold into its convolutions.
+pub const RESNET50_UNFOLDED: ModelCheck =
+    ModelCheck { export: f32_export("resnet50-unfolded"), ..RESNET50 };
+
+const RESNET50_F16_EXPORT: Export = Export { model: "resnet50", precision: Precision::F16 };
+
+/// ResNet-50 in f16 on the same images rounded to f16, against PyTorch
+/// running the halved module on the GPU.
+pub const RESNET50_F16: ModelCheck = ModelCheck {
+    export: RESNET50_F16_EXPORT,
+    inputs: images(Precision::F16),
+    tool: Tool::PyTorch(RESNET50_F16_EXPORT),
+    ..RESNET50
+};
+
+/// BERT-base on random token ids, against ONNX Runtime.
+pub const BERT_BASE: ModelCheck = ModelCheck {
+    export: f32_export("bert-base"),
+    inputs: random("bert-base", 1),
+    tool: Tool::OnnxRuntime,
+    longest_reduction: ElementCount::new(3072),
+};
+
+const BERT_BASE_F16_EXPORT: Export = Export { model: "bert-base", precision: Precision::F16 };
+
+/// BERT-base in f16 on the f32 model's token ids, against PyTorch.
+pub const BERT_BASE_F16: ModelCheck = ModelCheck {
+    export: BERT_BASE_F16_EXPORT,
+    tool: Tool::PyTorch(BERT_BASE_F16_EXPORT),
+    ..BERT_BASE
+};
+
+/// GPT-2 on random token ids, against ONNX Runtime.
+pub const GPT2: ModelCheck = ModelCheck {
+    export: f32_export("gpt2"),
+    inputs: random("gpt2", 1),
+    tool: Tool::OnnxRuntime,
+    longest_reduction: ElementCount::new(3072),
+};
