@@ -16,6 +16,9 @@ OPSET = 21
 BERT = ("google-bert/bert-base-uncased", "86b5e0934494bd15c9632b12f734a8a67f723594")
 GPT2 = ("openai-community/gpt2", "607a30d783dfa663caf39e06633721c8d4cfcd7e")
 
+#: The element types a model is exported in, by the name `export` takes.
+DTYPES = {"f32": torch.float32, "f16": torch.float16}
+
 #: The example sizes the exporter traces with; the dims stay symbolic. Both
 #: are above 1, which torch.export would specialise the dim to.
 EXAMPLE_BATCH = 2
@@ -142,6 +145,39 @@ MODELS: dict[str, Callable[[], Export]] = {
     "bert-base": bert_base,
     "gpt2": gpt2,
 }
+
+
+def in_dtype(spec: Export, dtype: str) -> Export:
+    """`spec` with its parameters, buffers and float inputs in `dtype`, so
+    the exported graph computes in it throughout, as `module.half()` does."""
+    target = DTYPES[dtype]
+    inputs = tuple(t.to(target) if t.is_floating_point() else t for t in spec.inputs)
+    return dataclasses.replace(spec, module=spec.module.to(target), inputs=inputs)
+
+
+def dtype_suffixed(name: str, dtype: str) -> str:
+    """`name` for a model or input set in `dtype`: as it is in f32, suffixed
+    with the dtype otherwise, such as `resnet50-f16`."""
+    return name if dtype == "f32" else f"{name}-{dtype}"
+
+
+def target_of(name: str) -> tuple[str, str] | None:
+    """The target model and dtype an exported model's `name` stands for."""
+    for dtype in DTYPES:
+        model = name.removesuffix(f"-{dtype}")
+        if model in MODELS and dtype_suffixed(model, dtype) == name:
+            return model, dtype
+    return None
+
+
+def exported(name: str) -> Export:
+    """What the exported model `name` was exported from, such as ResNet-50
+    in f16 for `resnet50-f16`."""
+    target = target_of(name)
+    if target is None:
+        raise ValueError(f"{name!r} names no target model in any of {sorted(DTYPES)}")
+    model, dtype = target
+    return in_dtype(MODELS[model](), dtype)
 
 
 def export(spec: Export, path: Path) -> None:

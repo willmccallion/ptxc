@@ -13,6 +13,9 @@ from onnx import numpy_helper
 #: The file each set's description is written to.
 DESCRIPTION = "input_set.json"
 
+#: Each export dtype's NumPy type, for the float inputs of a set made for it.
+NUMPY_DTYPES = {"f32": np.float32, "f16": np.float16}
+
 
 def input_file(directory: Path, index: int) -> Path:
     return directory / f"input_{index}.pb"
