@@ -1,9 +1,10 @@
 //! Input sets and the reference outputs `ptxc-baselines` caches for them,
 //! keyed by model, input set and tool version (TESTING.md).
 
-use crate::data::{DataError, baselines_command, workspace_root};
+use crate::data::{DataError, Export, Precision, baselines_command, workspace_root};
 use crate::onnx_tests::{LoadError, tensors};
 use ptxc_core::{Dim, HostTensor};
+use ptxc_onnx::ImportOptions;
 use sha2::{Digest, Sha256};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -43,6 +44,8 @@ pub enum InputSet {
         source: ImageSource,
         /// How many, which is the batch size.
         count: Dim,
+        /// The precision of the model they are made for.
+        precision: Precision,
     },
     /// Seeded random inputs that are valid for a target model.
     Random {
@@ -61,11 +64,12 @@ impl InputSet {
     /// The set's directory name, as `ptxc-baselines` writes it.
     pub fn name(&self) -> String {
         match self {
-            Self::Images { source: ImageSource::ImageNetV2, count } => {
-                format!("imagenetv2-{}", count.get())
-            }
-            Self::Images { source: ImageSource::ImageNet, count } => {
-                format!("imagenet-val-{}", count.get())
+            Self::Images { source, count, precision } => {
+                let prefix = match source {
+                    ImageSource::ImageNetV2 => "imagenetv2",
+                    ImageSource::ImageNet => "imagenet-val",
+                };
+                precision.suffixed(&format!("{prefix}-{}", count.get()))
             }
             Self::Random { model, batch, sequence, seed } => format!(
                 "{model}-batch{}-sequence{}-seed{}",
@@ -79,12 +83,16 @@ impl InputSet {
     /// The command that makes the set.
     pub fn command(&self) -> String {
         match self {
-            Self::Images { source, count } => {
+            Self::Images { source, count, precision } => {
                 let source = match source {
                     ImageSource::ImageNetV2 => "imagenetv2",
                     ImageSource::ImageNet => "imagenet",
                 };
-                baselines_command(&format!("images --source {source} --count {}", count.get()))
+                baselines_command(&format!(
+                    "images --source {source} --count {}{}",
+                    count.get(),
+                    precision.option()
+                ))
             }
             Self::Random { model, batch, sequence, seed } => baselines_command(&format!(
                 "random --model {model} --batch {} --sequence {} --seed {}",
@@ -93,6 +101,19 @@ impl InputSet {
                 seed.get()
             )),
         }
+    }
+
+    /// Import options binding the target models' symbolic dims, `batch` and
+    /// `sequence`, to the set's sizes (D3).
+    pub fn import_options(&self) -> ImportOptions {
+        let dims = match self {
+            Self::Images { count, .. } => vec![("batch", *count)],
+            Self::Random { batch, sequence, .. } => {
+                vec![("batch", *batch), ("sequence", *sequence)]
+            }
+        };
+        let symbolic_dims = dims.into_iter().map(|(name, dim)| (name.to_owned(), dim)).collect();
+        ImportOptions { symbolic_dims, ..ImportOptions::default() }
     }
 
     /// The set's directory, which must exist.
@@ -171,10 +192,49 @@ pub fn inputs(directory: &Path) -> Result<Vec<HostTensor>, ReferenceError> {
     Ok(tensors(directory, "input")?)
 }
 
-/// ONNX Runtime's cached outputs for `model` on the input set in `inputs`,
-/// from the workspace's `data/reference/`.
-pub fn ort_reference(model: &Path, inputs: &Path) -> Result<Vec<HostTensor>, ReferenceError> {
-    ort_reference_under(&reference_root()?, model, inputs)
+/// The tool whose cached outputs a reference is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    /// ONNX Runtime on the CPU, running the ONNX file as written.
+    OnnxRuntime,
+    /// PyTorch on the GPU, running the module the target model was
+    /// exported from.
+    PyTorch(Export),
+}
+
+impl Tool {
+    /// The prefix of the tool's directories, each `<prefix><version>`.
+    const fn prefix(self) -> &'static str {
+        match self {
+            Self::OnnxRuntime => "ort-",
+            Self::PyTorch(_) => "torch-",
+        }
+    }
+
+    /// The command that caches the tool's outputs for `model` on `inputs`.
+    fn command(self, model: &Path, inputs: &Path) -> String {
+        let inputs = inputs.display();
+        match self {
+            Self::OnnxRuntime => baselines_command(&format!(
+                "reference --model {} --inputs {inputs}",
+                model.display()
+            )),
+            Self::PyTorch(export) => baselines_command(&format!(
+                "reference --tool torch --model {} --inputs {inputs}",
+                export.name()
+            )),
+        }
+    }
+}
+
+/// `tool`'s cached outputs for `model` on the input set in `inputs`, from
+/// the workspace's `data/reference/`.
+pub fn reference(
+    tool: Tool,
+    model: &Path,
+    inputs: &Path,
+) -> Result<Vec<HostTensor>, ReferenceError> {
+    reference_under(&reference_root()?, tool, model, inputs)
 }
 
 /// The workspace's cache of reference outputs, `data/reference/`.
@@ -195,33 +255,29 @@ pub fn cache_directory(
     Ok(root.join(hex(&Sha256::digest(&bytes))).join(input_set_id(inputs)?))
 }
 
-/// ONNX Runtime's cached outputs for `model` on the input set in `inputs`,
-/// from `root/<model sha256>/<input set id>/ort-<version>/`. Exactly one
+/// `tool`'s cached outputs for `model` on the input set in `inputs`, from
+/// `root/<model sha256>/<input set id>/<tool>-<version>/`. Exactly one
 /// version must be cached.
-pub fn ort_reference_under(
+pub fn reference_under(
     root: &Path,
+    tool: Tool,
     model: &Path,
     inputs: &Path,
 ) -> Result<Vec<HostTensor>, ReferenceError> {
     let directory = cache_directory(root, model, inputs)?;
     let missing = || {
-        let arguments =
-            format!("reference --model {} --inputs {}", model.display(), inputs.display());
-        let path = directory.join("ort-<version>");
-        ReferenceError::Missing(DataError::NotFetched {
-            path,
-            fetch: baselines_command(&arguments),
-        })
+        let path = directory.join(format!("{}<version>", tool.prefix()));
+        ReferenceError::Missing(DataError::NotFetched { path, fetch: tool.command(model, inputs) })
     };
     let found: Vec<String> = std::fs::read_dir(&directory)
         .map_err(|_| missing())?
         .filter_map(Result::ok)
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
-        .filter(|name| name.starts_with("ort-"))
+        .filter(|name| name.starts_with(tool.prefix()))
         .collect();
     match found.as_slice() {
         [] => Err(missing()),
-        [tool] => Ok(tensors(&directory.join(tool), "output")?),
+        [version] => Ok(tensors(&directory.join(version), "output")?),
         _ => Err(ReferenceError::Ambiguous { directory, found }),
     }
 }

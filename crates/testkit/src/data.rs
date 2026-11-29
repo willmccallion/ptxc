@@ -61,16 +61,72 @@ pub(crate) fn baselines_command(arguments: &str) -> String {
     format!("uv run --project baselines ptxc-baselines {arguments}")
 }
 
-/// A target model's ONNX file, which `ptxc-baselines export` writes.
-pub fn model(name: &str) -> Result<PathBuf, DataError> {
-    let path = workspace_root()?.join("data").join("models").join(name).join("model.onnx");
+/// The element type a target model is exported in, and its input sets
+/// made in: all of its weights, float inputs and float outputs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Precision {
+    /// The model as trained.
+    F32,
+    /// The model halved, as `module.half()` makes it.
+    F16,
+}
+
+impl Precision {
+    /// The name `ptxc-baselines` gives the precision.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::F32 => "f32",
+            Self::F16 => "f16",
+        }
+    }
+
+    /// `name` for a model or input set in this precision, as
+    /// `ptxc-baselines` writes it: as it is in f32, suffixed otherwise.
+    pub fn suffixed(self, name: &str) -> String {
+        match self {
+            Self::F32 => name.to_owned(),
+            Self::F16 => format!("{name}-{}", self.name()),
+        }
+    }
+
+    /// `ptxc-baselines`' option for the precision; none for f32, its default.
+    pub(crate) fn option(self) -> String {
+        match self {
+            Self::F32 => String::new(),
+            Self::F16 => format!(" --dtype {}", self.name()),
+        }
+    }
+}
+
+/// A target model exported in a precision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Export {
+    /// The target model, as `ptxc-baselines export --model` names it.
+    pub model: &'static str,
+    /// The precision it is exported in.
+    pub precision: Precision,
+}
+
+impl Export {
+    /// The name it is exported under, such as `resnet50-f16`.
+    pub fn name(self) -> String {
+        self.precision.suffixed(self.model)
+    }
+
+    /// The command that exports it.
+    pub fn command(self) -> String {
+        baselines_command(&format!("export --model {}{}", self.model, self.precision.option()))
+    }
+}
+
+/// An exported target model's ONNX file, which `ptxc-baselines export`
+/// writes.
+pub fn model(export: Export) -> Result<PathBuf, DataError> {
+    let path = workspace_root()?.join("data").join("models").join(export.name()).join("model.onnx");
     if path.is_file() {
         Ok(path)
     } else {
-        Err(DataError::NotFetched {
-            path,
-            fetch: baselines_command(&format!("export --model {name}")),
-        })
+        Err(DataError::NotFetched { path, fetch: export.command() })
     }
 }
 

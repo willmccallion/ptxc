@@ -1,13 +1,16 @@
 //! Tolerance comparison per data type with a report of the worst mismatches,
-//! and comparison with the error bounds of f32 sums.
+//! of a program's outputs one by one, and comparison with the error bounds of
+//! f32 sums.
 
 use ptxc_core::{DType, ElementCount, HostTensor, Shape, TensorData};
 use std::fmt;
 use thiserror::Error;
 
 mod bounded;
+mod outputs;
 
 pub use bounded::{BoundsReport, SumBound, compare_bounded};
+pub use outputs::{OutputsMismatch, compare_outputs};
 
 /// How closely a result must match its reference.
 #[derive(Clone, Copy, PartialEq, Debug)]

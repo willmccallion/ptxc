@@ -2051,3 +2051,42 @@ the old one.
     run, or never can, before the host bytes' borrow ends.
 - **Supersedes:** D37's consequence: copies are no longer synchronous on
   the legacy default stream, and streams are no longer blocking.
+
+## D88. f16 models are the halved modules, checked against PyTorch on the GPU
+
+- **Context:** M4's exit compares ResNet-50's f16 top-1 and BERT-base's f16
+  outputs with PyTorch's (#206). The exports so far were f32, checked
+  against ONNX Runtime on the CPU, whose CPU provider lacks f16 kernels for
+  much of what these models use.
+- **Options:**
+  - export f32 models with casts to f16 inside, so every input set serves
+    both;
+  - export the halved modules, f16 from inputs to outputs, as
+    `module.half()` makes them and as TensorRT and ORT take f16 models;
+  - for the reference, PyTorch on the CPU, or on the GPU with its default
+    numerics, or on the GPU with f32 accumulation.
+- **Choice:**
+  - `ptxc-baselines export --dtype f16` exports the halved module: its
+    weights, float inputs and float outputs all f16, under the model's name
+    suffixed `-f16`. Integer inputs, such as BERT's token ids, are
+    unchanged, so BERT's f16 model takes the f32 model's input sets.
+  - `images --dtype f16` makes an image set for it, preprocessed in f32 and
+    then rounded to f16, as `.half()` rounds, named with the same suffix.
+  - `reference --tool torch` runs the module the export came from on GPU 0
+    and caches its outputs as `torch-<version>/` under the exported file's
+    key, beside ONNX Runtime's. It turns off TF32 and PyTorch's reduced
+    precision reductions in f16 and bf16 products, and asks cuDNN for
+    deterministic algorithms; the manifest records them with the GPU,
+    CUDA and cuDNN.
+  - In Rust, a `Tool` chooses which cached reference to read, and
+    `Tool::PyTorch` carries the `Export` whose command makes it.
+  - The interpreter and the compiled program on the GPU are both checked
+    against PyTorch within the f16 tolerance for the model's longest
+    reduction.
+- **Reason:** BENCHMARKING.md defines f16 as f16 storage with f32
+  accumulation everywhere, and its fairness rule has PyTorch run the module
+  the ONNX file came from. A halved module is what each framework is given
+  in f16, so the same file feeds ptxc, ORT and TensorRT, with nothing in the
+  graph that a framework would not normally run. PyTorch's default lets
+  cuBLAS reduce an f16 product in f16, which would make the reference
+  looser than the precision it stands for.

@@ -14,6 +14,7 @@ mod fragments;
 mod fused;
 mod graphed;
 mod kernels;
+mod models;
 mod products;
 mod programs;
 mod split_products;
