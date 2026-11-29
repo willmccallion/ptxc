@@ -58,3 +58,39 @@ def test_results_that_may_not_be_published_end_the_render_with_why(tmp_path):
     with pytest.raises(SystemExit, match=r"gemm-ptxc\.json: run from uncommitted changes"):
         cli.run_render(cli.parse(["render", "--results", str(tmp_path), "--readme", str(readme)]))
     assert readme.read_text() == "unchanged"
+
+
+def test_image_and_export_dtypes_default_to_f32():
+    assert cli.parse(["images", "--source", "imagenetv2"]).dtype == "f32"
+    assert cli.parse(["export", "--model", "resnet50"]).dtype == "f32"
+
+
+def test_references_come_from_onnx_runtime_unless_pytorch_is_asked_for():
+    default = cli.parse(["reference", "--model", "resnet50", "--inputs", "set"])
+    torch_tool = cli.parse(
+        ["reference", "--model", "resnet50-f16", "--inputs", "set", "--tool", "torch"]
+    )
+
+    assert (default.tool, torch_tool.tool) == ("ort", "torch")
+
+
+def test_an_f16_image_set_is_named_and_stored_in_f16(monkeypatch, tmp_path):
+    import numpy as np
+
+    from ptxc_baselines import inputs
+
+    source = tmp_path / "images"
+    source.mkdir()
+    monkeypatch.setitem(cli.IMAGE_SOURCES, "imagenetv2", (source, "imagenetv2", "fetch it"))
+    monkeypatch.setattr(cli, "select_images", lambda *_: ["0/a.jpeg"])
+    monkeypatch.setattr(
+        inputs, "imagenet_inputs", lambda *_: np.full((1, 3, 2, 2), 0.1, dtype=np.float32)
+    )
+    monkeypatch.setattr(paths, "INPUTS", tmp_path / "inputs")
+
+    out = cli.run_images(cli.parse(["images", "--source", "imagenetv2", "--dtype", "f16"]))
+
+    assert out == tmp_path / "inputs" / "imagenetv2-16-f16"
+    (images,) = inputs.read_set(out)
+    assert images.dtype == np.float16
+    np.testing.assert_array_equal(images, np.float16(0.1))

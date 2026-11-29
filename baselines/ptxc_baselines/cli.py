@@ -1,11 +1,11 @@
 """`ptxc-baselines`: exports the target models, makes input sets, and caches
-ONNX Runtime's reference outputs."""
+ONNX Runtime's and PyTorch's reference outputs."""
 
 import argparse
 import sys
 from pathlib import Path
 
-from . import conv_bench, inputs, models, paths, reference, render_tables
+from . import conv_bench, inputs, models, paths, reference, render_tables, torch_reference
 
 #: Each image source: its directory, the set name's prefix, and how to get it.
 IMAGE_SOURCES = {
@@ -23,22 +23,32 @@ def parse(argv: list[str]) -> argparse.Namespace:
     commands = parser.add_subparsers(dest="command", required=True)
     export = commands.add_parser("export", help="export a target model to data/models/<name>/")
     export.add_argument("--model", required=True, choices=sorted(models.MODELS))
+    export.add_argument("--dtype", default="f32", choices=sorted(models.DTYPES))
     images = commands.add_parser(
         "images", help="make an input set of preprocessed images for ResNet-50"
     )
     images.add_argument("--source", required=True, choices=sorted(IMAGE_SOURCES))
     images.add_argument("--count", type=int, default=16)
+    images.add_argument("--dtype", default="f32", choices=sorted(models.DTYPES))
     random = commands.add_parser("random", help="make a seeded random input set for a target model")
     random.add_argument("--model", required=True, choices=sorted(models.MODELS))
     random.add_argument("--batch", type=int, default=1)
     random.add_argument("--sequence", type=int, default=128)
     random.add_argument("--seed", type=int, default=0)
-    ort = commands.add_parser(
-        "reference", help="cache ONNX Runtime's outputs for a model and input set"
+    ort = commands.add_parser("reference", help="cache a tool's outputs for a model and input set")
+    ort.add_argument(
+        "--model",
+        required=True,
+        help="an exported model's name, or for ONNX Runtime an ONNX file",
     )
-    ort.add_argument("--model", required=True, help="a target model's name, or an ONNX file")
     ort.add_argument(
         "--inputs", required=True, help="an input set's name in data/inputs/, or a directory"
+    )
+    ort.add_argument(
+        "--tool",
+        default="ort",
+        choices=["ort", "torch"],
+        help="ONNX Runtime on the CPU, or PyTorch on the GPU running the exported module",
     )
     fuzz = commands.add_parser(
         "fuzz-reference",
@@ -59,8 +69,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
 
 
 def run_export(args: argparse.Namespace) -> Path:
-    path = paths.model_path(args.model)
-    models.export(models.MODELS[args.model](), path)
+    path = paths.model_path(models.dtype_suffixed(args.model, args.dtype))
+    models.export(models.in_dtype(models.MODELS[args.model](), args.dtype), path)
     return path
 
 
@@ -76,13 +86,15 @@ def run_images(args: argparse.Namespace) -> Path:
     if not directory.is_dir():
         sys.exit(f"{directory} does not exist: {fetch}")
     names = select_images(args.source, directory, args.count)
-    out = paths.INPUTS / f"{prefix}-{args.count}"
+    out = paths.INPUTS / models.dtype_suffixed(f"{prefix}-{args.count}", args.dtype)
     description = {
         "kind": args.source,
         "images": names,
         "preprocessing": "ResNet50_Weights.IMAGENET1K_V1",
+        "dtype": args.dtype,
     }
-    inputs.write_set(out, [inputs.imagenet_inputs(directory, names)], description)
+    images = inputs.imagenet_inputs(directory, names).astype(inputs.NUMPY_DTYPES[args.dtype])
+    inputs.write_set(out, [images], description)
     return out
 
 
@@ -101,8 +113,10 @@ def run_random(args: argparse.Namespace) -> Path:
 
 
 def run_reference(args: argparse.Namespace) -> Path:
-    model = paths.model_path(args.model) if args.model in models.MODELS else Path(args.model)
     inputs_dir = Path(args.inputs) if Path(args.inputs).is_dir() else paths.INPUTS / args.inputs
+    if args.tool == "torch":
+        return torch_reference.cache(args.model, inputs_dir)
+    model = paths.model_path(args.model) if models.target_of(args.model) else Path(args.model)
     return reference.cache(model, inputs_dir)
 
 

@@ -1,5 +1,5 @@
-"""Reference outputs from ONNX Runtime, cached by model, input set and
-tool version (TESTING.md), as `output_k.pb` tensors."""
+"""Reference outputs, cached by model, input set and tool version
+(TESTING.md) as `output_k.pb` tensors, and ONNX Runtime's."""
 
 import hashlib
 import json
@@ -7,6 +7,7 @@ import platform
 import sys
 from pathlib import Path
 
+import numpy as np
 import onnxruntime as ort
 from onnx import numpy_helper
 from onnxruntime.capi.onnxruntime_pybind11_state import NotImplemented as NoKernel
@@ -30,9 +31,42 @@ def model_sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def tool_dir(model: Path, inputs: Path, tool: str) -> Path:
+    """Where `tool`'s outputs for `model` on `inputs` are cached, `tool`
+    being its name and version, such as `ort-1.32.0`."""
+    return REFERENCE / model_sha256(model) / input_set_id(inputs) / tool
+
+
 def reference_dir(model: Path, inputs: Path) -> Path:
     """Where ONNX Runtime's outputs for `model` on `inputs` are cached."""
-    return REFERENCE / model_sha256(model) / input_set_id(inputs) / f"ort-{ort.__version__}"
+    return tool_dir(model, inputs, f"ort-{ort.__version__}")
+
+
+def write_outputs(out: Path, outputs: list[np.ndarray]) -> None:
+    """Writes each output as `output_k.pb` in `out`."""
+    out.mkdir(parents=True, exist_ok=True)
+    for index, output in enumerate(outputs):
+        (out / f"output_{index}.pb").write_bytes(
+            numpy_helper.from_array(np.ascontiguousarray(output)).SerializeToString()
+        )
+
+
+def provenance(model: Path, inputs: Path, outputs: list[str]) -> dict:
+    """What every manifest records, whichever tool computed the outputs."""
+    return {
+        "device": platform.processor() or platform.machine(),
+        "python": platform.python_version(),
+        "command": sys.argv,
+        "model": str(model),
+        "model_sha256": model_sha256(model),
+        "inputs": str(inputs),
+        "input_set": input_set_id(inputs),
+        "outputs": outputs,
+    }
+
+
+def write_manifest(out: Path, manifest: dict) -> None:
+    (out / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
 
 
 def open_session(model: Path) -> ort.InferenceSession:
@@ -50,12 +84,7 @@ def run_ort(model: Path, inputs: Path, out: Path) -> list[str]:
     tensors = read_set(inputs)
     if len(tensors) != len(names):
         raise ValueError(f"{inputs} holds {len(tensors)} inputs, but {model} takes {len(names)}")
-    outputs = session.run(None, dict(zip(names, tensors, strict=True)))
-    out.mkdir(parents=True, exist_ok=True)
-    for index, output in enumerate(outputs):
-        (out / f"output_{index}.pb").write_bytes(
-            numpy_helper.from_array(output).SerializeToString()
-        )
+    write_outputs(out, session.run(None, dict(zip(names, tensors, strict=True))))
     return [graph_output.name for graph_output in session.get_outputs()]
 
 
@@ -63,21 +92,13 @@ def cache(model: Path, inputs: Path) -> Path:
     """Computes and caches ONNX Runtime's outputs, with their provenance."""
     out = reference_dir(model, inputs)
     output_names = run_ort(model, inputs, out)
-    manifest = {
+    tool = {
         "tool": "onnxruntime",
         "version": ort.__version__,
         "provider": "CPUExecutionProvider",
         "graph_optimization": OPTIMIZATION.name,
-        "device": platform.processor() or platform.machine(),
-        "python": platform.python_version(),
-        "command": sys.argv,
-        "model": str(model),
-        "model_sha256": model_sha256(model),
-        "inputs": str(inputs),
-        "input_set": input_set_id(inputs),
-        "outputs": output_names,
     }
-    (out / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
+    write_manifest(out, tool | provenance(model, inputs, output_names))
     return out
 
 
