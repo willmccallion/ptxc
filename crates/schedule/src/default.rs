@@ -8,6 +8,7 @@
 
 use crate::rules::conv_implicit_gemm::{gemm_loops, implicit_gemm};
 use crate::rules::matmul_loops::{GemmLoops, product_loops};
+use crate::rules::matmul_shape::Product;
 use crate::rules::{elementwise, matmul_mma, matmul_shape, matmul_simt, reduction};
 use ptxc_loop::{ComputeDef, IterKind, Open, Schedule, ScheduleError, Validated};
 use ptxc_target::Target;
@@ -31,7 +32,7 @@ pub fn default_schedule(
     };
     let warp = u64::from(target.limits().warp_size.get());
     match (loops, reduced) {
-        (Some(loops), _) => tiled(&mut schedule, &loops, target)?,
+        (Some(loops), _) => tiled(&mut schedule, (&loops, product), target)?,
         (None, Some(length)) if length <= warp => reduction::one_thread_per_output(&mut schedule)?,
         (None, Some(_)) => reduction::one_block_per_row(&mut schedule)?,
         (None, None) => elementwise::flatten_over_blocks(&mut schedule)?,
@@ -40,16 +41,17 @@ pub fn default_schedule(
 }
 
 /// A matrix product's `loops` tiled on tensor cores where `target` has an
-/// `mma` for its operands' and sum's types, and on CUDA cores otherwise.
+/// `mma` for its operands' and sum's types, and on CUDA cores otherwise;
+/// `product` is the product they tile, where not a convolution.
 fn tiled(
     schedule: &mut Schedule<Open>,
-    loops: &GemmLoops,
+    (loops, product): (&GemmLoops, Option<Product>),
     target: &Target,
 ) -> Result<(), ScheduleError> {
     match matmul_mma::instruction(schedule.compute(), loops.operands, target) {
         Some(instruction) => {
             matmul_mma::tiled_on_tensor_cores(schedule, loops, (instruction, target))
         }
-        None => matmul_simt::tiled_on_cuda_cores(schedule, loops, target),
+        None => matmul_simt::tiled_on_cuda_cores(schedule, (loops, product), target),
     }
 }

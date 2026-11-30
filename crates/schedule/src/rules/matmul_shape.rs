@@ -55,6 +55,18 @@ pub(crate) fn product(compute: &ComputeDef) -> Option<Product> {
     })
 }
 
+/// The axes `tensor`'s load in `compute`'s product reads, in index order.
+pub(crate) fn operand_axes(compute: &ComputeDef, tensor: TensorParamId) -> Option<Vec<IterVarId>> {
+    let [output] = compute.outputs() else { return None };
+    let TensorExpr::Reduce { body, .. } = output.expr.reduction()? else { return None };
+    let TensorExpr::Binary(BinaryOp::Mul, lhs, rhs) = uncast(body) else { return None };
+    [lhs, rhs]
+        .into_iter()
+        .filter_map(|operand| load_axes(compute, uncast(operand)))
+        .find(|(read, _)| *read == tensor)
+        .map(|(_, axes)| axes)
+}
+
 /// `expr` without the casts around it.
 pub(crate) fn uncast(expr: &TensorExpr) -> &TensorExpr {
     match expr {
