@@ -563,7 +563,9 @@ and the GPU tests check them.
   reductions a block per output row with a shared-memory tree (D49), or a
   thread per output for a reduction no longer than a warp (D73). In
   M3 it tiles a matrix product on CUDA cores, its operands staged in shared
-  memory and each thread's outputs in registers (D56). Where the target has
+  memory and each thread's outputs in registers (D56); a right operand
+  stored depth innermost is staged depth by columns, as the threads read
+  it, its tile's rows padded (D93). Where the target has
   an `mma` for the product's operand and sum types (f16, bf16, FP8, 8-bit
   integers), it tiles it on tensor cores instead: a block's four warps each
   hold 4 by 8 `mma` tiles of a 128 by 128 block tile, or 2 by 4 of a 64 by
