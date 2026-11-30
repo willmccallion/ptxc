@@ -10,7 +10,7 @@ use ptxc_compiler::Compilation;
 use ptxc_core::{Evaluate, HostTensor};
 use ptxc_runtime::{Executor, RuntimeError, load};
 use ptxc_target::{SmVersion, preset};
-use ptxc_testkit::compare::{Tolerance, compare};
+use ptxc_testkit::compare::{Tolerance, compare, compare_outputs};
 use ptxc_testkit::families;
 use ptxc_testkit::lowered::run_lowered;
 use ptxc_testkit::sums::interpreted;
@@ -45,13 +45,10 @@ fn every_family_compiles_to_a_program_that_matches_the_interpreter() {
             };
             let context = format!("family {}\n{}", family.name, ptxc_graph::text::print(&graph));
             let actual = run_program(graph, &inputs);
-            assert_eq!(actual.len(), expected.len(), "{context}");
-            for (index, (actual, expected)) in actual.iter().zip(&expected).enumerate() {
-                if let Err(mismatch) =
-                    compare(actual, expected, rounding.tolerance(expected.dtype()))
-                {
-                    panic!("output {index} differs from the interpreter:\n{mismatch}\n{context}");
-                }
+            if let Err(mismatch) =
+                compare_outputs(&actual, &expected, |dtype| rounding.tolerance(dtype))
+            {
+                panic!("differs from the interpreter: {mismatch}\n{context}");
             }
             compared += 1;
         }

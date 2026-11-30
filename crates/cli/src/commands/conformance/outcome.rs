@@ -1,11 +1,10 @@
 //! One test case's outcome on a backend.
 
-use crate::commands::agreement::agree;
 use crate::commands::runner::Runner;
 use crate::report::{Failure, Outcome, Reason, Worst};
 use ptxc_core::HostTensor;
 use ptxc_onnx::{ImportError, ImportErrorKind, ImportOptions, Unsupported, import_model};
-use ptxc_testkit::compare::{self, Mismatch, Tolerance};
+use ptxc_testkit::compare::{self, Mismatch, Tolerance, compare_outputs};
 use ptxc_testkit::onnx_tests::{DataSet, LoadError, Runnable, TestCase};
 use ptxc_testkit::sums::interpreted;
 
@@ -62,7 +61,8 @@ fn of_data_set(case: &TestCase, data_set: &DataSet, index: usize, runner: &Runne
 fn agrees_with_loop_interpreter(runnable: &Runnable, actual: &[HostTensor]) -> Result<(), String> {
     let (lowered, rounding) = interpreted(runnable.graph.clone(), &runnable.inputs)
         .map_err(|error| format!("the loop interpreter failed: {error}"))?;
-    agree(actual, &lowered, |dtype| rounding.tolerance(dtype))
+    compare_outputs(actual, &lowered, |dtype| rounding.tolerance(dtype))
+        .map_err(|mismatch| mismatch.to_string())
 }
 
 /// Why the model alone is unsupported, if it is: a test of sequences or

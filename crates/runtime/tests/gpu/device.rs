@@ -5,7 +5,7 @@ use ptxc_core::{ByteSize, HostTensor, TensorData};
 use ptxc_cuda::{BlockDim, Context, Device, DeviceBuffer, DeviceOrdinal, Driver, GridDim};
 use ptxc_loop::{Access, ComputeDef, LoweredKernel, RunError};
 use ptxc_target::{BlockCount, SmVersion, Target, ThreadsPerBlock, preset};
-use ptxc_testkit::compare::compare;
+use ptxc_testkit::compare::compare_outputs;
 use ptxc_testkit::sums::SumRounding;
 use std::sync::{Arc, OnceLock};
 
@@ -127,14 +127,8 @@ fn match_interpreter_within(
 ) -> Result<Vec<HostTensor>, RunError> {
     let expected = ptxc_loop::run(kernel, inputs)?;
     let actual = run_on_device(kernel, inputs);
-    assert_eq!(actual.len(), expected.len());
-    for (index, (actual, expected)) in actual.iter().zip(&expected).enumerate() {
-        if let Err(mismatch) = compare(actual, expected, rounding.tolerance(expected.dtype())) {
-            panic!(
-                "{}: output {index} differs from the interpreter:\n{mismatch}\n{context}",
-                kernel.name()
-            );
-        }
+    if let Err(mismatch) = compare_outputs(&actual, &expected, |dtype| rounding.tolerance(dtype)) {
+        panic!("{}: differs from the interpreter: {mismatch}\n{context}", kernel.name());
     }
     Ok(expected)
 }
