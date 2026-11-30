@@ -10,6 +10,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
+mod parts;
+
+pub use parts::ImageParts;
+
 /// The seed of a random input set's generator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Seed(u64);
@@ -33,6 +37,24 @@ pub enum ImageSource {
     ImageNetV2,
     /// The first of D25's ImageNet validation images.
     ImageNet,
+}
+
+impl ImageSource {
+    /// The start of its sets' names, as `ptxc-baselines images` writes them.
+    const fn prefix(self) -> &'static str {
+        match self {
+            Self::ImageNetV2 => "imagenetv2",
+            Self::ImageNet => "imagenet-val",
+        }
+    }
+
+    /// Its name as `ptxc-baselines images --source` takes it.
+    const fn option(self) -> &'static str {
+        match self {
+            Self::ImageNetV2 => "imagenetv2",
+            Self::ImageNet => "imagenet",
+        }
+    }
 }
 
 /// An input set `ptxc-baselines` makes, under `data/inputs/`.
@@ -65,11 +87,7 @@ impl InputSet {
     pub fn name(&self) -> String {
         match self {
             Self::Images { source, count, precision } => {
-                let prefix = match source {
-                    ImageSource::ImageNetV2 => "imagenetv2",
-                    ImageSource::ImageNet => "imagenet-val",
-                };
-                precision.suffixed(&format!("{prefix}-{}", count.get()))
+                precision.suffixed(&format!("{}-{}", source.prefix(), count.get()))
             }
             Self::Random { model, batch, sequence, seed } => format!(
                 "{model}-batch{}-sequence{}-seed{}",
@@ -83,17 +101,12 @@ impl InputSet {
     /// The command that makes the set.
     pub fn command(&self) -> String {
         match self {
-            Self::Images { source, count, precision } => {
-                let source = match source {
-                    ImageSource::ImageNetV2 => "imagenetv2",
-                    ImageSource::ImageNet => "imagenet",
-                };
-                baselines_command(&format!(
-                    "images --source {source} --count {}{}",
-                    count.get(),
-                    precision.option()
-                ))
-            }
+            Self::Images { source, count, precision } => baselines_command(&format!(
+                "images --source {} --count {}{}",
+                source.option(),
+                count.get(),
+                precision.option()
+            )),
             Self::Random { model, batch, sequence, seed } => baselines_command(&format!(
                 "random --model {model} --batch {} --sequence {} --seed {}",
                 batch.get(),
@@ -118,13 +131,18 @@ impl InputSet {
 
     /// The set's directory, which must exist.
     pub fn directory(&self) -> Result<PathBuf, DataError> {
-        let path = workspace_root()?.join("data").join("inputs").join(self.name());
+        let path = inputs_root()?.join(self.name());
         if path.is_dir() {
             Ok(path)
         } else {
             Err(DataError::NotFetched { path, fetch: self.command() })
         }
     }
+}
+
+/// The workspace's input sets, `data/inputs/`.
+fn inputs_root() -> Result<PathBuf, DataError> {
+    Ok(workspace_root()?.join("data").join("inputs"))
 }
 
 /// Why reference outputs could not be read.
