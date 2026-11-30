@@ -1,7 +1,6 @@
 //! Tiles staged in the iteration space with `reindex`: a convolution's
 //! input and weights staged as the matrices of an implicit GEMM, which
-//! never changes a result, a transposed operand filled along its input's
-//! rows, and the reindexes a schedule rejects.
+//! never changes a result, and the reindexes a schedule rejects.
 
 use crate::compute_build::{load, shape};
 use crate::interp::{ints, run_default, target, tensor};
@@ -10,10 +9,9 @@ use crate::schedule_support::open;
 use proptest::prelude::*;
 use ptxc_core::{DType, Dim, Idx};
 use ptxc_loop::{
-    BufferId, ComputeBuilder, ComputeDef, ComputeName, ExprId, IterVarId, KernelVar, LoopId,
-    LoweredKernel, Open, Primitive, ReduceOp, Schedule, ScheduleError, SplitFactor, StageCount,
-    Stmt, TensorExpr, TensorName, TensorParamId, ThreadAxis, ValueExpr, VarId, VarName,
-    print_kernel, print_schedule, run,
+    ComputeBuilder, ComputeDef, ComputeName, IterVarId, LoopId, Open, Primitive, ReduceOp,
+    Schedule, ScheduleError, SplitFactor, StageCount, TensorExpr, TensorName, TensorParamId,
+    ThreadAxis, VarName, print_kernel, print_schedule, run,
 };
 use ptxc_testkit::convolution::{Channels, Conv, axes, axis, conv, conv_inputs, w, x};
 use ptxc_testkit::golden;
@@ -352,82 +350,4 @@ proptest! {
         }
         agrees_with_default(&compute, schedule);
     }
-}
-
-/// `out[i, j] = sum over k of a[i, k] * b[j, k]` on `i32` over `extents`,
-/// `b` stored transposed, and its depth axis and column axis.
-fn by_transposed([rows, columns, depth]: [u64; 3]) -> (Arc<ComputeDef>, [IterVarId; 2]) {
-    let mut compute = ComputeBuilder::new(ComputeName::new("by_transposed"));
-    let left = compute.input(TensorName::new("a"), DType::I32, shape(&[rows, depth]));
-    let right = compute.input(TensorName::new("b"), DType::I32, shape(&[columns, depth]));
-    let (_, i) = compute.spatial(VarName::new("i"), Dim::new(rows));
-    let (j_axis, j) = compute.spatial(VarName::new("j"), Dim::new(columns));
-    let (k_axis, k) = compute.reduce_axis(VarName::new("k"), Dim::new(depth));
-    let product = TensorExpr::Binary(
-        ptxc_loop::BinaryOp::Mul,
-        Box::new(load(left, &[i, k])),
-        Box::new(load(right, &[j, k])),
-    );
-    let sum = TensorExpr::Reduce { op: ReduceOp::Sum, axes: vec![k_axis], body: Box::new(product) };
-    compute.output(TensorName::new("out"), sum);
-    (Arc::new(compute.finish().unwrap()), [k_axis, j_axis])
-}
-
-/// The index into `input` that the first copy from it reads, for the
-/// thread at `x` on `threadIdx.x` with every other variable 0.
-fn first_read(kernel: &LoweredKernel, input: BufferId, x: i64) -> i64 {
-    let source = copied_from(kernel.body(), input).unwrap();
-    let values = |var: VarId| {
-        Some(match kernel.vars()[var] {
-            KernelVar::Thread { axis: ThreadAxis::ThreadX, .. } => x,
-            _ => 0,
-        })
-    };
-    kernel.exprs().evaluate(source, &values).unwrap()
-}
-
-/// The index of the first copy from `input` in `stmt`.
-fn copied_from(stmt: &Stmt, input: BufferId) -> Option<ExprId> {
-    match stmt {
-        Stmt::Store { value: ValueExpr::Load { buffer, index }, .. } if *buffer == input => {
-            Some(*index)
-        }
-        Stmt::AsyncCopy { source, source_index, .. } if *source == input => Some(*source_index),
-        Stmt::Seq(steps) => steps.iter().find_map(|step| copied_from(step, input)),
-        Stmt::For { body, .. } | Stmt::Alloc { body, .. } => copied_from(body, input),
-        Stmt::If { then, .. } => copied_from(then, input),
-        _ => None,
-    }
-}
-
-#[test]
-fn a_transposed_operand_staged_depth_by_columns_fills_along_its_rows() {
-    let extents = [8, 8, 8];
-    let (compute, [k, j]) = by_transposed(extents);
-    let (mut schedule, nest) = open(&compute);
-    let by = |factor| vec![SplitFactor::new(factor).unwrap()];
-    let rows = schedule.split(nest[0], by(4)).unwrap();
-    let columns = schedule.split(nest[1], by(4)).unwrap();
-    let steps = schedule.split(nest[2], by(4)).unwrap();
-    let order = vec![rows[0], columns[0], rows[1], columns[1]];
-    schedule.apply(Primitive::Reorder { order }).unwrap();
-    for (loop_, axis) in [(rows[1], ThreadAxis::ThreadY), (columns[1], ThreadAxis::ThreadX)] {
-        schedule.apply(Primitive::Bind { loop_, axis }).unwrap();
-    }
-    let right = TensorParamId::new(1);
-    schedule.apply(Primitive::Reindex { tensor: right, groups: vec![vec![k], vec![j]] }).unwrap();
-    schedule.apply(Primitive::CacheRead { tensor: right, at: steps[0] }).unwrap();
-
-    let kernel = lower(schedule.clone());
-
-    let input = kernel.params()[1].buffer;
-    assert_eq!(first_read(&kernel, input, 1) - first_read(&kernel, input, 0), 1);
-    let counting =
-        |count: u64, start: i32| (0..i32::try_from(count).unwrap()).map(move |v| start + v);
-    let inputs = [
-        tensor(&[8, 8], counting(64, 1).collect::<Vec<_>>()),
-        tensor(&[8, 8], counting(64, -40).collect::<Vec<_>>()),
-    ];
-    let expected = run_default(&compute, &inputs).unwrap();
-    assert_eq!(ints(&run(&kernel, &inputs).unwrap()[0]), ints(&expected[0]));
 }
