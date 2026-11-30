@@ -142,11 +142,13 @@ impl Selector<'_> {
         Ok(Place::Memory(Space::Local, Address::Reg { base: at.id(), offset: element_offset }))
     }
 
-    /// `coordinate` for this lane.
+    /// `coordinate` for this lane, from numbered operations, so the elements
+    /// at one coordinate share its register and what is computed from it.
     fn lane_coordinate(&mut self, coordinate: LaneCoordinate) -> Result<Reg<B64>, CodegenError> {
         let lane = self.lane()?;
         let offset = Value::<B64>::int(signed(coordinate.offset)?);
-        let mut sum = self.builder.mov(PtxType::S64, offset);
+        let signedness = Signedness::Signed;
+        let mut terms = Vec::new();
         for (part, coefficient) in
             [(lane.group, coordinate.group), (lane.thread, coordinate.thread)]
         {
@@ -154,10 +156,16 @@ impl Selector<'_> {
                 continue;
             }
             let factor = Value::<B64>::int(signed(coefficient)?);
-            let term = self.index_op(BinaryOp::Mul, Signedness::Signed, part.into(), factor);
-            sum = self.index_op(BinaryOp::Add, Signedness::Signed, sum.into(), term.into());
+            terms.push(self.index_op(BinaryOp::Mul, signedness, part.into(), factor));
         }
-        Ok(sum)
+        let sum = terms
+            .into_iter()
+            .reduce(|sum, term| self.index_op(BinaryOp::Add, signedness, sum.into(), term.into()));
+        Ok(match sum {
+            Some(sum) if coordinate.offset == 0 => sum,
+            Some(sum) => self.index_op(BinaryOp::Add, signedness, sum.into(), offset),
+            None => self.builder.mov(PtxType::S64, offset),
+        })
     }
 
     /// The row and column of this lane's `element` under `layout`.
@@ -263,7 +271,7 @@ impl Selector<'_> {
             let _previous = self.elements.insert(fragment.buffer, value);
             let outer = self.known.clone();
             self.statement(body)?;
-            self.known.leave(outer);
+            self.known.leave_element(outer);
         }
         let _last = self.elements.remove(&fragment.buffer);
         Ok(())

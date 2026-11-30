@@ -1,6 +1,7 @@
 //! Every op family's kernels emitted as PTX and assembled by ptxas: a few
 //! cases drawn from each family's strategy, every stage under its default
-//! schedule. And index arithmetic a kernel's loads share, computed once.
+//! schedule. And index arithmetic a kernel's loads, or a fragment's
+//! elements, share, computed once.
 
 use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
@@ -8,9 +9,12 @@ use ptxc_codegen::generate;
 use ptxc_core::float::Bf16;
 use ptxc_core::{Dim, HostTensor, Shape, TensorData};
 use ptxc_graph::Graph;
+use ptxc_graph_opt::{GreedyPartitioner, Partitioner};
+use ptxc_schedule::default_schedule;
 use ptxc_target::{SmVersion, preset};
 use ptxc_testkit::families;
 use ptxc_testkit::lowered::run_lowered;
+use std::sync::Arc;
 
 /// Graphs drawn per family; each stage is one ptxas run.
 const CASES_PER_FAMILY: usize = 6;
@@ -74,4 +78,35 @@ graph(%x0: bf16[2, 1, 4, 3]) {
     let first_loop = lines.iter().position(|line| line.starts_with("$L__")).unwrap();
     assert_eq!(remainders.len(), 1, "{module}");
     assert!(remainders[0] < first_loop, "{module}");
+}
+
+/// A 1 by 1 convolution over 28 by 28 images in 128 by 128 tiles: each
+/// lane's accumulators lie on 8 output rows, two in each of its 4 tiles of
+/// 16 rows. Storing them NCHW finds each row's image and place in it: a
+/// quotient by the image's 784 pixels, and by 28 for its row, and two
+/// remainders by 28. Those 32 divisions are each made once, however many of
+/// the row's columns the lane stores.
+#[test]
+fn a_convolutions_epilogue_divides_each_of_a_lanes_rows_once() {
+    let text = "\
+graph(%x0: f16[8, 64, 28, 28], %x1: f16[128, 64, 1, 1]) {
+  %y0 = conv<groups=1, axes=[[1, 1, 0, 0], [1, 1, 0, 0]]> %x0, %x1 : f16[8, 128, 28, 28]
+  return %y0
+}
+";
+    let graph = ptxc_graph::text::parse(text, &[]).unwrap();
+    let partitioned = GreedyPartitioner.partition(graph).unwrap();
+    let target = preset(SmVersion::SM_89).unwrap();
+    let groups = ptxc_lower::lower(&partitioned).unwrap();
+    let [stage] = groups.iter().flat_map(ptxc_lower::LoweredGroup::stages).collect::<Vec<_>>()[..]
+    else {
+        panic!("one stage expected")
+    };
+    let kernel = default_schedule(Arc::clone(stage.compute()), &target).unwrap().lower();
+
+    let module = generate(&kernel, &target).unwrap().to_string();
+
+    let epilogue = &module[module.rfind("mma.sync").unwrap()..];
+    let divides = |line: &&str| line.contains("div.u32") || line.contains("rem.u32");
+    assert_eq!(epilogue.lines().filter(divides).count(), 32, "{module}");
 }

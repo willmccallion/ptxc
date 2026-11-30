@@ -7,7 +7,9 @@
 //! wait for asynchronous copies, after which other threads' stores or the
 //! copies are visible, forgets every value. Entries made inside a loop or
 //! branch body do not dominate the code after it, and a loop's later
-//! iterations may see memory its body stored, so bodies are scoped.
+//! iterations may see memory its body stored, so bodies are scoped. The
+//! bodies of a fragment's elements always run, one after another, so only
+//! what they know by expression is scoped: the operations they number stay.
 
 use super::memory::Place;
 use super::values::Held;
@@ -15,12 +17,33 @@ use crate::ast::{B64, BinaryOp, Operand, Reg, Signedness};
 use ptxc_loop::{BufferId, ExprId, ValueExpr};
 use std::collections::HashMap;
 
-/// A 64-bit index operation on two operands, as its signedness reads them.
+/// An index computation, by what it computes from its operands.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(super) struct IndexOp {
-    pub(super) op: BinaryOp,
-    pub(super) signedness: Signedness,
-    pub(super) operands: [Operand; 2],
+pub(super) enum IndexOp {
+    /// `a op b` on 64-bit values, as `signedness` reads them.
+    Binary { op: BinaryOp, signedness: Signedness, operands: [Operand; 2] },
+    /// `op`, `Div` or `Rem`, of a value known to fit in 32 bits by a
+    /// positive constant, unsigned.
+    Narrow { op: BinaryOp, dividend: Operand, divisor: i32 },
+    /// The `part` of `operands[0]` divided by `operands[1]`, floored.
+    Floored { part: FlooredPart, operands: [Operand; 2] },
+}
+
+/// The quotient or the remainder of a floored division.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(super) enum FlooredPart {
+    Quotient,
+    Remainder,
+}
+
+impl IndexOp {
+    /// The operands it reads.
+    pub(super) const fn operands(&self) -> &[Operand] {
+        match self {
+            Self::Binary { operands, .. } | Self::Floored { operands, .. } => operands,
+            Self::Narrow { dividend, .. } => std::slice::from_ref(dividend),
+        }
+    }
 }
 
 /// What earlier instructions of the current block left in registers.
@@ -90,11 +113,24 @@ impl Known {
         *self = outer;
         self.forget_values();
     }
+
+    /// Returns to `outer` after the body of one of a fragment's elements,
+    /// keeping the operations it numbered and the arrays it addressed:
+    /// those registers hold the same values for the rest of the block. What
+    /// it knew by expression goes, as the next element binds the fragment's
+    /// row and column afresh, and so does every value.
+    pub(super) fn leave_element(&mut self, outer: Self) {
+        let (ops, arrays) = (std::mem::take(&mut self.ops), std::mem::take(&mut self.arrays));
+        *self = outer;
+        self.ops = ops;
+        self.arrays = arrays;
+        self.forget_values();
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{IndexOp, Known};
+    use super::{FlooredPart, IndexOp, Known};
     use crate::ast::{Address, B64, BinaryOp, F32, Operand, Reg, Signedness, Space};
     use crate::select::memory::Place;
     use crate::select::values::Held;
@@ -176,20 +212,70 @@ mod tests {
         assert!(known.value(&load(0)).is_none());
     }
 
+    #[test]
+    fn leaving_an_element_keeps_its_operations_but_not_its_indices_or_values() {
+        let (before, inside) = (ExprId::new(0), ExprId::new(1));
+        let mut known = knowing(&[before], &[(load(0), 1)]);
+        let outer = known.clone();
+        known.remember_index(inside, Reg::new(9));
+        known.remember_op(scaled(2), Reg::new(10));
+        known.remember_array("tile", Reg::new(11));
+
+        known.leave_element(outer);
+
+        assert_eq!([known.index(before), known.index(inside)], [Some(Reg::new(0)), None]);
+        assert_eq!(known.op(&scaled(2)), Some(Reg::new(10)));
+        assert_eq!(known.array("tile"), Some(Reg::new(11)));
+        assert!(known.value(&load(0)).is_none());
+    }
+
+    /// Register 0 as an operand.
+    fn register() -> Operand {
+        Operand::Reg(Reg::<B64>::new(0).id())
+    }
+
     /// Register 0 times `factor`.
     fn scaled(factor: i64) -> IndexOp {
-        let operands = [Operand::Reg(Reg::<B64>::new(0).id()), Operand::Int(factor)];
-        IndexOp { op: BinaryOp::Mul, signedness: Signedness::Signed, operands }
+        let operands = [register(), Operand::Int(factor)];
+        IndexOp::Binary { op: BinaryOp::Mul, signedness: Signedness::Signed, operands }
     }
 
     #[test]
     fn an_operation_is_found_by_its_operator_signedness_and_operands() {
         let mut known = Known::default();
-        let unsigned = IndexOp { signedness: Signedness::Unsigned, ..scaled(4) };
+        let unsigned = IndexOp::Binary {
+            op: BinaryOp::Mul,
+            signedness: Signedness::Unsigned,
+            operands: [register(), Operand::Int(4)],
+        };
 
         known.remember_op(scaled(4), Reg::new(3));
 
         assert_eq!(known.op(&scaled(4)), Some(Reg::new(3)));
         assert_eq!([known.op(&scaled(8)), known.op(&unsigned)], [None, None]);
+    }
+
+    #[test]
+    fn divisions_of_one_register_are_told_apart_by_kind_part_and_divisor() {
+        let mut known = Known::default();
+        let narrow = |op, divisor| IndexOp::Narrow { op, dividend: register(), divisor };
+        let floored = |part| IndexOp::Floored { part, operands: [register(), Operand::Int(7)] };
+
+        known.remember_op(narrow(BinaryOp::Div, 7), Reg::new(1));
+        known.remember_op(floored(FlooredPart::Quotient), Reg::new(2));
+
+        assert_eq!(known.op(&narrow(BinaryOp::Div, 7)), Some(Reg::new(1)));
+        assert_eq!(known.op(&floored(FlooredPart::Quotient)), Some(Reg::new(2)));
+        let others =
+            [narrow(BinaryOp::Rem, 7), narrow(BinaryOp::Div, 9), floored(FlooredPart::Remainder)];
+        assert_eq!(others.map(|op| known.op(&op)), [None; 3]);
+    }
+
+    #[test]
+    fn an_operation_reads_its_operands() {
+        let narrow = IndexOp::Narrow { op: BinaryOp::Div, dividend: register(), divisor: 7 };
+
+        assert_eq!(scaled(2).operands(), [register(), Operand::Int(2)]);
+        assert_eq!(narrow.operands(), [register()]);
     }
 }
