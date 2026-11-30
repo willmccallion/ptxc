@@ -9,6 +9,7 @@
 
 use super::matmul_loops::{GemmLoops, own_loop};
 use super::matmul_shape::{read_once, uncast};
+use ptxc_core::Rank;
 use ptxc_loop::{
     BinaryOp, ComputeDef, ExprId, IndexVar, IterKind, IterVarId, LoopId, LoopKind, Open, Primitive,
     ReduceOp, Schedule, ScheduleError, TensorExpr, TensorParamId,
@@ -53,8 +54,18 @@ pub(crate) fn implicit_gemm(compute: &ComputeDef) -> Option<ImplicitGemm> {
     if !(found && has_work && read_once && lhs.0 != rhs.0) {
         return None;
     }
-    let depth = innermost_last(compute, &lhs.1, axes);
+    let depth = innermost_last(compute, &in_memory_order(compute, &lhs), axes);
     Some(ImplicitGemm { rows, columns, depth, lhs, rhs })
+}
+
+/// An operand's index, its parts in the order its layout stores its axes,
+/// slowest first: what the tile copies run along (D92).
+fn in_memory_order(
+    compute: &ComputeDef,
+    (tensor, index): &(TensorParamId, Vec<ExprId>),
+) -> Vec<ExprId> {
+    let layout = compute.inputs()[*tensor].layout;
+    layout.memory_order(Rank::new(index.len())).iter().map(|axis| index[axis.index()]).collect()
 }
 
 /// The tensor `expr` loads and its index, if it is a load.
@@ -76,9 +87,9 @@ fn axes_read(compute: &ComputeDef, index: &[ExprId]) -> Option<Vec<IterVarId>> {
     Some(axes)
 }
 
-/// `axes` ordered by the last part of `index` that reads each, so the axis
-/// the innermost part reads is last and the depth steps along the input's
-/// rows where it can, as channels do in NHWC.
+/// `axes` ordered by the last part of `index`, in memory order, that reads
+/// each, so the axis the innermost part reads is last and the depth steps
+/// along the input's memory where it can, as channels do in NHWC.
 fn innermost_last(compute: &ComputeDef, index: &[ExprId], axes: &[IterVarId]) -> Vec<IterVarId> {
     let position = |axis: IterVarId| {
         let var = compute.vars().iter_enumerated().find(|(_, var)| **var == IndexVar::Iter(axis));
@@ -98,9 +109,10 @@ pub(crate) fn gemm_loops(
     schedule: &mut Schedule<Open>,
     gemm: &ImplicitGemm,
 ) -> Result<GemmLoops, ScheduleError> {
-    for ((tensor, index), others) in [(&gemm.lhs, &gemm.rows), (&gemm.rhs, &gemm.columns)] {
-        let groups = matrix(schedule.compute(), index, others, &gemm.depth);
-        schedule.apply(Primitive::Reindex { tensor: *tensor, groups })?;
+    for (operand, others) in [(&gemm.lhs, &gemm.rows), (&gemm.rhs, &gemm.columns)] {
+        let stored = in_memory_order(schedule.compute(), operand);
+        let groups = matrix(schedule.compute(), &stored, others, &gemm.depth);
+        schedule.apply(Primitive::Reindex { tensor: operand.0, groups })?;
     }
     let own = |schedule: &Schedule<Open>, axes: &[IterVarId]| {
         axes.iter().map(|&axis| own_loop(schedule, axis)).collect::<Result<Vec<_>, _>>()
@@ -126,9 +138,10 @@ pub(crate) fn gemm_loops(
     })
 }
 
-/// The groups that reindex an operand read at `index` as its matrix:
-/// `others` by `depth`, or `depth` by `others` where its innermost index
-/// part reads none of `depth`, so the tile's rows lie along the input's.
+/// The groups that reindex an operand read at `index`, in memory order, as
+/// its matrix: `others` by `depth`, or `depth` by `others` where its
+/// innermost index part reads none of `depth`, so the tile's rows lie along
+/// the input's memory.
 fn matrix(
     compute: &ComputeDef,
     index: &[ExprId],
