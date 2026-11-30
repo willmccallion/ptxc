@@ -1,12 +1,14 @@
 //! Input sets and cached ONNX Runtime and PyTorch references.
 
-use ptxc_core::Dim;
+use ptxc_core::{Dim, HostTensor};
+use ptxc_onnx::tensor_to_bytes;
 use ptxc_testkit::compare::{Tolerance, compare};
 use ptxc_testkit::data::{DataError, Export, Precision, workspace_root};
 use ptxc_testkit::reference::{
-    ImageSource, InputSet, ReferenceError, Seed, Tool, input_set_id, inputs, reference,
+    ImageParts, ImageSource, InputSet, ReferenceError, Seed, Tool, input_set_id, inputs, reference,
     reference_under,
 };
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 /// The id `ptxc-baselines`' tests also check for this fixture.
@@ -237,4 +239,75 @@ fn an_input_set_binds_the_symbolic_dims_its_models_take() {
     assert_eq!(image_dims.len(), 1);
     assert_eq!(image_dims["batch"], Dim::new(16));
     assert_eq!((random_dims["batch"], random_dims["sequence"]), (Dim::new(2), Dim::new(64)));
+}
+
+/// ImageNet's 5,000 listed images in f16, in parts of 100.
+const IMAGENET_PARTS: ImageParts = ImageParts {
+    source: ImageSource::ImageNet,
+    count: Dim::new(5000),
+    batch: NonZeroU64::new(100).unwrap(),
+    precision: Precision::F16,
+};
+
+#[test]
+fn image_sets_in_parts_are_named_and_made_as_the_baselines_cli_does() {
+    let v2 = ImageParts {
+        source: ImageSource::ImageNetV2,
+        count: Dim::new(16),
+        batch: NonZeroU64::new(8).unwrap(),
+        precision: Precision::F32,
+    };
+    let command =
+        |arguments: &str| format!("uv run --project baselines ptxc-baselines {arguments}");
+
+    assert_eq!(IMAGENET_PARTS.name(), "imagenet-val-5000-batch100-f16");
+    assert_eq!(
+        IMAGENET_PARTS.command(),
+        command("images --source imagenet --count 5000 --batch 100 --dtype f16")
+    );
+    assert_eq!(v2.name(), "imagenetv2-16-batch8");
+    assert_eq!(v2.command(), command("images --source imagenetv2 --count 16 --batch 8"));
+}
+
+#[test]
+fn a_missing_part_names_the_command_that_makes_the_set() {
+    let unmade = ImageParts { count: Dim::new(987_654_300), ..IMAGENET_PARTS };
+
+    let Err(DataError::NotFetched { path, fetch }) = unmade.parts() else { panic!() };
+
+    assert!(path.ends_with("imagenet-val-987654300-batch100-f16/part-000"), "{}", path.display());
+    assert_eq!(fetch, unmade.command());
+}
+
+#[test]
+fn a_part_s_labels_are_read_from_its_label_file() {
+    let part = tempfile::tempdir().unwrap();
+    let labels = HostTensor::vector(vec![3_i64, 999, 0].into());
+    std::fs::write(part.path().join("label_0.pb"), tensor_to_bytes(&labels, "labels").unwrap())
+        .unwrap();
+
+    let read = IMAGENET_PARTS.labels(part.path()).unwrap();
+
+    assert_eq!(compare(&read, &labels, Tolerance::Exact), Ok(()));
+}
+
+#[test]
+fn a_part_without_labels_names_the_command_that_makes_the_set() {
+    let part = tempfile::tempdir().unwrap();
+
+    let error = IMAGENET_PARTS.labels(part.path());
+
+    let Err(ReferenceError::Missing(DataError::NotFetched { path, fetch })) = error else {
+        panic!("{error:?}")
+    };
+    assert_eq!(path, part.path().join("label_0.pb"));
+    assert_eq!(fetch, IMAGENET_PARTS.command());
+}
+
+#[test]
+fn a_set_in_parts_imports_with_a_part_s_batch() {
+    let options = IMAGENET_PARTS.import_options();
+
+    assert_eq!(options.symbolic_dims.get("batch"), Some(&Dim::new(100)));
+    assert_eq!(options.symbolic_dims.len(), 1);
 }
