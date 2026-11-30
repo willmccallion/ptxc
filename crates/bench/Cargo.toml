@@ -26,6 +26,7 @@ path = "src/main.rs"
 [dependencies]
 clap.workspace = true
 ptxc-graph.workspace = true
+ptxc-onnx.workspace = true
 ptxc-testkit.workspace = true
 ptxc-core.workspace = true
 ptxc-target.workspace = true

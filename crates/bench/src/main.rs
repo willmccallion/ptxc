@@ -13,6 +13,7 @@ use clap::{Parser, Subcommand};
 use std::process::ExitCode;
 use suites::conv::{self, ConvArgs};
 use suites::gemm::{self, GemmArgs};
+use suites::models::{self, ModelsArgs};
 
 /// Times ptxc against its baselines (BENCHMARKING.md).
 #[derive(Debug, Parser)]
@@ -28,6 +29,8 @@ enum Command {
     Gemm(GemmArgs),
     /// ResNet-50's convolution layers.
     Conv(ConvArgs),
+    /// Whole target models.
+    Models(ModelsArgs),
 }
 
 fn main() -> ExitCode {
@@ -36,6 +39,9 @@ fn main() -> ExitCode {
         .and_then(|repository| match Args::parse().command {
             Command::Gemm(args) => gemm::run(&args, &repository).map_err(|error| error.to_string()),
             Command::Conv(args) => conv::run(&args, &repository).map_err(|error| error.to_string()),
+            Command::Models(args) => {
+                models::run(&args, &repository).map_err(|error| error.to_string())
+            }
         });
     match outcome {
         Ok(()) => ExitCode::SUCCESS,

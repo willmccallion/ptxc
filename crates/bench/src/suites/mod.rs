@@ -2,7 +2,7 @@
 
 pub(crate) mod conv;
 pub(crate) mod gemm;
-mod models;
+pub(crate) mod models;
 
 use crate::clocks::{ClockError, GpuState};
 use crate::results::{Case, ResultsError};

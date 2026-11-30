@@ -1,0 +1,163 @@
+//! `ptxc-bench models`: whole models, each exported model compiled for each
+//! of its batch sizes and timed on the graphed executor from inputs already
+//! on the device to outputs on the device, with the host copies of the
+//! inputs and outputs timed apart (BENCHMARKING.md). The graphed outputs
+//! are checked against the eager executor's before a case is timed.
+
+mod cases;
+
+use super::Timing;
+use crate::clocks::{ClockError, GpuIdentity, ensure_idle};
+use crate::results::{Case, Framework, Results, ResultsError};
+use cases::{ModelCase, ModelParams, cases, inputs};
+use ptxc_compiler::Compilation;
+use ptxc_core::{ByteSize, HostTensor};
+use ptxc_cuda::{Context, CudaError, Device, DeviceBuffer, DeviceOrdinal, Driver, Stream};
+use ptxc_program::Program;
+use ptxc_runtime::{Executor, load};
+use ptxc_target::{SmVersion, preset};
+use ptxc_testkit::compare::{Tolerance, compare_outputs};
+use ptxc_testkit::data::{DataError, model};
+use std::path::{Path, PathBuf};
+use thiserror::Error;
+
+/// Why the suite stopped.
+#[derive(Debug, Error)]
+pub(crate) enum ModelsError {
+    #[error(transparent)]
+    Cuda(#[from] CudaError),
+    #[error(transparent)]
+    Clock(#[from] ClockError),
+    #[error(transparent)]
+    Results(#[from] ResultsError),
+    #[error(transparent)]
+    Data(#[from] DataError),
+    #[error("reading bench/models.json: {0}")]
+    Definition(#[from] serde_json::Error),
+    #[error("reading {path}: {source}")]
+    Model { path: String, source: std::io::Error },
+    #[error("compiling the model: {0}")]
+    Compile(#[from] ptxc_compiler::CompileError),
+    #[error("running the model: {0}")]
+    Runtime(#[from] ptxc_runtime::RuntimeError),
+    #[error(transparent)]
+    Target(#[from] ptxc_target::UnsupportedSm),
+    #[error("a model takes an input that is neither a float nor an i64")]
+    Inputs,
+    #[error("a run's bytes do not fit the host")]
+    TooLarge,
+    #[error("{} results failed their checks:\n{}", .0.len(), .0.join("\n"))]
+    Failed(Vec<String>),
+}
+
+/// The suite's arguments.
+#[derive(Debug, clap::Args)]
+pub(crate) struct ModelsArgs {
+    /// The directory the results are written to.
+    #[arg(long, default_value = "bench/results/scratch")]
+    pub(crate) out: PathBuf,
+    /// Only the cases whose ids contain this, such as `resnet50` or `f16/b8`.
+    #[arg(long)]
+    pub(crate) only: Option<String>,
+}
+
+/// Runs the suite and writes ptxc's results under `args.out`, recording
+/// `repository`'s commit.
+pub(crate) fn run(args: &ModelsArgs, repository: &Path) -> Result<(), ModelsError> {
+    ensure_idle()?;
+    let device = Driver::load()?.device(DeviceOrdinal::new(0))?;
+    let selected: Vec<ModelCase> = cases()?
+        .into_iter()
+        .filter(|case| args.only.as_ref().is_none_or(|only| case.id().contains(only.as_str())))
+        .collect();
+    let (mut timed, mut failed) = (Vec::new(), Vec::new());
+    for (index, case) in selected.iter().enumerate() {
+        eprintln!("[{}/{}] {}", index + 1, selected.len(), case.id());
+        match run_case(case, &device)? {
+            Ok(cases) => timed.extend(cases),
+            Err(message) => failed.push(format!("{}: {message}", case.id())),
+        }
+    }
+    let framework = Framework::ptxc(repository)?;
+    let results = Results::new("models", framework, GpuIdentity::read()?, timed);
+    results.write(&args.out.join("models-ptxc.json"))?;
+    if failed.is_empty() { Ok(()) } else { Err(ModelsError::Failed(failed)) }
+}
+
+/// `case` compiled, checked and timed: the replay, and the inputs' and
+/// outputs' host copies; or how the graphed outputs differ from the eager
+/// ones.
+fn run_case(
+    case: &ModelCase,
+    device: &Device,
+) -> Result<Result<[Case<ModelParams>; 3], String>, ModelsError> {
+    let program = compile(case)?;
+    let inputs = inputs(&program).ok_or(ModelsError::Inputs)?;
+    let eager = Executor::eager(load(program, device)?);
+    let expected = eager.run(&inputs)?;
+    let mut graphed = eager.capture()?;
+    graphed.stage(&inputs)?;
+    graphed.enqueue()?;
+    let replayed = graphed.outputs()?;
+    if let Err(mismatch) = compare_outputs(&replayed, &expected, |_| Tolerance::Exact) {
+        return Ok(Err(format!("graphed against eager: {mismatch}")));
+    }
+    let context = device.primary_context();
+    let run = Timing { context: &context, stream: graphed.stream() }
+        .case((case.id(), case.params()), || Ok::<(), ModelsError>(graphed.enqueue()?))?;
+    let stream = context.stream()?;
+    let copies = Timing { context: &context, stream: &stream };
+    let (sent, received) = (host_bytes(&inputs), host_bytes(&replayed));
+    let upload = copy_in(&context, &stream, &sent)?;
+    let download = copy_out(&context, &stream, &received)?;
+    let upload = copies.case((format!("{}/upload", case.id()), case.params()), upload)?;
+    let download = copies.case((format!("{}/download", case.id()), case.params()), download)?;
+    Ok(Ok([run, upload, download]))
+}
+
+/// `case`'s model compiled for its batch, for `sm_89`.
+fn compile(case: &ModelCase) -> Result<Program, ModelsError> {
+    let path = model(case.export)?;
+    let onnx = std::fs::read(&path)
+        .map_err(|source| ModelsError::Model { path: path.display().to_string(), source })?;
+    let target = preset(SmVersion::SM_89)?;
+    Ok(Compilation::import(&onnx, &case.import_options(), target)?
+        .optimize()?
+        .partition()?
+        .lower()?
+        .schedule()?
+        .emit()?)
+}
+
+/// The tensors' bytes, as one host buffer: what a run copies in or out.
+fn host_bytes(tensors: &[HostTensor]) -> Vec<u8> {
+    tensors.iter().flat_map(|tensor| tensor.data().to_le_bytes()).collect()
+}
+
+/// A device buffer of `context` as large as `bytes`.
+fn device_buffer(context: &Context, bytes: &[u8]) -> Result<DeviceBuffer, ModelsError> {
+    let size = u64::try_from(bytes.len()).map_err(|_| ModelsError::TooLarge)?;
+    Ok(context.alloc(ByteSize::new(size))?)
+}
+
+/// A copy of `bytes` into a device buffer their size on `stream`, to time.
+fn copy_in<'a>(
+    context: &Context,
+    stream: &'a Stream,
+    bytes: &'a [u8],
+) -> Result<impl FnMut() -> Result<(), ModelsError> + 'a, ModelsError> {
+    let mut device = device_buffer(context, bytes)?;
+    Ok(move || Ok(stream.copy_from_host(bytes, &mut device)?))
+}
+
+/// A copy of a device buffer the size of `bytes` into a host buffer on
+/// `stream`, to time.
+fn copy_out<'a>(
+    context: &Context,
+    stream: &'a Stream,
+    bytes: &[u8],
+) -> Result<impl FnMut() -> Result<(), ModelsError> + 'a, ModelsError> {
+    let device = device_buffer(context, bytes)?;
+    let mut host = bytes.to_vec();
+    Ok(move || Ok(stream.copy_to_host(&device, &mut host)?))
+}

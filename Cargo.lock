@@ -841,6 +841,7 @@ dependencies = [
  "ptxc-core",
  "ptxc-cuda",
  "ptxc-graph",
+ "ptxc-onnx",
  "ptxc-program",
  "ptxc-runtime",
  "ptxc-target",
