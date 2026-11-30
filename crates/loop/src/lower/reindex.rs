@@ -103,24 +103,52 @@ impl Lowerer<'_> {
     /// no other index: in channels-last, the channels (D92).
     pub(super) fn runs_in_input(&self, tile: &Tile, run: u64) -> bool {
         let compute = self.compute;
-        let param = &compute.inputs()[tile.tensor];
-        let dims = param.shape.dims();
-        let order = param.layout.memory_order(Rank::new(dims.len()));
-        let Some(innermost) = order.last().map(|axis| axis.index()) else { return false };
+        let dims = compute.inputs()[tile.tensor].shape.dims();
+        let Some(innermost) = self.stored_innermost(tile.tensor) else { return false };
         if !dims[innermost].get().is_multiple_of(run) {
             return false;
         }
         let TileSpace::Iteration { groups, index } = &tile.space else {
             return innermost + 1 == dims.len();
         };
-        let stepping = groups.last().and_then(|group| group.last()).copied();
-        let Some((axis, var)) = stepping.and_then(|axis| Some((axis, compute.axis_var(axis)?)))
-        else {
+        let Some(group) = groups.last() else { return false };
+        let whole_runs = group
+            .last()
+            .is_some_and(|&axis| compute.iter_vars()[axis].extent.get().is_multiple_of(run));
+        whole_runs && self.steps_alone(group, (index, innermost), run)
+    }
+
+    /// The innermost coordinate of `tile` along which its input stores
+    /// elements adjacent: for a box of the input's axes, the axis stored
+    /// innermost; reindexed, the last group whose innermost axis steps that
+    /// axis's index by one, and no other index.
+    pub(super) fn input_adjacent_coordinate(&self, tile: &Tile) -> Option<usize> {
+        let innermost = self.stored_innermost(tile.tensor)?;
+        let TileSpace::Iteration { groups, index } = &tile.space else { return Some(innermost) };
+        groups.iter().rposition(|group| self.steps_alone(group, (index, innermost), 1))
+    }
+
+    /// The axis of `tensor` its layout stores innermost.
+    fn stored_innermost(&self, tensor: TensorParamId) -> Option<usize> {
+        let param = &self.compute.inputs()[tensor];
+        let order = param.layout.memory_order(Rank::new(param.shape.dims().len()));
+        order.last().map(|axis| axis.index())
+    }
+
+    /// Whether `group`'s innermost axis steps `index[innermost]` by `step`,
+    /// and reads no other part of `index`.
+    fn steps_alone(
+        &self,
+        group: &[IterVarId],
+        (index, innermost): (&[ExprId], usize),
+        step: u64,
+    ) -> bool {
+        let compute = self.compute;
+        let Some(var) = group.last().and_then(|&axis| compute.axis_var(axis)) else {
             return false;
         };
         let reads_var = |part: ExprId| compute.exprs().vars(part).contains(&var);
-        compute.iter_vars()[axis].extent.get().is_multiple_of(run)
-            && compute.exprs().steps_with(index[innermost], var, run)
+        compute.exprs().steps_with(index[innermost], var, step)
             && index.iter().enumerate().all(|(at, &part)| at == innermost || !reads_var(part))
     }
 }
