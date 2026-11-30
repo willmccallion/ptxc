@@ -4,7 +4,7 @@
 use crate::buffer_plan::{BUFFER_ALIGNMENT, Buffer, BufferId, InputIndex, Location, OutputIndex};
 use crate::kernel::{KernelId, KernelSpec};
 use crate::step::Step;
-use ptxc_core::{ByteOffset, ByteSize, IndexVec, Shape, SizeError};
+use ptxc_core::{ByteOffset, ByteSize, IndexVec, Layout, Shape, SizeError};
 use ptxc_target::SmVersion;
 use thiserror::Error;
 
@@ -18,6 +18,9 @@ pub struct IoBinding {
     pub shape: Shape,
     /// The buffer it binds.
     pub buffer: BufferId,
+    /// The order the buffer holds its elements in: the runtime arranges an
+    /// input into it and restores an output from it (D92).
+    pub layout: Layout,
 }
 
 /// A program's pieces, before they are checked against each other.

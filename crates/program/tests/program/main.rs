@@ -6,7 +6,9 @@
 mod checks;
 mod format;
 
-use ptxc_core::{ByteOffset, ByteSize, DType, Dim, ElementCount, IndexVec, KernelName, Shape};
+use ptxc_core::{
+    ByteOffset, ByteSize, DType, Dim, ElementCount, IndexVec, KernelName, Layout, Shape,
+};
 use ptxc_program::{
     Buffer, BufferId, InputIndex, IoBinding, KernelId, KernelSpec, LaunchConfig, Location,
     OutputIndex, ProgramParts, Step,
@@ -35,6 +37,7 @@ pub(crate) fn sample() -> ProgramParts {
         name: name.into(),
         shape: shape.clone(),
         buffer: BufferId::new_index(buffer),
+        layout: Layout::RowMajor,
     };
     ProgramParts {
         target: SmVersion::SM_89,

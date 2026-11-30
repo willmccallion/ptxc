@@ -1,6 +1,6 @@
 //! `RuntimeError`: why a program did not load or run.
 
-use ptxc_core::{BytesError, DType, Shape, TensorError};
+use ptxc_core::{BytesError, DType, LayoutError, Shape, TensorError};
 use ptxc_cuda::{ComputeCapability, CudaError};
 use ptxc_target::SmVersion;
 use thiserror::Error;
@@ -46,4 +46,7 @@ pub enum RuntimeError {
     /// Output bytes that do not decode, which is a runtime bug.
     #[error(transparent)]
     Bytes(#[from] BytesError),
+    /// A tensor too large to arrange in its binding's layout on the host.
+    #[error(transparent)]
+    Layout(#[from] LayoutError),
 }
