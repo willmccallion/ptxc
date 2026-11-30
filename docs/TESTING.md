@@ -13,6 +13,7 @@ It plays the role spike plays for rvsim.
 | Golden IR tests | passes, lowering and printing produce the expected IR text | nothing | `cargo test` |
 | Float format tests | every encoding round-trips; every f32 rounds to nearest-even | nothing | `cargo test` (exhaustive: `--release -- --ignored`) |
 | Loop-interpreter checks | scheduled kernels compute what the graph interpreter computes, without races | nothing | `cargo test` |
+| Bank-conflict checks | a warp's shared-memory accesses, evaluated from a lowered kernel's indices, take the fewest wavefronts their width needs (`ptxc_testkit::banks`, as Nsight Compute counts them) | nothing | `cargo test` |
 | ptxas checks | every emitted kernel assembles for its target | ptxas (the flake; CI fetches NVIDIA's checksummed redistributable) | `cargo test` |
 | GPU tests | every op family's kernels, and whole compiled programs run by the runtime, match the loop interpreter bit for bit on the device (within tolerance where a stage multiplies on tensor cores, D60) | GPU | `cargo test --features gpu` |
 | ONNX conformance | interpreter and GPU agree with the official node tests | `data/onnx` | `ptxc conformance` |
