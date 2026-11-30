@@ -2140,3 +2140,35 @@ the old one.
     they pick the same class needs no labels at all (D25).
 - **Supersedes:** D25's manual download from image-net.org; its list of
   5,000 images, and where they are kept, stand.
+
+## D90. A greedy planner also orders buffers by area
+
+- **Context:** M4's exit asks for the peak arena within 10% of the lower
+  bound. BERT-base's arena was at its bound at batch 1 but 15% above it at
+  every batch from 8 up (#235). Its attention mask is small but live for
+  most of the program, and each layer has a hidden-state buffer live for
+  the whole layer. Greedy-by-size places both after the larger,
+  short-lived buffers around them, which by then fill every gap they could
+  take, so they go above them all. Linear scan did worse.
+- **Options:**
+  - replace the size order with another order: by area, size times the
+    steps live; by lifetime first, as XLA's temporal sort does; or
+    TensorFlow Lite's greedy-by-breadth;
+  - keep the size order and add another order, keeping the smaller plan, as
+    XLA tries several heap algorithms and keeps the best;
+  - an exact solver over the packing.
+- **Choice:** `Greedy { order }` places buffers by `Order::Size`, as
+  before, or by `Order::Area`. Emission runs greedy by size, linear scan
+  and greedy by area, in that order, and keeps the smallest arena, the
+  earlier on a tie, so the area order takes over only where it is strictly
+  smaller.
+- **Reason:**
+  - Measured on the target models at batches 1 to 256: area alone fixes
+    BERT-base but leaves ResNet-50 and GPT-2 11% above their bounds at
+    batch 8; the temporal and breadth orders leave BERT-base 15% above.
+    Size and area together reach the bound on every model at every batch.
+  - The orders share one placement, so the new planner is a sort key. A
+    tie keeps the existing planner's plan, so no program that already
+    reached its bound changes.
+  - Packing buffers optimally is NP-hard, and the greedy pair already
+    reaches the lower bound, which no plan can beat.

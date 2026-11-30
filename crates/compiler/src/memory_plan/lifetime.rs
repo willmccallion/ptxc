@@ -36,6 +36,12 @@ impl Lifetime {
         self.last
     }
 
+    /// How many steps the buffer is live over.
+    pub(crate) fn steps(self) -> u128 {
+        let (first, last) = (self.first.index(), self.last.index());
+        (last - first + 1) as u128
+    }
+
     /// `self` stretched to include `step`, a step after its first.
     const fn through(self, step: StepIndex) -> Self {
         Self { first: self.first, last: step }
@@ -144,6 +150,12 @@ mod tests {
             None,
         ];
         assert_eq!(found.iter().copied().collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn a_lifetime_counts_its_first_and_last_steps() {
+        assert_eq!(Lifetime::between(2, 4).steps(), 3);
+        assert_eq!(Lifetime::between(7, 7).steps(), 1);
     }
 
     #[test]

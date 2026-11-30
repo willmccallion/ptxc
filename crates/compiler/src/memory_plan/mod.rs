@@ -2,7 +2,7 @@
 //! `BufferAssignment`: each arena buffer is live from the first step touching
 //! it to the last, and buffers live at the same step never share a byte.
 
-mod greedy_by_size;
+mod greedy;
 mod lifetime;
 mod linear_scan;
 mod planner;
@@ -11,7 +11,7 @@ mod verify;
 pub use verify::ArenaError;
 
 use crate::error::CompileError;
-use greedy_by_size::GreedyBySize;
+use greedy::{Greedy, Order};
 use lifetime::{lifetimes, peak_live_bytes};
 use linear_scan::LinearScan;
 use planner::{ArenaPlan, MemoryPlanner, Request};
@@ -41,8 +41,10 @@ pub(crate) struct Unplaced {
 }
 
 /// The planners `place` runs, keeping the smallest arena; the first wins a
-/// tie.
-const PLANNERS: [&dyn MemoryPlanner; 2] = [&GreedyBySize, &LinearScan];
+/// tie, so a planner later in the list takes over only where it does
+/// strictly better.
+const PLANNERS: [&dyn MemoryPlanner; 3] =
+    [&Greedy { order: Order::Size }, &LinearScan, &Greedy { order: Order::Area }];
 
 /// `buffers` located, each `Place::Arena` one in an arena planned so that
 /// buffers `steps` touch at the same step never share a byte; and the

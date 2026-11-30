@@ -33,8 +33,9 @@ pub(crate) trait MemoryPlanner {
 #[allow(clippy::unwrap_used, reason = "test code: a panic is a test failure")]
 mod tests {
     use super::{MemoryPlanner, Request};
-    use crate::memory_plan::greedy_by_size::GreedyBySize;
+    use crate::memory_plan::greedy::{Greedy, Order};
     use crate::memory_plan::lifetime::{Lifetime, peak_live_bytes};
+    use crate::memory_plan::linear_scan::LinearScan;
     use crate::memory_plan::verify::{Placed, verify};
     use crate::memory_plan::{PLANNERS, smallest_plan};
     use proptest::prelude::*;
@@ -52,9 +53,32 @@ mod tests {
 
         let chosen = smallest_plan(&requests).unwrap();
 
-        assert_eq!(GreedyBySize.plan(&requests).unwrap().size, ByteSize::new(2048));
+        assert_eq!(
+            Greedy { order: Order::Size }.plan(&requests).unwrap().size,
+            ByteSize::new(2048)
+        );
         assert_eq!(chosen.size, ByteSize::new(1536));
         assert_eq!(chosen.offsets.iter().map(|o| o.get()).collect::<Vec<_>>(), [0, 768, 0, 768]);
+    }
+
+    #[test]
+    fn the_area_order_reaches_the_bound_where_the_others_strand_a_long_lived_buffer() {
+        let request = |size, first, last| Request {
+            size: ByteSize::new(size),
+            lifetime: Some(Lifetime::between(first, last)),
+        };
+        let requests =
+            [request(1024, 4, 5), request(512, 0, 3), request(1024, 2, 4), request(768, 0, 1)];
+
+        let chosen = smallest_plan(&requests).unwrap();
+
+        assert_eq!(
+            Greedy { order: Order::Size }.plan(&requests).unwrap().size,
+            ByteSize::new(2560)
+        );
+        assert_eq!(LinearScan.plan(&requests).unwrap().size, ByteSize::new(2560));
+        assert_eq!(chosen.size, ByteSize::new(2048));
+        assert_eq!(chosen.offsets.iter().map(|o| o.get()).collect::<Vec<_>>(), [1024, 1024, 0, 0]);
     }
 
     /// Up to 60 requests of up to 5000 bytes, each live over a few of 40
