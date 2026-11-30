@@ -17,8 +17,14 @@ INPUTS = DATA / "inputs"
 #: Cached reference outputs, keyed by model, input set and tool.
 REFERENCE = DATA / "reference"
 
-#: The ImageNet validation images, downloaded by hand (D25).
+#: The ImageNet validation images D25 lists, under their original names,
+#: which `ptxc-baselines imagenet-val` extracts from `IMAGENET_1K` (D89).
 IMAGENET_VAL = DATA / "datasets" / "imagenet-val"
+
+#: Hugging Face's `ILSVRC/imagenet-1k` validation split, downloaded by hand
+#: after accepting ImageNet's terms: `data/*.parquet`, `SHA256SUMS` and the
+#: dataset's `REVISION` (D89).
+IMAGENET_1K = DATA / "datasets" / "imagenet-1k"
 
 #: ImageNetV2's matched-frequency images, an interim stand-in (D35), which
 #: `cargo xtask fetch imagenetv2` downloads: `<class>/<name>.jpeg`.

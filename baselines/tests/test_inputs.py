@@ -105,3 +105,17 @@ def test_too_few_imagenet_v2_images_is_an_error(tmp_path):
 
     with pytest.raises(ValueError, match="fewer than 3"):
         inputs.imagenet_v2_names(tmp_path, count=3)
+
+
+def test_a_set_not_made_in_parts_is_its_own_only_part(tmp_path):
+    assert inputs.parts(tmp_path) == [tmp_path]
+
+
+def test_labels_are_written_as_an_int64_vector(tmp_path):
+    from onnx import load_tensor, numpy_helper
+
+    inputs.write_labels(tmp_path, [5, 0, 999])
+
+    labels = numpy_helper.to_array(load_tensor(str(tmp_path / "label_0.pb")))
+    assert labels.dtype == np.int64
+    assert list(labels) == [5, 0, 999]
