@@ -8,7 +8,7 @@ use ptxc_core::float::Overflow;
 use ptxc_core::{DType, Dim, HostTensor};
 use ptxc_loop::{
     BinaryOp, ComputeBuilder, ComputeDef, ComputeName, ExprId, ReduceOp, Schedule, TensorExpr,
-    TensorName, VarName, run,
+    TensorName, VarName, print_schedule, run,
 };
 use ptxc_schedule::default_schedule;
 use ptxc_target::{SmVersion, preset};
@@ -110,6 +110,38 @@ fn a_product_gives_blocks_of_16_by_16_threads_a_64_by_64_tile_each() {
     // Four stages of both 64 by 8 f32 slices.
     assert_eq!(kernel.smem().get(), 4 * 2 * 64 * 8 * 4);
     golden::check("matmul_simt.txt", &text).unwrap();
+}
+
+/// A right operand stored depth innermost is staged depth by columns, as
+/// the threads read it, and filled along its rows (#189); one stored depth
+/// outermost already is.
+#[test]
+fn on_cuda_cores_a_transposed_right_operand_is_staged_depth_by_columns() {
+    let target = preset(SmVersion::SM_89).unwrap();
+    let printed = |layout| {
+        let compute = product(DType::F32, [2, 64, 64, 32], layout);
+        print_schedule(&default_schedule(compute, &target).unwrap())
+    };
+
+    let transposed = printed(Layout { b_transposed: true, ..PLAIN });
+    let plain = printed(PLAIN);
+
+    assert!(transposed.contains("reindex b [batch] [k] [j]"), "{transposed}");
+    assert!(!plain.contains("reindex"), "{plain}");
+}
+
+/// A right operand indexed `[batch, n, k]` but stored channels-last, its
+/// columns innermost, already is stored depth by columns.
+#[test]
+fn on_cuda_cores_a_right_operand_stored_columns_innermost_is_not_reindexed() {
+    let target = preset(SmVersion::SM_89).unwrap();
+    let indexed = product(DType::F32, [2, 64, 64, 32], Layout { b_transposed: true, ..PLAIN });
+    let stored = [ptxc_core::Layout::RowMajor, ptxc_core::Layout::ChannelsLast];
+    let compute = (*indexed).clone().with_layouts(&stored, &[ptxc_core::Layout::RowMajor]);
+
+    let printed = print_schedule(&default_schedule(Arc::new(compute.unwrap()), &target).unwrap());
+
+    assert!(!printed.contains("reindex"), "{printed}");
 }
 
 #[test]

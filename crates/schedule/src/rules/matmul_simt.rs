@@ -5,8 +5,10 @@
 
 use super::bind;
 use super::matmul_loops::{GemmLoops, bind_blocks, parts, pipeline_step, stage_operands};
+use super::matmul_shape::{Product, operand_axes};
 use crate::tiling::{BlockTile, TileShape};
-use ptxc_loop::{Open, Primitive, Schedule, ScheduleError, StageCount, ThreadAxis};
+use ptxc_core::Rank;
+use ptxc_loop::{IterVarId, Open, Primitive, Schedule, ScheduleError, StageCount, ThreadAxis};
 use ptxc_target::Target;
 
 /// Hand-picked until the search tunes it: 256 threads, each accumulating a
@@ -24,12 +26,16 @@ const TILE: BlockTile = BlockTile {
 /// block's threads on `threadIdx.y` and `threadIdx.x`, a thread's columns
 /// innermost; and the reduction split into staged, pipelined steps, inside
 /// which a thread sums its tile with the step's depth and its own rows and
-/// columns unrolled.
+/// columns unrolled. A `product`'s right operand stored depth innermost is
+/// staged depth by columns.
 pub(crate) fn tiled_on_cuda_cores(
     schedule: &mut Schedule<Open>,
-    loops: &GemmLoops,
+    (loops, product): (&GemmLoops, Option<Product>),
     target: &Target,
 ) -> Result<(), ScheduleError> {
+    if let Some(product) = product {
+        stage_rhs_by_depth(schedule, product)?;
+    }
     let [row_block, row_thread, row_own] =
         parts(schedule, loops.row, &[TILE.threads.rows, TILE.per_thread.rows])?;
     let [column_block, column_thread, column_own] =
@@ -48,4 +54,29 @@ pub(crate) fn tiled_on_cuda_cores(
         schedule.apply(Primitive::Unroll { loop_ })?;
     }
     Ok(())
+}
+
+/// Stages `product`'s right operand, where its layout stores its depth
+/// innermost (`b` transposed), as rows of depth by columns, the order the
+/// rule's threads read it in: a warp's reads at one step of the depth then
+/// fall in different banks rather than one, 32 words apart. Its fill reads
+/// the operand along the depth and writes the tile's columns, as CUTLASS's
+/// SIMT tile iterators transpose a column-major operand (#189).
+fn stage_rhs_by_depth(
+    schedule: &mut Schedule<Open>,
+    product: Product,
+) -> Result<(), ScheduleError> {
+    let compute = schedule.compute();
+    let Some(axes) = operand_axes(compute, product.rhs) else { return Ok(()) };
+    let order = compute.inputs()[product.rhs].layout.memory_order(Rank::new(axes.len()));
+    if order.last().map(|axis| axes[axis.index()]) != Some(product.depth) {
+        return Ok(());
+    }
+    let mut groups: Vec<Vec<IterVarId>> = axes
+        .iter()
+        .filter(|&&axis| axis != product.depth && axis != product.column)
+        .map(|&axis| vec![axis])
+        .collect();
+    groups.extend([vec![product.depth], vec![product.column]]);
+    schedule.apply(Primitive::Reindex { tensor: product.rhs, groups })
 }
