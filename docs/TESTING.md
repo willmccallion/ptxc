@@ -222,6 +222,29 @@ uv run --project baselines ptxc-baselines reference --tool torch --model bert-ba
 cargo test --release -p ptxc-runtime --features gpu --test gpu -- --ignored models::
 ```
 
+`ptxc check-model` checks M4's accuracy bounds on the GPU (D89):
+
+- **ResNet-50:** top-1 on D25's 5,000 validation images, in parts of 100,
+  against PyTorch's on the same preprocessed images, with how often the two
+  pick the same class. It passes when the two top-1s are within 0.1 points,
+  compared in whole images.
+- **BERT-base:** its outputs on 256 fixed sequences, within the per-dtype
+  tolerance of PyTorch's.
+
+The validation images come from Hugging Face's `ILSVRC/imagenet-1k`
+(accept ImageNet's terms there first), downloaded into
+`data/datasets/imagenet-1k/` with its `SHA256SUMS` and `REVISION`:
+
+```
+uv run --project baselines ptxc-baselines imagenet-val                 # data/datasets/imagenet-val/
+uv run --project baselines ptxc-baselines images --source imagenet --count 5000 --batch 100 --dtype f16
+uv run --project baselines ptxc-baselines reference --tool torch --model resnet50-f16 --inputs imagenet-val-5000-batch100-f16
+uv run --project baselines ptxc-baselines random --model bert-base --batch 256 --sequence 128 --seed 0
+uv run --project baselines ptxc-baselines reference --tool torch --model bert-base-f16 --inputs bert-base-batch256-sequence128-seed0
+cargo run --release -p ptxc-cli -- check-model resnet50 --dtype f16
+cargo run --release -p ptxc-cli -- check-model bert-base --dtype f16
+```
+
 The fuzz cases are checked against ONNX Runtime the same way:
 
 ```

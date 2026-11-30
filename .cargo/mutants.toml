@@ -17,6 +17,11 @@ exclude_re = [
     "replace download -> Result<Vec<u8>, ureq::Error>",
     # Download, then call code that is tested; each fetch was checked by hand.
     "replace (onnx_tests|imagenet_v2|fetch) -> Result<\\(\\), FetchError> with Ok\\(\\(\\)\\)",
+    # `ptxc check-model`'s runs need the GPU and the models, images and
+    # references baselines makes (D89), which tests never download; the
+    # command itself is their check, and its scoring is tested on its own.
+    "check_model/(mod|imagenet|outputs)\\.rs:[0-9]+:[0-9]+: replace (run|check|score_part) -> anyhow::Result<.*> with Ok",
+    "check_model/imagenet\\.rs:[0-9]+:[0-9]+: replace progress with \\(\\)",
     # Debug output is for diagnostics; no behaviour depends on it.
     "replace <impl (fmt::)?Debug for .*>::fmt -> (fmt::)?Result with Ok\\(Default::default\\(\\)\\)",
     # Leaking a stream, event, module, captured or executable graph, or the

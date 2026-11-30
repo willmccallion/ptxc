@@ -1,3 +1,45 @@
-//! `ptxc check-model`: whole-model accuracy against cached PyTorch references.
+//! `ptxc check-model`: a target model's accuracy on real data, compiled and
+//! run on GPU 0, against PyTorch running the module the model was exported
+//! from (TESTING.md, D89).
 
+mod imagenet;
+mod outputs;
 mod score;
+mod tally;
+
+use crate::args::{CheckModelArgs, ModelPrecision, TargetModel};
+use crate::commands::compile::{compile_with, describe};
+use crate::ui;
+use ptxc_cuda::{DeviceOrdinal, Driver};
+use ptxc_onnx::ImportOptions;
+use ptxc_runtime::{Eager, Executor, load};
+use ptxc_testkit::data::Precision;
+use std::path::Path;
+use std::process::ExitCode;
+
+/// The exit code when the model's accuracy is outside its bounds.
+const OUTSIDE_BOUNDS: u8 = 1;
+
+/// Checks `args.model` in `args.dtype`, and fails outside M4's bounds.
+pub(crate) fn run(args: &CheckModelArgs) -> anyhow::Result<ExitCode> {
+    ui::section("Check model");
+    let precision = match args.dtype {
+        ModelPrecision::F32 => Precision::F32,
+        ModelPrecision::F16 => Precision::F16,
+    };
+    let passed = match args.model {
+        TargetModel::Resnet50 => imagenet::check(precision)?,
+        TargetModel::BertBase => outputs::check(precision)?,
+    };
+    ui::stat("Result", if passed { "PASS" } else { "FAIL" });
+    Ok(if passed { ExitCode::SUCCESS } else { ExitCode::from(OUTSIDE_BOUNDS) })
+}
+
+/// The ONNX model at `path`, imported with `options`, compiled and loaded
+/// onto GPU 0 to run eagerly.
+fn executor(path: &Path, options: ImportOptions) -> anyhow::Result<Executor<Eager>> {
+    let program = compile_with(path, options)?;
+    describe(&program)?;
+    let device = Driver::load()?.device(DeviceOrdinal::new(0))?;
+    Ok(Executor::eager(load(program, &device)?))
+}

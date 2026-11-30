@@ -2090,3 +2090,53 @@ the old one.
   graph that a framework would not normally run. PyTorch's default lets
   cuBLAS reduce an f16 product in f16, which would make the reference
   looser than the precision it stands for.
+
+## D89. ImageNet from Hugging Face's shards, scored in parts against PyTorch
+
+- **Context:** M4's exit compares ResNet-50's f16 top-1 on D25's 5,000
+  validation images with PyTorch's, and BERT-base's outputs within
+  tolerance (#207). image-net.org refused connections when the images were
+  needed, so D25's download could not be made.
+- **Options:**
+  - for the images: wait for image-net.org; Hugging Face's gated
+    `ILSVRC/imagenet-1k`, the same validation set under ImageNet's own terms,
+    as parquet shards; Kaggle's copy;
+  - for a set of 5,000 images: one input set, a 1.5 GB tensor in f16 and
+    one run of 5,000; or parts of a batch each, each an input set of its
+    own;
+  - for the bound: compare the top-1s as floats, or count images.
+- **Choice:**
+  - The validation split is downloaded by hand from Hugging Face, after
+    accepting ImageNet's terms, into `data/datasets/imagenet-1k/` with its
+    `SHA256SUMS` and `REVISION`. `ptxc-baselines imagenet-val` checks every
+    shard against its checksum and writes D25's 5,000 images, byte for byte,
+    under their original names into `data/datasets/imagenet-val/`, with each
+    image's class in `labels.json`. It checks that every listed image is
+    there once, and that every class is its synset's position in sorted
+    order, as torchvision numbers them.
+  - `images --batch N` writes a set in parts of N images, `part-<k>/`, each
+    an input set with its images' classes in `label_0.pb`. References are
+    cached part by part. ResNet-50's set is in parts of 100, whose working
+    memory in f16, 361 MB, fits an 8 GB GPU.
+  - `ptxc check-model resnet50` compiles the model once for a part, runs
+    every part on GPU 0, and counts the images ptxc, PyTorch and both get
+    right. It passes when the counts the two get right differ by at most a
+    thousandth of the images, which is 0.1 points in whole numbers, and
+    reports how often the two pick the same class.
+  - `ptxc check-model bert-base` runs 256 of the seeded random sequences as
+    one batch and compares both outputs with PyTorch's within the per-dtype
+    tolerance for its longest reduction.
+- **Reason:**
+  - The shards are ImageNet's validation set itself, under its own terms,
+    and their checksums and the class-order check catch a corrupt download
+    or a relabelled one before any accuracy is measured.
+  - Parts keep every run, file and cached reference the size of one batch,
+    and each part is an input set like any other, so the existing reference
+    caching applies unchanged.
+  - Comparing counts of images makes the bound exact: no rounding in the
+    checker can move a result across it.
+  - The comparison is paired: both models see the same images, so only the
+    images where they disagree move the difference, and the rate at which
+    they pick the same class needs no labels at all (D25).
+- **Supersedes:** D25's manual download from image-net.org; its list of
+  5,000 images, and where they are kept, stand.

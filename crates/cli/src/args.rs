@@ -28,6 +28,37 @@ pub(crate) enum Command {
     FuzzExport(FuzzExportArgs),
     /// Check exported fuzz cases against ONNX Runtime's cached outputs.
     FuzzOrt(FuzzOrtArgs),
+    /// Check a target model's accuracy on real data against PyTorch's.
+    CheckModel(CheckModelArgs),
+}
+
+/// `ptxc check-model`'s arguments.
+#[derive(Debug, clap::Args)]
+pub(crate) struct CheckModelArgs {
+    /// The target model.
+    #[arg(value_enum)]
+    pub(crate) model: TargetModel,
+    /// The precision it is exported and run in.
+    #[arg(long, value_enum)]
+    pub(crate) dtype: ModelPrecision,
+}
+
+/// A target model whose accuracy `ptxc check-model` checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum TargetModel {
+    /// ResNet-50: top-1 on D25's 5,000 ImageNet validation images.
+    Resnet50,
+    /// BERT-base: its outputs on 256 fixed sequences.
+    BertBase,
+}
+
+/// A precision the target models are exported in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum ModelPrecision {
+    /// As trained.
+    F32,
+    /// Halved, as `module.half()` makes it.
+    F16,
 }
 
 /// `ptxc fuzz-export`'s arguments.

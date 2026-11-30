@@ -26,12 +26,15 @@ pub(crate) fn run(args: &CompileArgs) -> anyhow::Result<ExitCode> {
 /// The program for the ONNX model at `path`, its symbolic dimensions sized
 /// by `dims`, for `sm_89`.
 pub(crate) fn compile_model(path: &Path, dims: &[(String, Dim)]) -> anyhow::Result<Program> {
+    let symbolic_dims = dims.iter().cloned().collect();
+    compile_with(path, ImportOptions { symbolic_dims, ..ImportOptions::default() })
+}
+
+/// The program for the ONNX model at `path`, imported with `options` and
+/// its external data read from beside it, for `sm_89`.
+pub(crate) fn compile_with(path: &Path, options: ImportOptions) -> anyhow::Result<Program> {
     let onnx = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    let options = ImportOptions {
-        symbolic_dims: dims.iter().cloned().collect(),
-        model_dir: path.parent().map(Path::to_path_buf),
-        ..ImportOptions::default()
-    };
+    let options = ImportOptions { model_dir: path.parent().map(Path::to_path_buf), ..options };
     let target = preset(SmVersion::SM_89)?;
     let compiled = Compilation::import(&onnx, &options, target)
         .and_then(|imported| imported.optimize()?.partition()?.lower()?.schedule()?.emit())

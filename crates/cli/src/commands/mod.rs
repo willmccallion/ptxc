@@ -21,5 +21,6 @@ pub(crate) fn run(args: &Args) -> anyhow::Result<ExitCode> {
         Command::Fuzz(fuzz) => fuzz::run(fuzz),
         Command::FuzzExport(export) => fuzz::export::run(export),
         Command::FuzzOrt(ort) => fuzz::ort::run(ort),
+        Command::CheckModel(check) => check_model::run(check),
     }
 }
