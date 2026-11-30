@@ -99,11 +99,36 @@ impl Executor<Graphed> {
     /// inputs copied into the recorded buffers, the graph replayed, and the
     /// outputs read back.
     pub fn run(&mut self, inputs: &[HostTensor]) -> Result<Vec<HostTensor>, RuntimeError> {
-        let Graphed { stream, inputs: staged, outputs, graph } = &mut self.state;
-        stage(stream, &self.loaded.program, staged, inputs)?;
-        graph.launch(stream)?;
-        stream.synchronize()?;
-        download(stream, &self.loaded.program, outputs)
+        self.stage(inputs)?;
+        self.enqueue()?;
+        self.state.stream.synchronize()?;
+        self.outputs()
+    }
+
+    /// Copies `inputs` into the recorded buffers on the executor's stream,
+    /// after checking each against its binding, for the replays queued
+    /// after.
+    pub fn stage(&mut self, inputs: &[HostTensor]) -> Result<(), RuntimeError> {
+        let Graphed { stream, inputs: staged, .. } = &mut self.state;
+        stage(stream, &self.loaded.program, staged, inputs)
+    }
+
+    /// Queues one replay on the executor's stream without waiting for it,
+    /// on the inputs last staged, leaving the outputs on the device: what
+    /// the benchmarks time.
+    pub fn enqueue(&self) -> Result<(), RuntimeError> {
+        Ok(self.state.graph.launch(&self.state.stream)?)
+    }
+
+    /// The outputs, read back on the executor's stream after the replays
+    /// queued there, in the program's declared order.
+    pub fn outputs(&self) -> Result<Vec<HostTensor>, RuntimeError> {
+        download(&self.state.stream, &self.loaded.program, &self.state.outputs)
+    }
+
+    /// The stream the executor replays on, for timing its replays.
+    pub const fn stream(&self) -> &Stream {
+        &self.state.stream
     }
 }
 

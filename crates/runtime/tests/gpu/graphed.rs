@@ -84,3 +84,19 @@ fn a_graph_refuses_inputs_of_the_wrong_count_type_or_shape() {
     assert!(matches!(shape, RuntimeError::Input { .. }), "{shape}");
     assert_eq!(graphed.run(&[x()]).unwrap().len(), 1);
 }
+
+#[test]
+fn staged_inputs_replay_on_the_device_until_the_outputs_are_read() {
+    let (graph, inputs) = mlp();
+    let (eager, mut graphed) = both(&compiled(graph));
+    let expected = eager.run(&inputs).unwrap();
+
+    graphed.stage(&inputs).unwrap();
+    for _ in 0..3 {
+        graphed.enqueue().unwrap();
+    }
+    let outputs = graphed.outputs().unwrap();
+
+    assert_same(&outputs, &expected, "three replays of one staging");
+    assert_same(&graphed.run(&inputs).unwrap(), &expected, "a run after them");
+}
