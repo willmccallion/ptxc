@@ -14,7 +14,7 @@ pub(crate) use loop_tree::CacheId;
 pub use loop_tree::{
     CacheRead, Guard, Loop, LoopAnnotation, LoopId, LoopKind, LoopTree, Reindexed, Tensorized,
 };
-pub use primitive::{Primitive, SplitFactor, StageCount, ThreadAxis};
+pub use primitive::{Primitive, RowPadding, SplitFactor, StageCount, ThreadAxis};
 pub use trace::Trace;
 pub use validate::Validated;
 pub(crate) use validate::WARP_LANES;
@@ -80,6 +80,10 @@ impl Schedule<Open> {
             Primitive::Swizzle { tensor, swizzle } => {
                 let compute = Arc::clone(&self.compute);
                 self.record(step, |tree| tree.swizzle(&compute, tensor, swizzle))
+            }
+            Primitive::PadRows { tensor, padding } => {
+                let compute = Arc::clone(&self.compute);
+                self.record(step, |tree| tree.pad_rows(&compute, tensor, padding))
             }
             Primitive::Pipeline { loop_, stages } => {
                 self.record(step, |tree| tree.pipeline(loop_, stages))

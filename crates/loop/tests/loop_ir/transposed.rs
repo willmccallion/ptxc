@@ -1,6 +1,6 @@
 //! A transposed operand staged depth by columns, as the CUDA-core rule
 //! stages one (#189): filled along its input's rows, down its tile's
-//! columns.
+//! columns, and with its tile's rows padded.
 
 use crate::compute_build::{load, shape};
 use crate::interp::{ints, run_default, tensor};
@@ -104,5 +104,20 @@ fn a_transposed_operand_staged_depth_by_columns_fills_along_its_rows() {
     let input = kernel.params()[1].buffer;
     let [[_, first], [_, second]] = [0, 1].map(|x| first_copy(&kernel, input, x));
     assert_eq!(second - first, 1);
+    agrees_by_depth(&compute, &kernel);
+}
+
+#[test]
+fn a_transposed_operand_with_padded_rows_fills_each_row_past_the_last_ones_padding() {
+    let (compute, mut schedule) = staged_by_depth();
+    let padding = RowPadding::new(4).unwrap();
+    schedule.apply(Primitive::PadRows { tensor: TensorParamId::new(1), padding }).unwrap();
+
+    let kernel = lower(schedule);
+
+    let input = kernel.params()[1].buffer;
+    let [[first, _], [second, _]] = [0, 1].map(|x| first_copy(&kernel, input, x));
+    assert_eq!(second - first, 4 + 4);
+    assert_eq!(kernel.smem().get(), 4 * (4 + 4) * 4);
     agrees_by_depth(&compute, &kernel);
 }

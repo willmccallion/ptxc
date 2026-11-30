@@ -7,7 +7,7 @@ use super::apply::cache::{LoadSite, loads_of};
 use super::error::ScheduleError;
 use super::loop_tree::{CacheRead, LoopAnnotation, LoopKind, LoopTree};
 use crate::compute::ComputeDef;
-use crate::lower::{slots_at, tile_extents};
+use crate::lower::{slots_at, stored_extents, tile_extents};
 use ptxc_core::{ByteSize, Dim};
 use ptxc_target::Target;
 
@@ -123,8 +123,10 @@ fn check_shared_memory(
     Ok(())
 }
 
-/// The bytes of one copy of `cache`'s tile of `extents`, if they fit `u64`.
+/// The bytes of one copy of `cache`'s tile of `extents` as its buffer
+/// stores it, rows padded, if they fit `u64`.
 fn tile_bytes(compute: &ComputeDef, cache: &CacheRead, extents: &[Dim]) -> Option<u64> {
     let element = compute.inputs()[cache.tensor].dtype.element_size().get();
-    extents.iter().try_fold(element, |size, dim| size.checked_mul(dim.get()))
+    let stored = stored_extents(extents, cache.row_padding);
+    stored.iter().try_fold(element, |size, dim| size.checked_mul(dim.get()))
 }

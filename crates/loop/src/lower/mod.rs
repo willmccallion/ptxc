@@ -14,7 +14,7 @@ mod tensorize;
 
 use crate::schedule::{LoopAnnotation, LoopKind, Schedule, Validated};
 use crate::stmt::{LaunchShape, LoweredKernel, MemScope};
-pub(crate) use cache::{slots_at, tile_extents};
+pub(crate) use cache::{slots_at, stored_extents, tile_extents};
 use context::Lowerer;
 use ptxc_core::KernelName;
 use ptxc_target::{BlockCount, SmemBytes, ThreadsPerBlock};

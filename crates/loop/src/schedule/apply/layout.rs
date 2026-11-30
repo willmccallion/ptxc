@@ -1,8 +1,9 @@
-//! Applies `swizzle`.
+//! Applies `swizzle` and `pad_rows`, which place a staged tile's elements.
 
 use crate::compute::{ComputeDef, TensorParamId};
 use crate::schedule::error::ScheduleError;
-use crate::schedule::loop_tree::LoopTree;
+use crate::schedule::loop_tree::{CacheRead, LoopTree};
+use crate::schedule::primitive::RowPadding;
 use crate::stmt::Swizzle;
 
 impl LoopTree {
@@ -15,14 +16,36 @@ impl LoopTree {
     ) -> Result<(), ScheduleError> {
         let input = compute.inputs().get(tensor).ok_or(ScheduleError::UnknownTensor(tensor))?;
         let cache = self
-            .caches
-            .iter_mut()
-            .find(|cache| cache.tensor == tensor)
+            .staged_mut(tensor)
             .ok_or_else(|| ScheduleError::SwizzleUnstaged(input.name.clone()))?;
         if cache.swizzle.is_some() {
             return Err(ScheduleError::AlreadySwizzled(input.name.clone()));
         }
         cache.swizzle = Some(swizzle);
         Ok(())
+    }
+
+    /// Follows each row of `tensor`'s staged tile with `padding` unused
+    /// elements.
+    pub(crate) fn pad_rows(
+        &mut self,
+        compute: &ComputeDef,
+        tensor: TensorParamId,
+        padding: RowPadding,
+    ) -> Result<(), ScheduleError> {
+        let input = compute.inputs().get(tensor).ok_or(ScheduleError::UnknownTensor(tensor))?;
+        let cache = self
+            .staged_mut(tensor)
+            .ok_or_else(|| ScheduleError::PadUnstaged(input.name.clone()))?;
+        if cache.row_padding.is_some() {
+            return Err(ScheduleError::AlreadyPadded(input.name.clone()));
+        }
+        cache.row_padding = Some(padding);
+        Ok(())
+    }
+
+    /// The stage of `tensor`, if it is staged.
+    fn staged_mut(&mut self, tensor: TensorParamId) -> Option<&mut CacheRead> {
+        self.caches.iter_mut().find(|cache| cache.tensor == tensor)
     }
 }

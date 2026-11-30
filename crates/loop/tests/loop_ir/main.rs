@@ -12,6 +12,7 @@ mod fused;
 mod inline;
 mod interp;
 mod lower;
+mod padded_rows;
 mod padding;
 mod pipeline;
 mod reindex;

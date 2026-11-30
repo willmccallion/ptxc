@@ -48,7 +48,14 @@ impl LoopTree {
             return Err(ScheduleError::AlreadyCached(input.name.clone()));
         }
         let (index, padding) = shared_read(compute, tensor)?;
-        self.caches.push(CacheRead { tensor, at, index, padding, swizzle: None });
+        self.caches.push(CacheRead {
+            tensor,
+            at,
+            index,
+            padding,
+            swizzle: None,
+            row_padding: None,
+        });
         Ok(())
     }
 }

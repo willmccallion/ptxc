@@ -1,7 +1,7 @@
 //! `LoopTree`: a compute definition's loop nest as a schedule has shaped it.
 
 use super::error::ScheduleError;
-use super::primitive::{StageCount, ThreadAxis};
+use super::primitive::{RowPadding, StageCount, ThreadAxis};
 use crate::compute::{ComputeDef, IterKind, IterVarId, Scalar, TensorParamId, VarName};
 use crate::expr::{Expr, ExprArena, ExprId, Interval, Simplifier, VarId, VarRanges};
 use crate::stmt::Swizzle;
@@ -87,6 +87,8 @@ pub struct CacheRead {
     pub padding: Option<Scalar>,
     /// The swizzle the tile's bytes are placed by, if any.
     pub swizzle: Option<Swizzle>,
+    /// The unused elements after each row of the tile, if any.
+    pub row_padding: Option<RowPadding>,
 }
 
 /// An input whose staged tile is a box in the iteration space
