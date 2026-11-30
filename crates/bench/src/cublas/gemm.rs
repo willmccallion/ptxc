@@ -159,14 +159,13 @@ mod gpu {
         for dtype in [GemmType::F32, GemmType::F16, GemmType::Bf16] {
             for layout in [Layout::Nn, Layout::Nt, Layout::Tn] {
                 let problem = GemmProblem { shape: SHAPE, dtype, layout };
-                let ([a, b], c) = inputs(&context, problem);
                 let stream = context.stream().unwrap();
+                let ([a, b], c) = inputs((&context, &stream), problem);
                 let mut handle = Handle::new(&stream).unwrap();
 
                 gemm(&mut handle, problem, [&a, &b], &c).unwrap();
-                stream.synchronize().unwrap();
 
-                assert_eq!(download(problem, &c), expected(SHAPE), "{problem:?}");
+                assert_eq!(download(&stream, problem, &c), expected(SHAPE), "{problem:?}");
             }
         }
     }

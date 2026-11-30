@@ -6,11 +6,13 @@ use ptxc_cuda::CudaError;
 
 #[test]
 fn bytes_round_trip_through_device_memory() {
-    let mut buffer = context().alloc(ByteSize::new(5)).unwrap();
+    let context = context();
+    let mut buffer = context.alloc(ByteSize::new(5)).unwrap();
+    let stream = context.stream().unwrap();
     let mut back = [0_u8; 5];
 
-    buffer.copy_from_host(&[1, 2, 3, 4, 5]).unwrap();
-    buffer.copy_to_host(&mut back).unwrap();
+    stream.copy_from_host(&[1, 2, 3, 4, 5], &mut buffer).unwrap();
+    stream.copy_to_host(&buffer, &mut back).unwrap();
 
     assert_eq!(back, [1, 2, 3, 4, 5]);
     assert_eq!(buffer.size(), ByteSize::new(5));
@@ -18,11 +20,15 @@ fn bytes_round_trip_through_device_memory() {
 
 #[test]
 fn a_copy_of_the_wrong_size_is_rejected() {
-    let mut buffer = context().alloc(ByteSize::new(4)).unwrap();
+    let context = context();
+    let mut buffer = context.alloc(ByteSize::new(4)).unwrap();
+    let stream = context.stream().unwrap();
 
-    let error = buffer.copy_from_host(&[0; 3]).unwrap_err();
+    let to = stream.copy_from_host(&[0; 3], &mut buffer).unwrap_err();
+    let from = stream.copy_to_host(&buffer, &mut [0; 5]).unwrap_err();
 
-    assert_eq!(error, CudaError::CopySize { host: ByteSize::new(3), device: ByteSize::new(4) });
+    assert_eq!(to, CudaError::CopySize { host: ByteSize::new(3), device: ByteSize::new(4) });
+    assert_eq!(from, CudaError::CopySize { host: ByteSize::new(5), device: ByteSize::new(4) });
 }
 
 #[test]
@@ -35,12 +41,14 @@ fn an_impossible_allocation_names_the_driver_error() {
 
 #[test]
 fn handles_work_from_another_thread() {
-    let mut buffer = context().alloc(ByteSize::new(2)).unwrap();
-    buffer.copy_from_host(&[7, 9]).unwrap();
+    let context = context();
+    let mut buffer = context.alloc(ByteSize::new(2)).unwrap();
+    let stream = context.stream().unwrap();
+    stream.copy_from_host(&[7, 9], &mut buffer).unwrap();
 
     let back = std::thread::spawn(move || {
         let mut back = [0_u8; 2];
-        buffer.copy_to_host(&mut back).unwrap();
+        stream.copy_to_host(&buffer, &mut back).unwrap();
         back
     })
     .join()
@@ -76,20 +84,19 @@ fn a_slice_must_lie_within_its_buffer() {
 }
 
 #[test]
-fn a_stream_copies_between_slices_in_order() {
+fn a_stream_copies_between_slices_and_to_the_host_in_order() {
     let context = context();
     let mut buffer = context.alloc(ByteSize::new(8)).unwrap();
-    buffer.copy_from_host(&[1, 2, 3, 4, 0, 0, 0, 0]).unwrap();
     let stream = context.stream().unwrap();
+    stream.copy_from_host(&[1, 2, 3, 4, 0, 0, 0, 0], &mut buffer).unwrap();
     let low = buffer.slice(ByteOffset::new(0), ByteSize::new(4)).unwrap();
     let high = buffer.slice(ByteOffset::new(4), ByteSize::new(4)).unwrap();
 
     stream.copy(low, high).unwrap();
     let mismatch = stream.copy(low, buffer.all()).unwrap_err();
-    stream.synchronize().unwrap();
 
     let mut back = [0_u8; 8];
-    buffer.copy_to_host(&mut back).unwrap();
+    stream.copy_to_host(&buffer, &mut back).unwrap();
     assert_eq!(back, [1, 2, 3, 4, 1, 2, 3, 4]);
     assert!(matches!(mismatch, CudaError::SliceSizes { .. }), "{mismatch}");
 }

@@ -4,24 +4,26 @@
 use crate::error::RuntimeError;
 use crate::load::allocation;
 use ptxc_core::{HostTensor, TensorData};
-use ptxc_cuda::{Context, DeviceBuffer};
+use ptxc_cuda::{Context, DeviceBuffer, Stream};
 use ptxc_program::{IoBinding, Program};
 
-/// `inputs` on the device, after checking each is the type and shape its
-/// binding declares.
+/// `inputs` copied to the device on `stream`, after checking each is the
+/// type and shape its binding declares.
 pub(crate) fn upload(
     context: &Context,
+    stream: &Stream,
     program: &Program,
     inputs: &[HostTensor],
 ) -> Result<Vec<DeviceBuffer>, RuntimeError> {
     let mut buffers = input_buffers(context, program)?;
-    stage(program, &mut buffers, inputs)?;
+    stage(stream, program, &mut buffers, inputs)?;
     Ok(buffers)
 }
 
-/// Copies `inputs` into `buffers`, one per input, after checking each is
-/// the type and shape its binding declares.
+/// Copies `inputs` into `buffers`, one per input, on `stream`, after
+/// checking each is the type and shape its binding declares.
 pub(crate) fn stage(
+    stream: &Stream,
     program: &Program,
     buffers: &mut [DeviceBuffer],
     inputs: &[HostTensor],
@@ -38,7 +40,7 @@ pub(crate) fn stage(
         }
         let bytes = input.data().to_le_bytes();
         if !bytes.is_empty() {
-            buffer.copy_from_host(&bytes)?;
+            stream.copy_from_host(&bytes, buffer)?;
         }
     }
     Ok(())
@@ -76,8 +78,10 @@ fn io_buffers<'p>(
         .collect()
 }
 
-/// Each output read back, with its binding's shape.
+/// Each output read back on `stream`, after the work queued on it, with its
+/// binding's shape.
 pub(crate) fn download(
+    stream: &Stream,
     program: &Program,
     outputs: &[DeviceBuffer],
 ) -> Result<Vec<HostTensor>, RuntimeError> {
@@ -92,7 +96,7 @@ pub(crate) fn download(
             let mut bytes =
                 vec![0_u8; usize::try_from(size.get()).map_err(|_| RuntimeError::TooLarge)?];
             if !bytes.is_empty() {
-                device.copy_to_host(&mut bytes)?;
+                stream.copy_to_host(device, &mut bytes)?;
             }
             let data = TensorData::from_le_bytes(buffer.dtype, &bytes)?;
             Ok(HostTensor::new(binding.shape.clone(), data)?)

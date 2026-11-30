@@ -134,14 +134,14 @@ mod gpu {
                     continue;
                 }
                 assert!(plan.candidates.len() <= usize::from(TOP), "{problem:?}");
-                let ([a, b], c) = inputs(&context, problem);
+                let ([a, b], c) = inputs((&context, &stream), problem);
                 let most = plan.candidates.iter().map(|candidate| candidate.workspace.get()).max();
                 let workspace = context.alloc(ByteSize::new(most.unwrap().max(1))).unwrap();
                 for candidate in &plan.candidates {
                     run(&mut handle, (&plan, candidate), problem, [&a, &b, &c], &workspace)
                         .unwrap();
-                    stream.synchronize().unwrap();
-                    assert_eq!(download(problem, &c), expected(shape), "{problem:?} {candidate:?}");
+                    let product = download(&stream, problem, &c);
+                    assert_eq!(product, expected(shape), "{problem:?} {candidate:?}");
                 }
             }
         }

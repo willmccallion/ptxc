@@ -120,8 +120,9 @@ pub(super) struct Operands {
 }
 
 impl Operands {
+    /// A and B copied to `device` on `stream`, and room for C.
     pub(super) fn new(
-        device: &Device,
+        (device, stream): (&Device, &Stream),
         problem: GemmProblem,
         inputs: &Inputs,
     ) -> Result<Self, SweepError> {
@@ -131,25 +132,29 @@ impl Operands {
             let mut buffer = context.alloc(ByteSize::new(
                 u64::try_from(bytes.len()).map_err(|_| SweepError::TooLarge)?,
             ))?;
-            buffer.copy_from_host(&bytes)?;
+            stream.copy_from_host(&bytes, &mut buffer)?;
             Ok(buffer)
         };
         let [_, _, c_bytes] = problem.sizes().ok_or(SweepError::TooLarge)?;
         Ok(Self { a: upload(&inputs.a)?, b: upload(&inputs.b)?, c: context.alloc(c_bytes)? })
     }
 
-    /// Fills C with `POISON`, so a run that writes nothing fails its check
-    /// rather than passing on what an earlier run left.
-    pub(super) fn poison_c(&mut self) -> Result<(), SweepError> {
+    /// Fills C with `POISON` on `stream`, so a run that writes nothing fails
+    /// its check rather than passing on what an earlier run left.
+    pub(super) fn poison_c(&mut self, stream: &Stream) -> Result<(), SweepError> {
         let size = usize::try_from(self.c.size().get()).map_err(|_| SweepError::TooLarge)?;
-        Ok(self.c.copy_from_host(&vec![POISON; size])?)
+        Ok(stream.copy_from_host(&vec![POISON; size], &mut self.c)?)
     }
 
-    /// C, read back.
-    pub(super) fn c(&self, problem: GemmProblem) -> Result<ptxc_core::TensorData, SweepError> {
+    /// C, read back on `stream` after the work queued on it.
+    pub(super) fn c(
+        &self,
+        problem: GemmProblem,
+        stream: &Stream,
+    ) -> Result<ptxc_core::TensorData, SweepError> {
         let mut bytes =
             vec![0; usize::try_from(self.c.size().get()).map_err(|_| SweepError::TooLarge)?];
-        self.c.copy_to_host(&mut bytes)?;
+        stream.copy_to_host(&self.c, &mut bytes)?;
         Ok(ptxc_core::TensorData::from_le_bytes(problem.dtype.output(), &bytes)?)
     }
 }

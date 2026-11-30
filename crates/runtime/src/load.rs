@@ -33,7 +33,7 @@ pub fn load(program: Program, device: &Device) -> Result<LoadedProgram, RuntimeE
     let arena = allocation(&context, program.arena())?;
     let mut constants = allocation(&context, byte_size(program.constants().len())?)?;
     if !program.constants().is_empty() {
-        constants.copy_from_host(program.constants())?;
+        context.stream()?.copy_from_host(program.constants(), &mut constants)?;
     }
     Ok(LoadedProgram { program, context, functions, arena, constants })
 }
