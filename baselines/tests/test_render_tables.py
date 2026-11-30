@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from ptxc_baselines import conv_tables, gemm_tables, render_tables, tables
+from ptxc_baselines import conv_tables, gemm_tables, models_tables, render_tables, tables
 
 GPU = {"gpu": "NVIDIA GeForce RTX 4060 Ti", "driver": "595.112.07"}
 
@@ -218,3 +218,51 @@ def test_results_in_another_schema_are_refused():
     later = {**document("gemm", "ptxc", []), "schema": 2}
 
     assert tables.problems(later, "gemm-ptxc.json") == ["gemm-ptxc.json: schema 2, not 1"]
+
+
+def model_case(name, dtype, batch, **extra):
+    params = {"model": name, "dtype": dtype, "batch": batch, **extra}
+    return f"models/{name}/{dtype}/b{batch}", params
+
+
+def loaded_models(timings):
+    """ptxc's, PyTorch's and ORT's results for `timings`, each a case and its
+    ptxc, PyTorch and ORT medians, `None` for a baseline that did not
+    run it; ptxc's copies are 100 and 50 µs."""
+    files = {"ptxc": [], "pytorch": [], "ort": []}
+    for (case_id, params), (ours, pytorch, ort) in timings:
+        files["ptxc"] += [
+            case(case_id, params, ours),
+            case(case_id + "/upload", params, 100.0),
+            case(case_id + "/download", params, 50.0),
+        ]
+        for name, median in (("pytorch", pytorch), ("ort", ort)):
+            if median is not None:
+                files[name].append(case(case_id, params, median))
+    docs = [document("models", name, cases) for name, cases in files.items()]
+    return {doc["framework"]["name"]: tables.results(doc) for doc in docs}
+
+
+def test_the_models_summary_times_each_case_on_every_framework_with_ptxcs_copies():
+    loaded = loaded_models(
+        [
+            (model_case("resnet50", "f16", 8), (2000.0, 4000.0, 1000.0)),
+            (model_case("bert-base", "f16", 1, sequence=128), (1500.0, 3000.0, None)),
+        ]
+    )
+
+    found = models_tables.rows(loaded)
+    summary = models_tables.summary(found)
+
+    assert len(found) == 2
+    assert "| resnet50 | f16 | 8 | 2.00 | 4.00 | 1.00 | 2.00x | 0.50x | 4,000 | 0.15 |" in summary
+    assert "| bert-base, 128 tokens | f16 | 1 | 1.50 | 3.00 |" in summary
+
+
+def test_the_full_models_table_gives_every_framework_s_spread_and_ptxcs_copies():
+    loaded = loaded_models([(model_case("resnet50", "f32", 1), (1000.0, 2000.0, 3000.0))])
+
+    full = models_tables.full(models_tables.rows(loaded))
+
+    assert "| resnet50 | f32 | 1 | 1.00 | 0.99 to 1.01 | 2.00 | 1.98 to 2.02 |" in full
+    assert full.rstrip().endswith("| 0.10 | 0.05 |")

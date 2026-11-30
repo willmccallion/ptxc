@@ -11,7 +11,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
-from . import conv_tables, gemm_tables
+from . import conv_tables, gemm_tables, models_tables
 from .tables import RenderError, Results, capped_note, load, replace_between, write_full
 
 __all__ = ["RenderError", "render"]
@@ -24,6 +24,12 @@ SUITES: dict[str, tuple[str, Callable[[dict[str, Results]], list], Callable, Cal
         conv_tables.rows,
         conv_tables.summary,
         conv_tables.full,
+    ),
+    "models": (
+        "Whole models against PyTorch eager and ONNX Runtime",
+        models_tables.rows,
+        models_tables.summary,
+        models_tables.full,
     ),
 }
 
