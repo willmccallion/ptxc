@@ -113,7 +113,9 @@ impl Lowerer<'_> {
     ) -> Stmt {
         let index = self.tile_element(round, rounds);
         let first = self.scaled(index, run.length);
-        let coordinates = self.coordinates(first, tile);
+        let along = self.walked_fastest(tile, run);
+        let (locals, place) = self.walked(first, tile, along);
+        let coordinates = self.coordinates(locals, tile);
         let read = self.tile_read(tile, &coordinates);
         let param = &self.compute.inputs()[tile.tensor];
         let (dims, layout) = (param.shape.dims().to_vec(), param.layout);
@@ -124,7 +126,7 @@ impl Lowerer<'_> {
             in_input.extend(self.open_bounds(value, bound));
         }
         // Unsimplified, so the guard on the run's index bounds the copy.
-        let target_index = start.map_or(first, |start| self.exprs.add(start, first));
+        let target_index = start.map_or(place, |start| self.exprs.add(start, place));
         let copy = match run.copy {
             RunCopy::Async => Stmt::AsyncCopy {
                 target: tile.buffer,
@@ -217,10 +219,43 @@ impl Lowerer<'_> {
         }
     }
 
-    /// The coordinates of tile element `element`: its row-major place in
-    /// the tile, offset by the tile's origin.
-    fn coordinates(&mut self, element: ExprId, tile: &Tile) -> Vec<ExprId> {
-        let locals = self.delinearize(element, &tile.extents);
+    /// The coordinate of `tile` its fill walks fastest, where not its last:
+    /// one its input stores adjacent, where no run longer than one element
+    /// fits, so a warp's copies read adjacent elements, as CUTLASS's tile
+    /// iterators read a transposed operand, and write a column of the tile.
+    fn walked_fastest(&self, tile: &Tile, run: Run) -> Option<usize> {
+        if run.length != 1 {
+            return None;
+        }
+        let last = tile.extents.len().checked_sub(1)?;
+        self.input_adjacent_coordinate(tile).filter(|&along| along != last)
+    }
+
+    /// The place in `tile` of the `element`th element its fill walks, row-
+    /// major or with coordinate `along` fastest: its coordinates from the
+    /// tile's origin, and its row-major position in the tile.
+    fn walked(
+        &mut self,
+        element: ExprId,
+        tile: &Tile,
+        along: Option<usize>,
+    ) -> (Vec<ExprId>, ExprId) {
+        let Some(along) = along else {
+            return (self.delinearize(element, &tile.extents), element);
+        };
+        let order: Vec<usize> =
+            (0..tile.extents.len()).filter(|&at| at != along).chain([along]).collect();
+        let extents: Vec<Dim> = order.iter().map(|&at| tile.extents[at]).collect();
+        let mut placed: Vec<(usize, ExprId)> =
+            order.into_iter().zip(self.delinearize(element, &extents)).collect();
+        placed.sort_unstable_by_key(|&(at, _)| at);
+        let locals: Vec<ExprId> = placed.into_iter().map(|(_, local)| local).collect();
+        let place = self.linearize(&locals, &tile.extents);
+        (locals, place)
+    }
+
+    /// The coordinates of the tile element at `locals` from its origin.
+    fn coordinates(&mut self, locals: Vec<ExprId>, tile: &Tile) -> Vec<ExprId> {
         tile.origin
             .iter()
             .zip(locals)
