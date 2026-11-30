@@ -2216,3 +2216,54 @@ the old one.
   rule, and each runs as it would in production. A model's time does not
   depend on its data, so a pattern avoids input sets of gigabytes made only
   to be timed.
+||||||| Stash base
+
+## D92. A layout is the order a value's elements are stored in
+
+- **Context:** ONNX gives ResNet-50 NCHW, where a convolution's tiles copy
+  their input element by element; cuDNN's channels-last kernels copy runs
+  of channels (#205). `TensorType` carried a layout from M0, always
+  row-major.
+- **Options:**
+  - a layout as the shape itself: NHWC tensors of permuted shape, with
+    every convolution taking a data-format attribute and transposes
+    inserted at chain boundaries, as TVM's `ConvertLayout` does;
+  - a layout as the order a value's elements are stored in, its shape and
+    every op's coordinates unchanged, as XLA's layouts are.
+- **Choice:** the second.
+  - `Layout` (`RowMajor`, `ChannelsLast`) lives in `ptxc-core` with each
+    layout's memory order. Channels-last stores axis 1 innermost, after
+    the axes from 2 on; under three axes it is row-major.
+  - An op's type rule fixes its outputs' element types and shapes; their
+    layouts are free. The verifier and the text format compare types
+    without layouts, and the text format writes `channels_last` after a
+    non-row-major type.
+  - The loop IR's inputs and outputs carry layouts, which every global
+    load and store honours: indices are taken in the layout's memory order
+    before they are linearized. Fills copy runs along the axis stored
+    innermost. Inlining and `rfactor` carry layouts through; `rfactor` and
+    so split-K leave a split tensor that is not row-major unsplit.
+  - The convolution rule reads its operands' indices in memory order, so a
+    channels-last input and channels-last (KRSC) weights sum their taps in
+    the order kh, kw, c, and both tiles copy 16-byte runs of channels.
+  - The layout pass, last in the standard pipeline, stores a convolution's
+    output channels-last where it has at least 8 channels, the
+    elementwise, normalisation and pooling values computed from such a
+    value alike, and the weights of each convolution reading one where
+    convolutions alone read them. Graph inputs and outputs keep their
+    layouts.
+  - Constants are written into a program in their layout. A program's
+    bindings record their layouts (format 2), and the runtime arranges an
+    input into its binding's layout and restores an output, so callers
+    pass and get row-major tensors; the conv sweep binds channels-last to
+    time a layer as cuDNN's channels-last rows do.
+- **Reason:** every op already computes over logical coordinates, so only
+  addressing changes, in one place, and every op reads and writes any
+  layout: a boundary between layouts needs no transpose, as the op on
+  either side converts as it loads or stores. Inserted transposes would
+  have doubled the traffic at each boundary and needed a data-format
+  variant of every op a chain holds. Random graphs with values laid out at
+  random compute, in the loop interpreter, what they compute row-major,
+  bit for bit where no convolution's sums are reordered.
+- **Supersedes:** the row-major `Layout` of `TensorType` (D2), and
+  ARCHITECTURE.md's layout pass inserting transposes at group boundaries.

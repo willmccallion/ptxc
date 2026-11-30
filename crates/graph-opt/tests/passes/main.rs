@@ -7,6 +7,7 @@ mod const_fold;
 mod cse;
 mod dce;
 mod fold_qdq;
+mod layout;
 mod manager;
 mod partition;
 mod simplify;

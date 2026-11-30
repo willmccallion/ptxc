@@ -13,6 +13,7 @@ pub use const_fold::ConstFold;
 pub use cse::Cse;
 pub use dce::Dce;
 pub use fold_qdq::FoldQdq;
+pub use layout::ChooseLayouts;
 pub use simplify::Simplify;
 
 use crate::pass::{PassError, PassReport};

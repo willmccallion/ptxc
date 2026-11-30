@@ -1,14 +1,22 @@
-//! Random graphs with values stored channels-last (D92), lowered and run
-//! stage by stage in the loop interpreter. Every op reads and writes any
-//! layout, so a graph computes what it computes row-major: bit for bit,
-//! unless a convolution, whose channels-last schedule sums its taps in
-//! another order, rounds differently. Inputs and constants are among the
-//! values laid out, as the loop interpreter takes them in their layouts:
-//! a kernel addressing one in another layout reads the wrong elements.
+//! Graphs with values stored channels-last (D92), lowered and run stage by
+//! stage in the loop interpreter.
+//!
+//! Every op reads and writes any layout, so a random graph computes what it
+//! computes row-major: bit for bit, unless a convolution, whose
+//! channels-last schedule sums its taps in another order, rounds
+//! differently. Inputs and constants are among the values laid out, as the
+//! loop interpreter takes them in their layouts: a kernel addressing one in
+//! another layout reads the wrong elements. A residual block the layout
+//! pass stores channels-last agrees with the reference.
 
+use crate::harness::check_within;
 use proptest::prelude::*;
-use ptxc_core::{ElementCount, HostTensor, Layout};
-use ptxc_graph::{Graph, Op, Use, ValueId};
+use ptxc_core::float::F16;
+use ptxc_core::{DType, Dim, ElementCount, HostTensor, Layout, Shape};
+use ptxc_graph::{
+    Activation, BinaryOp, ConvAttrs, Dilation, GlobalPoolKind, Graph, GraphBuilder, Groups, Op,
+    Padding, Stride, TensorType, Use, ValueId, ValueName, WindowAxis,
+};
 use ptxc_graph_opt::{GreedyPartitioner, Partitioner, PassManager};
 use ptxc_testkit::compare::{Tolerance, compare_outputs};
 use ptxc_testkit::generate::{Generator, Seed};
@@ -89,5 +97,80 @@ proptest! {
             (Err(_), Err(_)) => {}
             (expected, actual) => prop_assert!(false, "row-major {expected:?}, laid out {actual:?}\n{text}"),
         }
+    }
+}
+
+/// A tensor of `dims` in `dtype` holding small values, from `seed`.
+fn values(dtype: DType, dims: &[u64], seed: u64) -> HostTensor {
+    let count = dims.iter().product::<u64>();
+    let floats: Vec<f32> = (0..count)
+        .map(|k| f32::from(u16::try_from((k * 7 + seed * 13) % 17).unwrap()) / 16.0 - 0.5)
+        .collect();
+    let data = match dtype {
+        DType::F16 => floats.iter().map(|&x| F16::from_f32(x)).collect::<Vec<_>>().into(),
+        _ => floats.into(),
+    };
+    let shape = Shape::new(dims.iter().copied().map(Dim::new).collect()).unwrap();
+    HostTensor::new(shape, data).unwrap()
+}
+
+/// Convolution attributes over two spatial axes, each with `stride` and
+/// `pad` on both sides.
+fn conv(stride: u64, pad: u64) -> Op {
+    let axis = WindowAxis {
+        stride: Stride::new(stride).unwrap(),
+        dilation: Dilation::new(1).unwrap(),
+        pad_begin: Padding::new(pad),
+        pad_end: Padding::new(pad),
+    };
+    Op::Conv(ConvAttrs { axes: vec![axis, axis], groups: Groups::new(1).unwrap() })
+}
+
+/// One of ResNet's residual blocks in `dtype`, eight channels in and
+/// sixteen through, then pooled and classified into ten, and its input:
+/// `x` through a 3 by 3 convolution and a ReLU, then a strided one, added to
+/// a strided 1 by 1 projection of the ReLU, through a ReLU, pooled and
+/// multiplied by a matrix.
+fn residual_block(dtype: DType) -> (Graph, HostTensor) {
+    let mut builder = GraphBuilder::new();
+    let image = [2, 8, 8, 8];
+    let ty =
+        TensorType::new(dtype, Shape::new(image.map(Dim::new).to_vec()).unwrap(), Layout::RowMajor);
+    let x = builder.add_input(ty);
+    builder.set_name(x, ValueName::new("x".to_owned()));
+    let mut constant = |dims: &[u64], seed| builder.add_constant(values(dtype, dims, seed));
+    let (w0, w1, projection) =
+        (constant(&[16, 8, 3, 3], 1), constant(&[16, 16, 3, 3], 2), constant(&[16, 16, 1, 1], 3));
+    let classes = constant(&[16, 10], 4);
+    let mut node = |op: Op, operands: Vec<ValueId>| builder.add_node(op, operands).unwrap()[0];
+    let first = node(conv(1, 1), vec![x, w0]);
+    let first = node(Op::Activation(Activation::Relu), vec![first]);
+    let second = node(conv(2, 1), vec![first, w1]);
+    let shortcut = node(conv(2, 0), vec![first, projection]);
+    let sum = node(Op::Binary(BinaryOp::Add), vec![second, shortcut]);
+    let sum = node(Op::Activation(Activation::Relu), vec![sum]);
+    let pooled = node(Op::GlobalPool(GlobalPoolKind::Average), vec![sum]);
+    let flat =
+        node(Op::Reshape(Shape::new(vec![Dim::new(2), Dim::new(16)]).unwrap()), vec![pooled]);
+    let logits = node(Op::MatMul, vec![flat, classes]);
+    builder.set_name(logits, ValueName::new("logits".to_owned()));
+    (builder.finish(vec![logits]).unwrap(), values(dtype, &image, 5))
+}
+
+#[test]
+fn a_residual_block_runs_channels_last_and_agrees_with_the_reference() {
+    for dtype in [DType::F32, DType::F16] {
+        let (graph, input) = residual_block(dtype);
+        let mut optimized = graph.clone();
+        let _reports = PassManager::standard().run(&mut optimized).unwrap();
+        let laid_out =
+            optimized.values().filter(|(_, value)| value.ty().layout() == Layout::ChannelsLast);
+
+        let checked = check_within(graph, &[input], |dtype| {
+            Tolerance::for_dtype(dtype).for_reduction(ElementCount::new(16 * 3 * 3))
+        });
+
+        assert!(laid_out.count() >= 6, "{}", ptxc_graph::text::print(&optimized));
+        assert_eq!(checked, Ok(()), "{dtype:?}");
     }
 }

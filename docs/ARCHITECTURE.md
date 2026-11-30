@@ -117,7 +117,7 @@ pub enum Use {                             // graph outputs are uses, so "no use
     GraphOutput(GraphOutputIndex),
 }
 
-pub struct TensorType { dtype: DType, shape: Shape, layout: Layout }   // Layout::RowMajor until M4's layout pass
+pub struct TensorType { dtype: DType, shape: Shape, layout: Layout }   // the order elements are stored in (D92)
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub enum Op {                              // canonical forms: D32
@@ -225,7 +225,8 @@ them, lowering gives a reshape a copy stage like any other op.
   nodes is weighed alone (D85). It never materialises a broadcast, widens
   a weight's type or copies a weight another node still reads. The standard
   passes simplify, then fold quantization, then fold constants, then
-  canonicalise, then eliminate common subexpressions, then dead code.
+  canonicalise, then eliminate common subexpressions, then dead code, then
+  choose layouts.
 - **QDQ folding** (`rules/qdq.rs`, D86) turns a `Dequantize → MatMul` chain
   into a `QMatMul` with a float result (D72), as TensorRT's explicit
   quantization does. An unscaled `Dequantize → Gemm` folds the same way,
@@ -236,9 +237,15 @@ them, lowering gives a reshape a copy stage like any other op.
   which would otherwise dequantize constant weights. A rule applies only
   if the op it builds passes its type rule, so a requantized product of
   FP8 operands, say, stays a float one.
-- **Layout** chooses NHWC or NCHW per convolution chain and pushes
-  transposes to group boundaries. A layout is part of `TensorType`, never an
-  implicit convention.
+- **Layout** (D92) chooses the order each value's elements are stored in;
+  shapes and coordinates never change. A layout is part of `TensorType`,
+  never an implicit convention, and type rules leave it free. A
+  convolution with at least 8 output channels stores its output
+  channels-last, as do the elementwise, normalisation and pooling values
+  computed from one, and so do the weights of a convolution reading one
+  where convolutions alone read them. Every op reads and writes any
+  layout, so a boundary between layouts needs no transpose. Graph inputs
+  and outputs keep their layouts.
 - **Partitioners** implement `Partitioner`. The greedy one follows XLA's
   producer-consumer fusion (D82): from the last node back, a group absorbs a
   producer group once every reader of its outputs is in it. A producer with
@@ -277,8 +284,8 @@ pub struct ComputeDef {                               // made only by ComputeBui
     exprs: ExprArena,                                 // index arithmetic
     vars: IndexVec<VarId, IndexVar>,                  // IndexVar::{Iter(IterVarId), Loaded { tensor, index }}
     iter_vars: IndexVec<IterVarId, IterVar>,          // spatial and reduction axes
-    inputs: IndexVec<TensorParamId, TensorParam>,     // name, dtype, shape
-    outputs: Vec<OutputDef>,                          // name, dtype, TensorExpr; shape = spatial extents
+    inputs: IndexVec<TensorParamId, TensorParam>,     // name, dtype, shape, layout
+    outputs: Vec<OutputDef>,                          // name, dtype, layout, TensorExpr; shape = spatial extents
 }
 pub struct IterVar { name: VarName, extent: Dim, kind: IterKind }   // IterKind::{Spatial, Reduce}
 pub enum TensorExpr {
@@ -673,9 +680,12 @@ pub struct Program {
     constants: ConstantBlob,                         // weights, uploaded once at load
     plan: BufferPlan,                                // arena size; ByteOffset per intermediate buffer; aliases
     steps: Vec<Step>,                                // Step::{Launch { kernel, args }, Copy { .. }, Memset { .. }}
-    inputs: Vec<IoBinding>, outputs: Vec<IoBinding>,
+    inputs: Vec<IoBinding>, outputs: Vec<IoBinding>,  // name, shape, layout, buffer
 }
 ```
+
+The runtime arranges each input into its binding's layout as it stages it,
+and restores each output to row-major as it reads it back (D92).
 
 A `Program` is saved to disk and loaded again (`format.rs`). The format is
 versioned and checked once on load. That makes compile time comparable with
