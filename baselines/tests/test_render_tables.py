@@ -139,33 +139,48 @@ def test_a_gemm_rate_counts_two_operations_per_multiply_add():
     assert row.rate() == pytest.approx(1.0)
 
 
-def loaded_conv(timings):
-    columns = {"ptxc": [], "pytorch": [], "pytorch-channels-last": []}
+#: The conv sweep's frameworks, in the order `loaded_conv` takes their times.
+CONV_FRAMEWORKS = ["ptxc", "ptxc-channels-last", "pytorch", "pytorch-channels-last"]
+
+
+def loaded_conv(timings, frameworks=CONV_FRAMEWORKS):
+    """Each of `frameworks`' results for `timings`, each a problem and each
+    framework's time, in order."""
+    columns = {name: [] for name in frameworks}
     for problem, *times in timings:
         for name, time in zip(columns, times, strict=True):
             columns[name].append(case(*problem, time))
     return {name: tables.results(document("conv", name, cases)) for name, cases in columns.items()}
 
 
-def test_the_conv_summary_compares_each_batch_with_both_cudnn_layouts():
+def test_the_conv_summary_compares_each_ptxc_layout_with_cudnns_and_with_each_other():
     rows = conv_tables.rows(
         loaded_conv(
             [
-                (conv("layer1", 1), 10.0, 5.0, 4.0),
-                (conv("layer2", 1), 10.0, 20.0, 5.0),
-                (conv("layer1", 8), 30.0, 15.0, 15.0),
+                (conv("layer1", 1), 10.0, 5.0, 5.0, 4.0),
+                (conv("layer2", 1), 10.0, 8.0, 20.0, 5.0),
+                (conv("layer1", 8), 30.0, 20.0, 15.0, 15.0),
             ]
         )
     )
 
     text = conv_tables.summary(rows)
 
-    assert "| 1 | 2 | 100% | 45% | 1 of 2 | layer1 (50%) |" in text
-    assert "| 8 | 1 | 50% | 50% | 0 of 1 | layer1 (50%) |" in text
+    assert "| 1 | 2 | 100% | 71% | 1.58x | 1 of 2 | layer1 (50%) |" in text
+    assert "| 8 | 1 | 50% | 75% | 1.50x | 0 of 1 | layer1 (50%) |" in text
+
+
+def test_a_conv_run_without_ptxcs_channels_last_layers_leaves_their_columns_empty():
+    frameworks = ["ptxc", "pytorch", "pytorch-channels-last"]
+    loaded = loaded_conv([(conv("layer1", 1), 10.0, 5.0, 4.0)], frameworks)
+
+    text = conv_tables.summary(conv_tables.rows(loaded))
+
+    assert "| 1 | 1 | 50% | \u2013 | \u2013 | 0 of 1 | layer1 (50%) |" in text
 
 
 def test_a_conv_rate_counts_the_direct_convolutions_multiply_adds():
-    row = conv_tables.rows(loaded_conv([(conv("layer1", 1), 1.0, 1.0, 1.0)]))[0]
+    row = conv_tables.rows(loaded_conv([(conv("layer1", 1), 1.0, 1.0, 1.0, 1.0)]))[0]
 
     # 64 output channels of 56 by 56, each summing 64 channels of 3 by 3.
     operations = 2 * 64 * 56 * 56 * 64 * 9
