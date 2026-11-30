@@ -1,7 +1,8 @@
 //! `ptxc-bench conv`: ptxc on ResNet-50's convolution layers at batch sizes
-//! 1, 8 and 32 (BENCHMARKING.md), each compiled as an ONNX `Conv`. Every
-//! result is checked before it is timed; a failed check is reported and
-//! not timed.
+//! 1, 8 and 32 (BENCHMARKING.md), each compiled as an ONNX `Conv` taking and
+//! giving NCHW and again channels-last (D92), as the cuDNN baseline runs
+//! both. Every result is checked before it is timed; a failed check is
+//! reported and not timed.
 
 mod data;
 mod layers;
@@ -69,8 +70,13 @@ pub(crate) struct ConvArgs {
     pub(crate) only: Option<String>,
 }
 
-/// Runs the suite and writes ptxc's results under `args.out`, recording
-/// `repository`'s commit.
+/// Each layout ptxc runs a layer in: the name its results take, and the
+/// layout of the layer's input, weights and output.
+const LAYOUTS: [(&str, Layout); 2] =
+    [("ptxc", Layout::RowMajor), ("ptxc-channels-last", Layout::ChannelsLast)];
+
+/// Runs the suite and writes ptxc's results in each layout under
+/// `args.out`, recording `repository`'s commit.
 pub(crate) fn run(args: &ConvArgs, repository: &Path) -> Result<(), ConvError> {
     ensure_idle()?;
     let device = Driver::load()?.device(DeviceOrdinal::new(0))?;
@@ -83,27 +89,36 @@ pub(crate) fn run(args: &ConvArgs, repository: &Path) -> Result<(), ConvError> {
             args.only.as_ref().is_none_or(|only| id(problem, suite.dtype).contains(only.as_str()))
         })
         .collect();
-    let (mut cases, mut failed) = (Vec::new(), Vec::new());
+    let mut cases: [Vec<Case<ConvParams>>; 2] = [Vec::new(), Vec::new()];
+    let mut failed = Vec::new();
     for (index, problem) in selected.iter().enumerate() {
-        eprintln!("[{}/{}] {}", index + 1, selected.len(), id(problem, suite.dtype));
-        match run_problem(problem, suite.dtype, (&device, &stream))? {
-            Ok(case) => cases.push(case),
-            Err(message) => failed.push(format!("{}: {message}", id(problem, suite.dtype))),
+        let case = id(problem, suite.dtype);
+        eprintln!("[{}/{}] {case}", index + 1, selected.len());
+        for ((name, layout), found) in LAYOUTS.iter().zip(&mut cases) {
+            match run_problem(problem, (suite.dtype, *layout), (&device, &stream))? {
+                Ok(timed) => found.push(timed),
+                Err(message) => failed.push(format!("{case} {name}: {message}")),
+            }
         }
     }
-    let results = Results::new("conv", Framework::ptxc(repository)?, GpuIdentity::read()?, cases);
-    results.write(&args.out.join("conv-ptxc.json"))?;
+    let (ptxc, gpu) = (Framework::ptxc(repository)?, GpuIdentity::read()?);
+    for ((name, _), found) in LAYOUTS.iter().zip(cases) {
+        let framework = Framework { name: (*name).to_owned(), ..ptxc.clone() };
+        let results = Results::new("conv", framework, gpu.clone(), found);
+        results.write(&args.out.join(format!("conv-{name}.json")))?;
+    }
     if failed.is_empty() { Ok(()) } else { Err(ConvError::Failed(failed)) }
 }
 
-/// `problem` run once and checked, then timed; or how its check failed.
+/// `problem` in `dtype` and `layout` run once and checked, then timed; or
+/// how its check failed.
 fn run_problem(
     problem: &ConvProblem,
-    dtype: ConvType,
+    (dtype, layout): (ConvType, Layout),
     (device, stream): (&Device, &Stream),
 ) -> Result<Result<Case<ConvParams>, String>, ConvError> {
     let inputs = Inputs::new(problem, dtype)?;
-    let executor = compile(problem, &inputs, device)?;
+    let executor = compile(conv_graph(problem, &inputs, layout)?, device)?;
     let bound = executor.bind(&[inputs.x, inputs.w], stream)?;
     bound.enqueue(stream)?;
     let outputs = bound.outputs(stream)?;
@@ -117,13 +132,8 @@ fn run_problem(
     Ok(Ok(on.case(case, || Ok::<(), ConvError>(bound.enqueue(stream)?))?))
 }
 
-/// ptxc's program for `problem`, compiled for the device's target.
-fn compile(
-    problem: &ConvProblem,
-    inputs: &Inputs,
-    device: &Device,
-) -> Result<Executor<Eager>, ConvError> {
-    let graph = conv_graph(problem, inputs)?;
+/// ptxc's program for `graph`, compiled for the device's target.
+fn compile(graph: Graph, device: &Device) -> Result<Executor<Eager>, ConvError> {
     let target = preset(SmVersion::SM_89)?;
     let program = Compilation::from_graph(graph, target)
         .optimize()?
@@ -135,8 +145,8 @@ fn compile(
 }
 
 /// `y0 = Conv(x0, x1)` over two spatial axes, each with the layer's
-/// stride and padding.
-fn conv_graph(problem: &ConvProblem, inputs: &Inputs) -> Result<Graph, ConvError> {
+/// stride and padding, its input, weights and output in `layout`.
+fn conv_graph(problem: &ConvProblem, inputs: &Inputs, layout: Layout) -> Result<Graph, ConvError> {
     let layer = &problem.layer;
     let stride = Stride::new(u64::from(layer.stride)).ok_or(ConvError::Stride)?;
     let pad = Padding::new(u64::from(layer.pad));
@@ -156,6 +166,9 @@ fn conv_graph(problem: &ConvProblem, inputs: &Inputs) -> Result<Graph, ConvError
     for &output in &outputs {
         builder.set_name(output, ValueName::new("y0".to_owned()));
     }
+    for &value in [x, w].iter().chain(&outputs) {
+        builder.set_layout(value, layout);
+    }
     Ok(builder.finish(outputs)?)
 }
 
@@ -165,7 +178,7 @@ mod tests {
     use super::conv_graph;
     use super::data::Inputs;
     use super::layers::{ConvType, suite};
-    use ptxc_core::DType;
+    use ptxc_core::{DType, Layout};
     use ptxc_graph::Op;
 
     #[test]
@@ -174,7 +187,7 @@ mod tests {
         let stem = suite.problems.iter().find(|problem| problem.layer.name == "stem").unwrap();
         let inputs = Inputs::new(stem, ConvType::F16).unwrap();
 
-        let graph = conv_graph(stem, &inputs).unwrap();
+        let graph = conv_graph(stem, &inputs, Layout::RowMajor).unwrap();
 
         let node = graph.nodes().next().unwrap().1;
         let Op::Conv(attrs) = node.op() else { panic!("{:?}", node.op()) };
@@ -200,14 +213,33 @@ mod tests {
 
         run(&ConvArgs { out: out.clone(), only }, dir.path()).unwrap();
 
-        let text = std::fs::read_to_string(out.join("conv-ptxc.json")).unwrap();
-        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!((&json["suite"], &json["framework"]["name"]), (&"conv".into(), &"ptxc".into()));
-        let cases = json["cases"].as_array().unwrap();
-        assert_eq!(cases.len(), 1);
-        assert_eq!(cases[0]["id"], "conv/f16/layer4-projection/b1");
-        assert_eq!(cases[0]["verified"], true);
-        assert_eq!(cases[0]["params"]["features"], 2048);
-        assert!(cases[0]["median_us"].as_f64().unwrap() > 0.0);
+        for name in ["ptxc", "ptxc-channels-last"] {
+            let text = std::fs::read_to_string(out.join(format!("conv-{name}.json"))).unwrap();
+            let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(
+                (&json["suite"], &json["framework"]["name"]),
+                (&"conv".into(), &name.into())
+            );
+            let cases = json["cases"].as_array().unwrap();
+            assert_eq!(cases.len(), 1);
+            assert_eq!(cases[0]["id"], "conv/f16/layer4-projection/b1");
+            assert_eq!(cases[0]["verified"], true);
+            assert_eq!(cases[0]["params"]["features"], 2048);
+            assert!(cases[0]["median_us"].as_f64().unwrap() > 0.0);
+        }
+    }
+
+    #[test]
+    fn a_channels_last_layer_takes_and_gives_its_tensors_channels_last() {
+        let suite = suite().unwrap();
+        let stem = suite.problems.iter().find(|problem| problem.layer.name == "stem").unwrap();
+        let inputs = Inputs::new(stem, ConvType::F16).unwrap();
+
+        let graph = conv_graph(stem, &inputs, Layout::ChannelsLast).unwrap();
+
+        let ends = graph.inputs().iter().chain(graph.outputs().iter());
+        assert!(
+            ends.into_iter().all(|&value| graph.value(value).ty().layout() == Layout::ChannelsLast)
+        );
     }
 }

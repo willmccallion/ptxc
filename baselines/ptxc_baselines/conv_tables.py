@@ -1,5 +1,6 @@
-"""The convolution sweep's tables: ptxc against PyTorch with cuDNN, in NCHW
-as ptxc takes a layer and in channels-last, by batch size."""
+"""The convolution sweep's tables: ptxc against PyTorch with cuDNN, each in
+NCHW and in channels-last, and ptxc's channels-last speed-up, by batch
+size."""
 
 from dataclasses import dataclass
 
@@ -7,6 +8,9 @@ from .tables import NONE, Results, Timing, geomean, microseconds, percent, speed
 
 #: The baselines' framework names: NCHW, and channels-last.
 NCHW, CHANNELS_LAST = "pytorch", "pytorch-channels-last"
+
+#: ptxc's framework name for its channels-last layers (D92).
+PTXC_CHANNELS_LAST = "ptxc-channels-last"
 
 
 @dataclass(frozen=True)
@@ -17,6 +21,7 @@ class Row:
     case: str
     params: dict
     ptxc: Timing
+    ptxc_channels_last: Timing | None
     nchw: Timing | None
     channels_last: Timing | None
 
@@ -32,7 +37,7 @@ class Row:
 
 def rows(loaded: dict[str, Results]) -> list[Row]:
     """Every layer ptxc ran, in its file's order."""
-    ptxc = loaded["ptxc"]
+    ptxc, ptxc_channels_last = loaded["ptxc"], loaded.get(PTXC_CHANNELS_LAST)
     nchw, channels_last = loaded.get(NCHW), loaded.get(CHANNELS_LAST)
 
     def baseline(results: Results | None, case: str) -> Timing | None:
@@ -43,6 +48,7 @@ def rows(loaded: dict[str, Results]) -> list[Row]:
             case,
             ptxc.params[case],
             timing,
+            baseline(ptxc_channels_last, case),
             baseline(nchw, case),
             baseline(channels_last, case),
         )
@@ -58,9 +64,11 @@ def batches(found: list[Row]) -> dict[int, list[Row]]:
     return grouped
 
 
-def ratios(found: list[Row], baseline: str) -> list[float]:
-    """ptxc's speed against `baseline` on each layer that has one."""
-    timings = [speed(row.ptxc, getattr(row, baseline)) for row in found]
+def ratios(found: list[Row], ours: str, theirs: str) -> list[float]:
+    """The speed of each layer's `ours` timing against its `theirs`, on each
+    layer that has both."""
+    pairs = [(getattr(row, ours), getattr(row, theirs)) for row in found]
+    timings = [speed(mine, other) for mine, other in pairs if mine is not None]
     return [ratio for ratio in timings if ratio is not None]
 
 
@@ -75,25 +83,29 @@ def slowest(found: list[Row]) -> str:
 
 def summary(found: list[Row]) -> str:
     """By batch size: ptxc's geometric-mean percentage of cuDNN's
-    throughput in each layout, the layers it wins, and its slowest."""
+    throughput in each layout, its channels-last speed-up over its NCHW,
+    the layers it wins in NCHW, and its slowest."""
     header = [
         "Batch",
         "Layers",
         "% of cuDNN NCHW",
-        "% of cuDNN channels-last",
+        "Channels-last: % of cuDNN channels-last",
+        "Channels-last speed-up",
         "Faster than NCHW",
         "Slowest against NCHW",
     ]
     body = []
     for batch, rows in batches(found).items():
-        against = ratios(rows, "nchw")
+        against = ratios(rows, "ptxc", "nchw")
         faster = sum(1 for ratio in against if ratio >= 1)
+        speedup = geomean(ratios(rows, "ptxc_channels_last", "ptxc"))
         body.append(
             [
                 str(batch),
                 str(len(rows)),
                 percent(geomean(against)),
-                percent(geomean(ratios(rows, "channels_last"))),
+                percent(geomean(ratios(rows, "ptxc_channels_last", "channels_last"))),
+                NONE if speedup is None else f"{speedup:.2f}x",
                 f"{faster} of {len(against)}",
                 slowest(rows),
             ]
@@ -102,8 +114,10 @@ def summary(found: list[Row]) -> str:
 
 
 def full(found: list[Row]) -> str:
-    """Every layer, a section per batch size."""
-    header = ["Layer", "ptxc µs", "TFLOP/s", "NCHW µs", "%", "channels-last µs", "%"]
+    """Every layer, a section per batch size: each layout's ptxc time,
+    cuDNN's, and ptxc's percentage of cuDNN's throughput."""
+    header = ["Layer", "ptxc µs", "TFLOP/s", "cuDNN µs", "%"]
+    header += ["ptxc channels-last µs", "cuDNN channels-last µs", "%"]
     sections = []
     for batch, rows in batches(found).items():
         body = [
@@ -113,8 +127,13 @@ def full(found: list[Row]) -> str:
                 f"{row.rate():.2f}",
                 microseconds(row.nchw),
                 percent(speed(row.ptxc, row.nchw)),
+                microseconds(row.ptxc_channels_last),
                 microseconds(row.channels_last),
-                percent(speed(row.ptxc, row.channels_last)),
+                percent(
+                    None
+                    if row.ptxc_channels_last is None
+                    else speed(row.ptxc_channels_last, row.channels_last)
+                ),
             ]
             for row in rows
         ]

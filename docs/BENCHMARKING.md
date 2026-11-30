@@ -148,7 +148,11 @@ PyTorch with cuDNN, with `cudnn.benchmark = True`.
   sizes and the element type, and both frameworks read it.
 - **Data type:** f16 input, weights and output, summed in f32. No bias.
 - **Layout:** NCHW input and output, OIHW weights, as ONNX's `Conv` takes
-  them; ptxc compiles each layer as one.
+  them; ptxc compiles each layer as one. It also compiles each layer
+  channels-last (D92), its input, weights and output bound channels-last.
+  The runtime arranges the inputs once, when they are bound, so a sample
+  times the convolution alone, as cuDNN's channels-last rows, given
+  tensors already channels-last, do.
 - **Check:** inputs and weights are multiples of 1/8 in [-1, 1], whose
   products f32 sums exactly. 256 evenly spaced output elements recomputed
   on the host match within f16's tolerance for the layer's sum. A result
@@ -162,9 +166,10 @@ PyTorch with cuDNN, with `cudnn.benchmark = True`.
   convolution, within the same tolerance.
 - **Metric:** time per layer, and TFLOP/s at two operations per
   multiply-add of the direct convolution.
-- **Files:** `conv-ptxc.json`, `conv-pytorch.json` (NCHW) and
-  `conv-pytorch-channels-last.json`. A PyTorch file's version names
-  PyTorch's and cuDNN's; its `commit` is the harness's.
+- **Files:** `conv-ptxc.json` and `conv-pytorch.json` (NCHW), and
+  `conv-ptxc-channels-last.json` and `conv-pytorch-channels-last.json`. A
+  PyTorch file's version names PyTorch's and cuDNN's; its `commit` is the
+  harness's.
 
 ### Whole models (`ptxc-bench models`, M4 to M6)
 
@@ -269,8 +274,9 @@ One file per suite and framework:
   - GEMM: ptxc's geometric-mean percentage of cuBLAS's throughput, against
     its default algorithm and its best of 8, for each type and layout, with
     the problems ptxc wins and its slowest, then the M3 exit's metric;
-  - convolution: the same against cuDNN in NCHW and channels-last, for
-    each batch size.
+  - convolution: ptxc's NCHW layers against cuDNN's NCHW, its
+    channels-last layers against cuDNN's channels-last, and its
+    channels-last speed-up over its NCHW, for each batch size.
 - It writes every case, with its time, its throughput and each baseline's,
   to `<suite>.md` beside the results, under the GPU, driver, SM clock and
   each framework's version and commit, and the summary links to it.
