@@ -7,7 +7,8 @@
 //! differently. Inputs and constants are among the values laid out, as the
 //! loop interpreter takes them in their layouts: a kernel addressing one in
 //! another layout reads the wrong elements. A residual block the layout
-//! pass stores channels-last agrees with the reference.
+//! pass stores channels-last agrees with the reference, and its
+//! convolutions copy their tiles in 16-byte runs.
 
 use crate::harness::check_within;
 use proptest::prelude::*;
@@ -18,9 +19,13 @@ use ptxc_graph::{
     Padding, Stride, TensorType, Use, ValueId, ValueName, WindowAxis,
 };
 use ptxc_graph_opt::{GreedyPartitioner, Partitioner, PassManager};
+use ptxc_loop::print_kernel;
+use ptxc_schedule::default_schedule;
+use ptxc_target::{SmVersion, preset};
 use ptxc_testkit::compare::{Tolerance, compare_outputs};
 use ptxc_testkit::generate::{Generator, Seed};
 use ptxc_testkit::lowered::run_partitioned;
+use std::sync::Arc;
 
 /// The values whose layout can change: those of three axes or more that no
 /// graph output returns.
@@ -173,4 +178,37 @@ fn a_residual_block_runs_channels_last_and_agrees_with_the_reference() {
         assert!(laid_out.count() >= 6, "{}", ptxc_graph::text::print(&optimized));
         assert_eq!(checked, Ok(()), "{dtype:?}");
     }
+}
+
+#[test]
+fn a_convolution_reading_channels_last_copies_its_tiles_in_16_byte_runs() {
+    let (mut graph, _) = residual_block(DType::F16);
+    let _reports = PassManager::standard().run(&mut graph).unwrap();
+    let partitioned = GreedyPartitioner.partition(graph).unwrap();
+    let target = preset(SmVersion::SM_89).unwrap();
+    let mut convolutions = 0;
+
+    for group in ptxc_lower::lower(&partitioned).unwrap() {
+        for stage in group.stages() {
+            let compute = stage.compute();
+            let reads_channels_last =
+                compute.inputs().iter().any(|input| input.layout == Layout::ChannelsLast);
+            if !(compute.name().to_string().starts_with("conv") && reads_channels_last) {
+                continue;
+            }
+            let kernel = default_schedule(Arc::clone(compute), &target).unwrap().lower();
+            let text = print_kernel(&kernel);
+            let copies: Vec<&str> = text.lines().filter(|line| line.contains("<- async")).collect();
+            assert!(
+                !copies.is_empty()
+                    && copies
+                        .iter()
+                        .all(|copy| copy.ends_with("run 8") || copy.contains("run 8 if")),
+                "{text}"
+            );
+            convolutions += 1;
+        }
+    }
+
+    assert_eq!(convolutions, 2);
 }
