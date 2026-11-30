@@ -5,7 +5,17 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import conv_bench, imagenet, inputs, models, paths, reference, render_tables, torch_reference
+from . import (
+    bench_models,
+    conv_bench,
+    imagenet,
+    inputs,
+    models,
+    paths,
+    reference,
+    render_tables,
+    torch_reference,
+)
 
 #: Each image source: its directory, the set name's prefix, and how to get it.
 IMAGE_SOURCES = {
@@ -67,6 +77,11 @@ def parse(argv: list[str]) -> argparse.Namespace:
     )
     conv.add_argument("--out", default=str(paths.ROOT / "bench" / "results" / "scratch"))
     conv.add_argument("--only", help="only the problems whose names contain this")
+    whole = commands.add_parser(
+        "bench-models", help="time PyTorch eager and ONNX Runtime on bench/models.json's models"
+    )
+    whole.add_argument("--out", default=str(paths.ROOT / "bench" / "results" / "scratch"))
+    whole.add_argument("--only", help="only the cases whose ids contain this")
     render = commands.add_parser(
         "render", help="rewrite the README's result tables from one run's results"
     )
@@ -182,6 +197,14 @@ def run_bench_conv(args: argparse.Namespace) -> Path:
     return out
 
 
+def run_bench_models(args: argparse.Namespace) -> Path:
+    out = Path(args.out)
+    failed = bench_models.run(out, args.only)
+    if failed:
+        sys.exit(f"{len(failed)} cases failed their checks:\n" + "\n".join(failed))
+    return out
+
+
 def run_render(args: argparse.Namespace) -> Path:
     readme = Path(args.readme)
     try:
@@ -200,6 +223,7 @@ COMMANDS = {
     "reference": run_reference,
     "fuzz-reference": run_fuzz_reference,
     "bench-conv": run_bench_conv,
+    "bench-models": run_bench_models,
     "render": run_render,
 }
 

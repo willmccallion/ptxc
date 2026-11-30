@@ -2172,3 +2172,47 @@ the old one.
     reached its bound changes.
   - Packing buffers optimally is NP-hard, and the greedy pair already
     reaches the lower bound, which no plan can beat.
+
+## D91. Whole models timed on one stream, with ONNX Runtime's GPU build
+
+- **Context:** M4's exit publishes a latency table for ResNet-50 and
+  BERT-base against PyTorch eager and the ONNX Runtime CUDA execution
+  provider (#208). The baselines installed ONNX Runtime's CPU build, which
+  computes the cached references, and the CPU and GPU builds cannot be
+  installed together.
+- **Options:**
+  - for ONNX Runtime: a second environment holding the GPU build; or the
+    GPU build alone, if its CPU provider computes what the CPU build does;
+  - for timing ONNX Runtime: its `run`, which waits for the GPU before it
+    returns; or queueing on PyTorch's stream without waiting, as the other
+    frameworks are timed;
+  - for inputs: input sets made for every case, or a pattern both
+    harnesses make.
+- **Choice:**
+  - `onnxruntime-gpu` 1.32.0 replaces `onnxruntime` 1.32.0. Its CPU
+    provider gives the cached references byte for byte (checked on the MLP
+    and ResNet-50's), so they stay valid under `ort-1.32.0/`.
+  - ONNX Runtime runs the exported file on the CUDA provider with CUDA
+    graphs and its default graph optimisations, TF32 off (its default is
+    on, and its f32 outputs were then 0.005 from PyTorch's on ResNet-50's
+    logits), inputs and outputs bound on the device, on PyTorch's current stream (`user_compute_stream`) with
+    synchronisation off, so CUDA events time it as they time PyTorch and
+    ptxc.
+  - PyTorch eager accumulates in f32 without TF32, as its references do,
+    but with cuDNN benchmarking its algorithms and keeping the fastest: the
+    deterministic algorithms its references are held to are not the ones it
+    runs in production, and are slower.
+  - ptxc's replays are timed on the graphed executor's stream; the copies
+    of a run's inputs and outputs are timed apart, on a stream of their own.
+  - Float inputs are a pattern of values in [-1, 1), integer inputs zeros:
+    BERT's are padding under a zero mask, which runs the same kernels as
+    real text.
+  - A case is timed only once it is checked: ptxc's graphed outputs against
+    its eager executor's, exactly, and ONNX Runtime's against PyTorch's
+    within the type's tolerance.
+- **Reason:** one environment keeps one set of versions, and the GPU build
+  changes no reference. Every framework measured the same way, from inputs
+  on the device to outputs on the device on one stream, is BENCHMARKING.md's
+  rule, and each runs as it would in production. A model's time does not
+  depend on its data, so a pattern avoids input sets of gigabytes made only
+  to be timed.

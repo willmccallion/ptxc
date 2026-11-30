@@ -13,14 +13,19 @@ from .paths import model_path
 from .reference import provenance, tool_dir, write_manifest, write_outputs
 
 
-def configure_numerics() -> dict:
-    """Sets PyTorch's GPU numerics to f32 accumulation everywhere, without
-    TF32, as BENCHMARKING.md's fairness rules define f16 and f32, and
-    deterministic cuDNN algorithms. Returns the settings, for the manifest."""
+def accumulate_in_f32() -> None:
+    """Sets PyTorch's GPU products to accumulate in f32 everywhere, without
+    TF32, as BENCHMARKING.md's fairness rules define f16 and f32."""
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = False
     torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
+
+
+def configure_numerics() -> dict:
+    """Sets PyTorch's GPU numerics for a reference: f32 accumulation and
+    deterministic cuDNN algorithms. Returns the settings, for the manifest."""
+    accumulate_in_f32()
     torch.backends.cudnn.benchmark = False
     torch.backends.cudnn.deterministic = True
     return {

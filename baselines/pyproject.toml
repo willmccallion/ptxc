@@ -7,7 +7,7 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "numpy==2.5.5",
     "onnx==1.22.0",
-    "onnxruntime==1.32.0",
+    "onnxruntime-gpu==1.32.0",
     "onnxscript==0.7.2",
     "pillow==13.0.0",
     "pyarrow==26.0.1",
