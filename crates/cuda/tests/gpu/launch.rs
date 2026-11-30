@@ -19,10 +19,10 @@ fn the_vector_add_matches_the_host() {
     let bytes = ByteSize::new(u64::from(LENGTH) * 4);
     let (mut a_buffer, mut b_buffer) =
         (context.alloc(bytes).unwrap(), context.alloc(bytes).unwrap());
-    a_buffer.copy_from_host(&f32_bytes(&a)).unwrap();
-    b_buffer.copy_from_host(&f32_bytes(&b)).unwrap();
     let out = context.alloc(bytes).unwrap();
     let stream = context.stream().unwrap();
+    stream.copy_from_host(&f32_bytes(&a), &mut a_buffer).unwrap();
+    stream.copy_from_host(&f32_bytes(&b), &mut b_buffer).unwrap();
 
     kernel
         .launch()
@@ -34,10 +34,9 @@ fn the_vector_add_matches_the_host() {
         .arg(LENGTH)
         .launch(&stream)
         .unwrap();
-    stream.synchronize().unwrap();
 
     let mut result = vec![0_u8; f32_bytes(&a).len()];
-    out.copy_to_host(&mut result).unwrap();
+    stream.copy_to_host(&out, &mut result).unwrap();
     let expected: Vec<f32> = a.iter().zip(&b).map(|(x, y)| x + y).collect();
     assert_eq!(from_f32_bytes(&result), expected);
 }
@@ -147,9 +146,9 @@ fn a_kernel_reads_and_writes_through_slices() {
     let mut host = vec![0_u8; 512 + 96];
     host[512..544].copy_from_slice(&f32_bytes(&a));
     host[544..576].copy_from_slice(&f32_bytes(&a));
-    arena.copy_from_host(&host).unwrap();
-    let at = |offset| arena.slice(ByteOffset::new(offset), ByteSize::new(32)).unwrap();
     let stream = context.stream().unwrap();
+    stream.copy_from_host(&host, &mut arena).unwrap();
+    let at = |offset| arena.slice(ByteOffset::new(offset), ByteSize::new(32)).unwrap();
 
     kernel
         .launch()
@@ -163,7 +162,7 @@ fn a_kernel_reads_and_writes_through_slices() {
         .unwrap();
     stream.synchronize().unwrap();
 
-    arena.copy_to_host(&mut host).unwrap();
+    stream.copy_to_host(&arena, &mut host).unwrap();
     let doubled: Vec<f32> = a.iter().map(|x| x * 2.0).collect();
     assert_eq!(from_f32_bytes(&host[576..]), doubled);
 }

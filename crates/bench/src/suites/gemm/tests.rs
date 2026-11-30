@@ -184,10 +184,9 @@ mod gpu {
         for problem in quantized {
             let inputs = Inputs::new(problem).unwrap();
             let executor = ptxc(problem, &device, &inputs).unwrap();
-            let bound = executor.bind(&[inputs.a.clone(), inputs.b.clone()]).unwrap();
+            let bound = executor.bind(&[inputs.a.clone(), inputs.b.clone()], &stream).unwrap();
             bound.enqueue(&stream).unwrap();
-            stream.synchronize().unwrap();
-            let outputs = bound.outputs().unwrap();
+            let outputs = bound.outputs(&stream).unwrap();
 
             assert_eq!(check(problem, outputs[0].data()), Ok(()), "{}", id(problem));
         }
@@ -201,7 +200,7 @@ mod gpu {
         let stream = context.stream().unwrap();
         let problem = problems().into_iter().find(|&p| id(p) == "gemm/f32/NN/256x256x256").unwrap();
         let inputs = Inputs::new(problem).unwrap();
-        let mut operands = Operands::new(&device, problem, &inputs).unwrap();
+        let mut operands = Operands::new((&device, &stream), problem, &inputs).unwrap();
         let workspace = context.alloc(lt::MAX_WORKSPACE).unwrap();
         let mut default = Default::new(&stream, problem).unwrap().unwrap();
         let mut writes = |operands: &Operands| default.enqueue(problem, operands, &workspace);

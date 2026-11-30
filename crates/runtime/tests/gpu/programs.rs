@@ -170,14 +170,13 @@ fn a_bound_program_runs_repeatedly_on_a_callers_stream_and_gives_runs_outputs() 
     let program = program.lower().unwrap().schedule().unwrap().emit().unwrap();
     let executor = Executor::eager(load(program, device()).unwrap());
     let expected = executor.run(inputs).unwrap();
-    let bound = executor.bind(inputs).unwrap();
     let stream = device().primary_context().stream().unwrap();
+    let bound = executor.bind(inputs, &stream).unwrap();
 
     bound.enqueue(&stream).unwrap();
     bound.enqueue(&stream).unwrap();
-    stream.synchronize().unwrap();
 
-    let outputs = bound.outputs().unwrap();
+    let outputs = bound.outputs(&stream).unwrap();
     assert_eq!(outputs.len(), expected.len());
     compare(&outputs[0], &expected[0], Tolerance::Exact).unwrap();
 }

@@ -40,10 +40,10 @@ impl Bound<'_> {
         enqueue(loaded, stream, &memory(loaded, &self.inputs, &self.outputs))
     }
 
-    /// The outputs, read back once the queued steps have finished, in the
-    /// program's declared order.
-    pub fn outputs(&self) -> Result<Vec<HostTensor>, RuntimeError> {
-        download(&self.executor.loaded.program, &self.outputs)
+    /// The outputs, read back on `stream` after the work queued on it, such
+    /// as the steps `enqueue` queued there, in the program's declared order.
+    pub fn outputs(&self, stream: &Stream) -> Result<Vec<HostTensor>, RuntimeError> {
+        download(stream, &self.executor.loaded.program, &self.outputs)
     }
 }
 
@@ -62,19 +62,19 @@ impl Executor<Eager> {
 
     /// The outputs for `inputs`, in the program's declared orders.
     pub fn run(&self, inputs: &[HostTensor]) -> Result<Vec<HostTensor>, RuntimeError> {
-        let bound = self.bind(inputs)?;
         let stream = self.loaded.context.stream()?;
+        let bound = self.bind(inputs, &stream)?;
         bound.enqueue(&stream)?;
         stream.synchronize()?;
-        bound.outputs()
+        bound.outputs(&stream)
     }
 
-    /// `inputs` on the device, after checking each against its binding,
-    /// and room for the outputs, so the program can run repeatedly with
-    /// no host copies, as the benchmarks time it.
-    pub fn bind(&self, inputs: &[HostTensor]) -> Result<Bound<'_>, RuntimeError> {
+    /// `inputs` copied to the device on `stream`, after checking each
+    /// against its binding, and room for the outputs, so the program can
+    /// run repeatedly with no host copies, as the benchmarks time it.
+    pub fn bind(&self, inputs: &[HostTensor], stream: &Stream) -> Result<Bound<'_>, RuntimeError> {
         let LoadedProgram { program, context, .. } = &self.loaded;
-        let inputs = upload(context, program, inputs)?;
+        let inputs = upload(context, stream, program, inputs)?;
         let outputs = output_buffers(context, program)?;
         Ok(Bound { executor: self, inputs, outputs })
     }
@@ -100,10 +100,10 @@ impl Executor<Graphed> {
     /// outputs read back.
     pub fn run(&mut self, inputs: &[HostTensor]) -> Result<Vec<HostTensor>, RuntimeError> {
         let Graphed { stream, inputs: staged, outputs, graph } = &mut self.state;
-        stage(&self.loaded.program, staged, inputs)?;
+        stage(stream, &self.loaded.program, staged, inputs)?;
         graph.launch(stream)?;
         stream.synchronize()?;
-        download(&self.loaded.program, outputs)
+        download(stream, &self.loaded.program, outputs)
     }
 }
 

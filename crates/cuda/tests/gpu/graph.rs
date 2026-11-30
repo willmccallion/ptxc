@@ -27,9 +27,10 @@ fn add(kernel: &Function, [a, b, out]: [&DeviceBuffer; 3], stream: &Stream) {
         .unwrap();
 }
 
-fn read(buffer: &DeviceBuffer) -> Vec<f32> {
+/// `buffer` read back on `stream`, after the work queued on it.
+fn read(stream: &Stream, buffer: &DeviceBuffer) -> Vec<f32> {
     let mut bytes = vec![0_u8; usize::try_from(LENGTH).unwrap() * 4];
-    buffer.copy_to_host(&mut bytes).unwrap();
+    stream.copy_to_host(buffer, &mut bytes).unwrap();
     from_f32_bytes(&bytes)
 }
 
@@ -40,8 +41,8 @@ fn a_captured_graph_replays_its_launches_and_copies_on_the_buffers_contents() {
     let kernel = module.function(&KernelName::new("vector_add")).unwrap();
     let bytes = ByteSize::new(u64::from(LENGTH) * 4);
     let [mut a, mut b, sum, copy, mut out] = [(); 5].map(|()| context.alloc(bytes).unwrap());
-    out.copy_from_host(&f32_bytes(&vec![0.0; 1000])).unwrap();
     let stream = context.stream().unwrap();
+    stream.copy_from_host(&f32_bytes(&vec![0.0; 1000]), &mut out).unwrap();
 
     let capture = stream.begin_capture().unwrap();
     add(&kernel, [&a, &b, &sum], capture.stream());
@@ -49,18 +50,16 @@ fn a_captured_graph_replays_its_launches_and_copies_on_the_buffers_contents() {
     add(&kernel, [&sum, &copy, &out], capture.stream());
     let graph = capture.end().unwrap().instantiate().unwrap();
 
-    stream.synchronize().unwrap();
-    assert_eq!(read(&out), vec![0.0; 1000], "a capture runs nothing");
+    assert_eq!(read(&stream, &out), vec![0.0; 1000], "a capture runs nothing");
     for offset in [1.0, -3.0, 0.25] {
         let (x, y) = (values(offset), values(2.0 * offset));
-        a.copy_from_host(&f32_bytes(&x)).unwrap();
-        b.copy_from_host(&f32_bytes(&y)).unwrap();
+        stream.copy_from_host(&f32_bytes(&x), &mut a).unwrap();
+        stream.copy_from_host(&f32_bytes(&y), &mut b).unwrap();
 
         graph.launch(&stream).unwrap();
-        stream.synchronize().unwrap();
 
         let expected: Vec<f32> = x.iter().zip(&y).map(|(x, y)| 2.0 * (x + y)).collect();
-        assert_eq!(read(&out), expected);
+        assert_eq!(read(&stream, &out), expected);
     }
 }
 
@@ -72,30 +71,53 @@ fn a_capture_dropped_before_its_end_leaves_the_stream_running_work() {
     let bytes = ByteSize::new(u64::from(LENGTH) * 4);
     let [mut a, mut b, out] = [(); 3].map(|()| context.alloc(bytes).unwrap());
     let (x, y) = (values(1.0), values(4.0));
-    a.copy_from_host(&f32_bytes(&x)).unwrap();
-    b.copy_from_host(&f32_bytes(&y)).unwrap();
     let stream = context.stream().unwrap();
+    stream.copy_from_host(&f32_bytes(&x), &mut a).unwrap();
+    stream.copy_from_host(&f32_bytes(&y), &mut b).unwrap();
     let capture = stream.begin_capture().unwrap();
     add(&kernel, [&a, &b, &out], capture.stream());
 
     drop(capture);
     add(&kernel, [&a, &b, &out], &stream);
-    stream.synchronize().unwrap();
 
     let expected: Vec<f32> = x.iter().zip(&y).map(|(x, y)| x + y).collect();
-    assert_eq!(read(&out), expected);
+    assert_eq!(read(&stream, &out), expected);
 }
 
 #[test]
-fn a_synchronous_copy_while_capturing_fails_and_so_does_the_capture() {
+fn a_host_copy_on_a_capturing_stream_fails_and_so_does_the_capture() {
     let context = context();
     let mut buffer = context.alloc(ByteSize::new(16)).unwrap();
     let stream = context.stream().unwrap();
     let capture = stream.begin_capture().unwrap();
 
-    let copied = buffer.copy_from_host(&[0; 16]);
+    let copied = capture.stream().copy_from_host(&[0; 16], &mut buffer);
 
     assert!(copied.is_err(), "{copied:?}");
     assert!(capture.end().is_err());
-    assert!(buffer.copy_from_host(&[0; 16]).is_ok());
+    assert!(stream.copy_from_host(&[0; 16], &mut buffer).is_ok());
+}
+
+#[test]
+fn host_copies_on_another_thread_leave_a_capture_intact() {
+    let context = context();
+    let stream = context.stream().unwrap();
+    let capture = stream.begin_capture().unwrap();
+
+    let copied = std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let mut buffer = context.alloc(ByteSize::new(16)).unwrap();
+                let copies = context.stream().unwrap();
+                let mut back = [0_u8; 16];
+                copies.copy_from_host(&[7; 16], &mut buffer)?;
+                copies.copy_to_host(&buffer, &mut back)?;
+                Ok::<_, ptxc_cuda::CudaError>(back)
+            })
+            .join()
+            .unwrap()
+    });
+
+    assert_eq!(copied.unwrap(), [7; 16]);
+    assert!(capture.end().is_ok());
 }

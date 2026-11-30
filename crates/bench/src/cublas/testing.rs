@@ -7,7 +7,7 @@ use crate::host::{data, values};
 use crate::problem::{GemmProblem, GemmShape, GemmType};
 use ptxc_core::convert::{int_to_f64, truncate};
 use ptxc_core::{ByteSize, TensorData};
-use ptxc_cuda::{Context, DeviceBuffer, DeviceOrdinal, Driver};
+use ptxc_cuda::{Context, DeviceBuffer, DeviceOrdinal, Driver, Stream};
 
 /// Device 0's primary context.
 pub(super) fn context() -> Context {
@@ -36,27 +36,30 @@ fn encode(dtype: GemmType, values: &[i64]) -> Vec<u8> {
     data(dtype.dtype(), &floats).unwrap().to_le_bytes()
 }
 
-fn upload(context: &Context, bytes: &[u8]) -> DeviceBuffer {
+fn upload((context, stream): (&Context, &Stream), bytes: &[u8]) -> DeviceBuffer {
     let mut buffer = context.alloc(ByteSize::new(u64::try_from(bytes.len()).unwrap())).unwrap();
-    buffer.copy_from_host(bytes).unwrap();
+    stream.copy_from_host(bytes, &mut buffer).unwrap();
     buffer
 }
 
-/// A and B for `problem` on the device, and room for C.
-pub(super) fn inputs(context: &Context, problem: GemmProblem) -> ([DeviceBuffer; 2], DeviceBuffer) {
+/// A and B for `problem` copied to the device on `stream`, and room for C.
+pub(super) fn inputs(
+    (context, stream): (&Context, &Stream),
+    problem: GemmProblem,
+) -> ([DeviceBuffer; 2], DeviceBuffer) {
     let GemmShape { m, n, k } = problem.shape;
     let a = stored(m, k, 7, problem.layout.a_transposed());
     let b = stored(k, n, 3, problem.layout.b_transposed());
     let [_, _, c_bytes] = problem.sizes().unwrap();
-    let a = upload(context, &encode(problem.dtype, &a));
-    let b = upload(context, &encode(problem.dtype, &b));
+    let a = upload((context, stream), &encode(problem.dtype, &a));
+    let b = upload((context, stream), &encode(problem.dtype, &b));
     ([a, b], context.alloc(c_bytes).unwrap())
 }
 
-/// C, read back from the device as integers.
-pub(super) fn download(problem: GemmProblem, c: &DeviceBuffer) -> Vec<i64> {
+/// C, read back as integers on `stream` after the work queued on it.
+pub(super) fn download(stream: &Stream, problem: GemmProblem, c: &DeviceBuffer) -> Vec<i64> {
     let mut bytes = vec![0; usize::try_from(c.size().get()).unwrap()];
-    c.copy_to_host(&mut bytes).unwrap();
+    stream.copy_to_host(c, &mut bytes).unwrap();
     let output = TensorData::from_le_bytes(problem.dtype.output(), &bytes).unwrap();
     values(&output)
         .unwrap()

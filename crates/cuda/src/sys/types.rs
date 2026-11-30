@@ -33,9 +33,10 @@ pub(crate) const CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR: c_int = 75;
 /// `CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR`.
 pub(crate) const CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR: c_int = 76;
 
-/// `CU_STREAM_DEFAULT`: a stream that synchronizes with the legacy default
-/// stream, so the synchronous copies (which run there) are ordered with it.
-pub(crate) const CU_STREAM_DEFAULT: c_uint = 0;
+/// `CU_STREAM_NON_BLOCKING`: a stream that never synchronizes with the
+/// legacy default stream, so no work queued there, by any thread or
+/// library, depends on it or on a capture it holds.
+pub(crate) const CU_STREAM_NON_BLOCKING: c_uint = 1;
 
 /// `CU_EVENT_DEFAULT`: an event that records timing.
 pub(crate) const CU_EVENT_DEFAULT: c_uint = 0;

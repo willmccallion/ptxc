@@ -76,31 +76,8 @@ impl DeviceBuffer {
         }
     }
 
-    /// Overwrites the whole buffer with `bytes`, which must be its size. The
-    /// copy runs on the legacy default stream, after work already queued on
-    /// ptxc's streams, and returns when it is done.
-    pub fn copy_from_host(&mut self, bytes: &[u8]) -> Result<(), CudaError> {
-        self.check_host_size(bytes)?;
-        self.context.call("cuMemcpyHtoD", |api| {
-            // SAFETY: `bytes` and the buffer are both `bytes.len()` long, and
-            // the copy completes before the call returns.
-            unsafe { (api.memcpy_htod)(self.address, bytes.as_ptr().cast(), bytes.len()) }
-        })
-    }
-
-    /// Reads the whole buffer into `bytes`, which must be its size, after
-    /// work already queued on ptxc's streams.
-    pub fn copy_to_host(&self, bytes: &mut [u8]) -> Result<(), CudaError> {
-        self.check_host_size(bytes)?;
-        self.context.call("cuMemcpyDtoH", |api| {
-            // SAFETY: `bytes` and the buffer are both `bytes.len()` long,
-            // `bytes` is borrowed mutably, and the copy completes before the
-            // call returns.
-            unsafe { (api.memcpy_dtoh)(bytes.as_mut_ptr().cast(), self.address, bytes.len()) }
-        })
-    }
-
-    fn check_host_size(&self, bytes: &[u8]) -> Result<(), CudaError> {
+    /// Whether `bytes` is as long as the buffer, as a host copy needs.
+    pub(crate) fn check_host_size(&self, bytes: &[u8]) -> Result<(), CudaError> {
         let host = ByteSize::new(bytes.len() as u64);
         if host == self.size {
             Ok(())

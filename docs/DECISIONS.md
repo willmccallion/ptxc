@@ -2012,3 +2012,42 @@ the old one.
   integer grids; a `NOTE` records that TensorRT folds FP8 convolutions too.
   TensorRT also folds `C` into the product; `QMatMul` takes no bias, and
   the addition fused as an epilogue does the same work.
+
+## D87. Host copies are queued on non-blocking streams
+
+- **Context:** D37 ran host copies synchronously on the legacy default
+  stream, and created ptxc's streams blocking so that those copies stayed
+  ordered after the kernels queued before them. Stream capture came later
+  (#194). A legacy-stream operation depends on every blocking stream in its
+  context, so a host copy on one thread while another thread captures
+  depends on the capturing stream: the driver refuses the copy
+  (`CUDA_ERROR_STREAM_CAPTURE_IMPLICIT`) and invalidates the capture
+  (#232). Thread-local capture does not lift that dependency.
+- **Options:**
+  - keep the legacy stream, and serialize captures and host copies with a
+    lock in the context;
+  - non-blocking streams, leaving the synchronous copies on the legacy
+    stream;
+  - non-blocking streams, with every host copy queued on a stream of
+    ptxc's.
+- **Choice:** the last.
+  - `Stream::copy_from_host` and `Stream::copy_to_host` queue
+    `cuMemcpyHtoDAsync` and `cuMemcpyDtoHAsync` after the stream's earlier
+    work, and wait for the stream before returning.
+  - Streams are created `CU_STREAM_NON_BLOCKING`; ptxc never uses the
+    legacy stream.
+  - The runtime's `bind` and `Bound::outputs` take the stream their copies
+    run on; `Executor::run` copies on its own stream.
+- **Reason:**
+  - A lock would make every copy wait on any capture in the process, and
+    would still let another library's legacy-stream work break a capture.
+  - Synchronous copies beside non-blocking streams would be unordered with
+    them: a synchronous copy from pageable memory may return before its
+    DMA lands, so a kernel queued next on a non-blocking stream could read
+    stale bytes.
+  - A copy queued on the stream that runs the work around it is ordered
+    explicitly, as PyTorch queues its device copies on the current stream.
+  - Waiting before returning keeps D37's soundness argument: the copy has
+    run, or never can, before the host bytes' borrow ends.
+- **Supersedes:** D37's consequence: copies are no longer synchronous on
+  the legacy default stream, and streams are no longer blocking.

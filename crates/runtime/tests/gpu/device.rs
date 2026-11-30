@@ -41,6 +41,7 @@ pub(crate) fn run_on_device(kernel: &LoweredKernel, inputs: &[HostTensor]) -> Ve
     let context = context();
     let module = context.load_ptx(&generate(kernel, &target()).unwrap().to_string()).unwrap();
     let function = module.function(kernel.name()).unwrap();
+    let stream = context.stream().unwrap();
     let mut remaining_inputs = inputs.iter();
     let buffers: Vec<(Access, DeviceBuffer)> = kernel
         .params()
@@ -54,7 +55,7 @@ pub(crate) fn run_on_device(kernel: &LoweredKernel, inputs: &[HostTensor]) -> Ve
             if param.access == Access::Read {
                 let bytes = remaining_inputs.next().unwrap().data().to_le_bytes();
                 if !bytes.is_empty() {
-                    device.copy_from_host(&bytes).unwrap();
+                    stream.copy_from_host(&bytes, &mut device).unwrap();
                 }
             }
             (param.access, device)
@@ -63,7 +64,6 @@ pub(crate) fn run_on_device(kernel: &LoweredKernel, inputs: &[HostTensor]) -> Ve
     let launch = kernel.launch();
     let [gx, gy, gz] = launch.grid.map(BlockCount::get);
     let [bx, by, bz] = launch.block.map(ThreadsPerBlock::get);
-    let stream = context.stream().unwrap();
     let mut call =
         function.launch().grid(GridDim::new(gx, gy, gz)).block(BlockDim::new(bx, by, bz));
     for (_, device) in &buffers {
@@ -81,7 +81,7 @@ pub(crate) fn run_on_device(kernel: &LoweredKernel, inputs: &[HostTensor]) -> Ve
             let bytes = buffer.size.in_bytes(buffer.dtype).unwrap();
             let mut host = vec![0_u8; usize::try_from(bytes.get()).unwrap()];
             if !host.is_empty() {
-                device.copy_to_host(&mut host).unwrap();
+                stream.copy_to_host(device, &mut host).unwrap();
             }
             HostTensor::vector(TensorData::from_le_bytes(buffer.dtype, &host).unwrap())
         })

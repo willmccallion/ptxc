@@ -719,7 +719,7 @@ let module = ctx.load_ptx(&ptx)?;
 let kernel = module.function(&KernelName::new("matmul_0"))?;
 let stream = ctx.stream()?;
 let mut buf = ctx.alloc(ByteSize::new(bytes))?;   // device memory is bytes
-buf.copy_from_host(&host_bytes)?;
+stream.copy_from_host(&host_bytes, &mut buf)?;   // queued on the stream, waited for
 
 kernel.launch()
     .grid(GridDim::new(64, 1, 1))
@@ -738,9 +738,10 @@ kernel.launch()
 - Stream capture: `Stream::begin_capture` gives a `GraphCapture`, whose
   stream records the work queued on it instead of running it; `end` gives
   a `CapturedGraph`, `instantiate` a `GraphExec`, and `launch` replays it
-  all on a stream with one call. Captures are thread-local, so threads
-  sharing the context keep allocating and copying, and a capture dropped
-  unended ends itself.
+  all on a stream with one call. Captures are thread-local, streams are
+  non-blocking and every host copy is queued on one, so threads sharing
+  the context keep allocating and copying while another captures (D87),
+  and a capture dropped unended ends itself.
 - `unsafe_code` is denied workspace-wide and allowed only in `ptxc-cuda`
   and in `ptxc-bench`'s cuBLAS bindings (D55); `cargo xtask check-deps`
   enforces both.
@@ -749,9 +750,10 @@ kernel.launch()
 
 - `load.rs` takes a `Program`, loads its modules, allocates the arena and
   uploads its constants, producing a `LoadedProgram`.
-- `Executor<Eager>` runs the steps in order on one stream. `bind` keeps a
-  program's inputs and outputs on the device, so a caller can queue it
-  repeatedly on its own stream with no host copies, as the benchmarks do.
+- `Executor<Eager>` runs the steps in order on one stream. `bind` copies a
+  program's inputs to the device on a caller's stream and keeps them
+  there with room for the outputs, so the caller can queue the program
+  repeatedly on that stream with no host copies, as the benchmarks do.
   `.capture(self) -> Result<Executor<Graphed>, RuntimeError>` records them
   into a CUDA graph once, on buffers of its own for the inputs and
   outputs. Each run then copies the inputs into those buffers, launches

@@ -111,16 +111,15 @@ fn run_problem(
     let on = Timing { context: &context, stream };
     let inputs = Inputs::new(problem)?;
     let executor = frameworks::ptxc(problem, device, &inputs)?;
-    let bound = executor.bind(&[inputs.a.clone(), inputs.b.clone()])?;
+    let bound = executor.bind(&[inputs.a.clone(), inputs.b.clone()], stream)?;
     bound.enqueue(stream)?;
-    stream.synchronize()?;
-    let output = bound.outputs()?;
+    let output = bound.outputs(stream)?;
     let data = output.first().ok_or(SweepError::NoOutput)?.data();
     let enqueue = || Ok(bound.enqueue(stream)?);
     if let Some(case) = on.timed((problem, None), check(problem, data), collected, enqueue)? {
         collected.ptxc.push(case);
     }
-    let mut operands = Operands::new(device, problem, &inputs)?;
+    let mut operands = Operands::new((device, stream), problem, &inputs)?;
     let workspace = context.alloc(lt::MAX_WORKSPACE)?;
     if let Some(mut default) = Default::new(stream, problem)? {
         let mut enqueue = |operands: &Operands| default.enqueue(problem, operands, &workspace);
@@ -173,10 +172,9 @@ fn checked_run(
     operands: &mut Operands,
     enqueue: &mut impl FnMut(&Operands) -> Result<(), SweepError>,
 ) -> Result<Result<(), String>, SweepError> {
-    operands.poison_c()?;
+    operands.poison_c(stream)?;
     enqueue(operands)?;
-    stream.synchronize()?;
-    Ok(check(problem, &operands.c(problem)?))
+    Ok(check(problem, &operands.c(problem, stream)?))
 }
 
 impl Timing<'_> {

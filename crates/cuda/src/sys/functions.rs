@@ -71,10 +71,10 @@ api! {
     mem_alloc = c"cuMemAlloc_v2": fn(*mut CuDevicePtr, usize);
     /// `cuMemFree`.
     mem_free = c"cuMemFree_v2": fn(CuDevicePtr);
-    /// `cuMemcpyHtoD`.
-    memcpy_htod = c"cuMemcpyHtoD_v2": fn(CuDevicePtr, *const c_void, usize);
-    /// `cuMemcpyDtoH`.
-    memcpy_dtoh = c"cuMemcpyDtoH_v2": fn(*mut c_void, CuDevicePtr, usize);
+    /// `cuMemcpyHtoDAsync`.
+    memcpy_htod_async = c"cuMemcpyHtoDAsync_v2": fn(CuDevicePtr, *const c_void, usize, CuStream);
+    /// `cuMemcpyDtoHAsync`.
+    memcpy_dtoh_async = c"cuMemcpyDtoHAsync_v2": fn(*mut c_void, CuDevicePtr, usize, CuStream);
     /// `cuMemcpyDtoDAsync`.
     memcpy_dtod_async = c"cuMemcpyDtoDAsync_v2": fn(CuDevicePtr, CuDevicePtr, usize, CuStream);
     /// `cuStreamCreate`.

@@ -104,10 +104,9 @@ fn run_problem(
 ) -> Result<Result<Case<ConvParams>, String>, ConvError> {
     let inputs = Inputs::new(problem, dtype)?;
     let executor = compile(problem, &inputs, device)?;
-    let bound = executor.bind(&[inputs.x, inputs.w])?;
+    let bound = executor.bind(&[inputs.x, inputs.w], stream)?;
     bound.enqueue(stream)?;
-    stream.synchronize()?;
-    let outputs = bound.outputs()?;
+    let outputs = bound.outputs(stream)?;
     let output = outputs.first().ok_or(ConvError::NoOutput)?;
     if let Err(message) = check(problem, dtype, output.data()) {
         return Ok(Err(message));
