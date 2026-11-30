@@ -694,12 +694,14 @@ Memory planning is part of compilation, as in XLA's BufferAssignment.
   `arena_use` reports a program's arena against it.
 - A `MemoryPlanner` assigns byte offsets in a single arena so that buffers
   whose live ranges overlap never overlap in memory. Emission places the
-  arena once every step is emitted. Greedy-by-size, TensorFlow Lite's
-  planner, takes buffers from largest to smallest, each into the smallest
-  gap among the buffers live with it. Linear scan takes them in the order
-  they become live, each into the tightest range freed by buffers already
-  dead. Emission keeps the smaller arena: greedy-by-size reaches the lower
-  bound on the target models, and linear scan wins on some lifetimes.
+  arena once every step is emitted. The greedy planner, TensorFlow Lite's
+  greedy-by-size, takes buffers from largest to smallest, each into the
+  smallest gap among the buffers live with it, ordered either by size or
+  by area, size times the steps live (D90). Linear scan takes them in the
+  order they become live, each into the tightest range freed by buffers
+  already dead. Emission keeps the smallest of the three arenas, the
+  earlier planner on a tie: every target model reaches its lower bound at
+  every batch, BERT-base by area, and linear scan wins on some lifetimes.
 - The output is checked by an independent verifier, `verify_arena`, in
   tests: no two live buffers overlap, and every buffer is aligned and inside
   the arena.
@@ -873,7 +875,7 @@ implementations.
 | `Partitioner` | graph-opt | greedy, attention-aware |
 | `ScheduleRule` | schedule | one per kernel family |
 | `CostModel` | cost-model | roofline, learned |
-| `MemoryPlanner` | compiler | greedy-by-size, linear scan |
+| `MemoryPlanner` | compiler | greedy (by size, by area), linear scan |
 | `SearchStrategy` | autotune | random, evolutionary |
 | `Measurer` | autotune | GPU, model-only |
 | `Calibrator` (M7) | graph-opt | min-max, percentile, entropy |

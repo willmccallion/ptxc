@@ -100,3 +100,34 @@ fn a_chain_reuses_the_bytes_of_values_it_no_longer_reads() {
         Ok(ArenaUse { size: ByteSize::new(276), lower_bound: ByteSize::new(40) })
     );
 }
+
+#[test]
+#[ignore = "needs the exported models: uv run --project baselines ptxc-baselines export --model <name> [--dtype f16]"]
+fn the_target_models_arenas_reach_their_lower_bound_at_a_batch_of_8() {
+    use ptxc_compiler::Compilation;
+    use ptxc_core::Dim;
+    use ptxc_onnx::ImportOptions;
+    use ptxc_target::{SmVersion, preset};
+    use ptxc_testkit::data::{Export, Precision, model};
+
+    let exports = [
+        ("resnet50", Precision::F32),
+        ("resnet50", Precision::F16),
+        ("bert-base", Precision::F32),
+        ("bert-base", Precision::F16),
+        ("gpt2", Precision::F32),
+    ];
+    for (name, precision) in exports {
+        let export = Export { model: name, precision };
+        let onnx = std::fs::read(model(export).unwrap_or_else(|error| panic!("{error}"))).unwrap();
+        let dims = [("batch", 8), ("sequence", 128)];
+        let symbolic_dims = dims.map(|(dim, size)| (dim.to_owned(), Dim::new(size))).into();
+        let options = ImportOptions { symbolic_dims, ..ImportOptions::default() };
+        let imported = Compilation::import(&onnx, &options, preset(SmVersion::SM_89).unwrap());
+        let program = imported.and_then(|c| c.optimize()?.partition()?.lower()?.schedule()?.emit());
+
+        let used = arena_use(&program.unwrap()).unwrap();
+
+        assert_eq!(used.size, used.lower_bound, "{}", export.name());
+    }
+}

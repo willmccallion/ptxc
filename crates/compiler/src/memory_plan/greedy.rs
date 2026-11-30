@@ -1,6 +1,6 @@
-//! Greedy-by-size offset assignment.
+//! Greedy offset assignment, largest buffer first by size or by area.
 
-use super::lifetime::live_together;
+use super::lifetime::{Lifetime, live_together};
 use super::planner::{ArenaPlan, MemoryPlanner, Request};
 use ptxc_core::{ByteOffset, ByteSize};
 use ptxc_program::BUFFER_ALIGNMENT;
@@ -9,15 +9,43 @@ use std::ops::Range;
 
 /// TensorFlow Lite's greedy-by-size planner (Pisarchyk and Lee, "Efficient
 /// Memory Management for Deep Neural Net Inference"): buffers from largest
-/// to smallest, each in the smallest gap that fits it among the buffers
-/// already placed that are live with it, or after the last of them.
+/// to smallest by `order`, each in the smallest gap that fits it among the
+/// buffers already placed that are live with it, or after the last of them.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct GreedyBySize;
+pub(crate) struct Greedy {
+    /// What makes one buffer larger than another.
+    pub(crate) order: Order,
+}
 
-impl MemoryPlanner for GreedyBySize {
+/// What a greedy planner places first.
+// NOTE: TensorFlow Lite orders by size alone. A small buffer live for most
+// of the program, such as BERT's attention mask, is then placed after the
+// short-lived larger buffers around it, and above all of them (#235).
+// Ordering by area places it first; emission keeps whichever plan is
+// smaller.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Order {
+    /// Bytes.
+    Size,
+    /// Bytes times the steps the buffer is live over.
+    Area,
+}
+
+impl Order {
+    /// How large `request` is by this order.
+    fn measure(self, request: &Request) -> u128 {
+        let size = u128::from(request.size.get());
+        match self {
+            Self::Size => size,
+            Self::Area => size * request.lifetime.map_or(0, Lifetime::steps),
+        }
+    }
+}
+
+impl MemoryPlanner for Greedy {
     fn plan(&self, requests: &[Request]) -> Option<ArenaPlan> {
         let mut order: Vec<usize> = (0..requests.len()).collect();
-        order.sort_by_key(|&index| (Reverse(requests[index].size), index));
+        order.sort_by_key(|&index| (Reverse(self.order.measure(&requests[index])), index));
         let mut offsets = vec![ByteOffset::new(0); requests.len()];
         let mut placed: Vec<(usize, Range<u64>)> = Vec::new();
         for index in order {
@@ -63,7 +91,7 @@ fn smallest_gap(
 #[cfg(test)]
 #[allow(clippy::unwrap_used, reason = "test code: a panic is a test failure")]
 mod tests {
-    use super::{GreedyBySize, smallest_gap};
+    use super::{Greedy, Order, smallest_gap};
     use crate::memory_plan::lifetime::Lifetime;
     use crate::memory_plan::planner::{MemoryPlanner, Request};
     use ptxc_core::{ByteOffset, ByteSize};
@@ -79,7 +107,7 @@ mod tests {
     fn buffers_never_live_together_share_their_bytes() {
         let requests = [request(1000, Some((0, 1))), request(600, Some((2, 3)))];
 
-        let plan = GreedyBySize.plan(&requests).unwrap();
+        let plan = Greedy { order: Order::Size }.plan(&requests).unwrap();
 
         assert_eq!(plan.offsets, [ByteOffset::new(0), ByteOffset::new(0)]);
         assert_eq!(plan.size, ByteSize::new(1000));
@@ -89,10 +117,28 @@ mod tests {
     fn buffers_live_together_are_placed_largest_first() {
         let requests = [request(100, Some((0, 1))), request(600, Some((1, 2)))];
 
-        let plan = GreedyBySize.plan(&requests).unwrap();
+        let plan = Greedy { order: Order::Size }.plan(&requests).unwrap();
 
         assert_eq!(plan.offsets, [ByteOffset::new(768), ByteOffset::new(0)]);
         assert_eq!(plan.size, ByteSize::new(868));
+    }
+
+    #[test]
+    fn by_area_a_long_lived_buffer_goes_before_a_larger_short_lived_one() {
+        let requests = [request(512, Some((0, 3))), request(768, Some((0, 0)))];
+
+        let by_size = Greedy { order: Order::Size }.plan(&requests).unwrap();
+        let by_area = Greedy { order: Order::Area }.plan(&requests).unwrap();
+
+        assert_eq!(by_size.offsets, [ByteOffset::new(768), ByteOffset::new(0)]);
+        assert_eq!(by_area.offsets, [ByteOffset::new(0), ByteOffset::new(512)]);
+    }
+
+    #[test]
+    fn area_is_bytes_times_steps_and_nothing_for_a_buffer_never_live() {
+        assert_eq!(Order::Area.measure(&request(512, Some((2, 5)))), 2048);
+        assert_eq!(Order::Area.measure(&request(512, None)), 0);
+        assert_eq!(Order::Size.measure(&request(512, None)), 512);
     }
 
     #[test]
