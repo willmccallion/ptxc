@@ -5,7 +5,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from . import conv_bench, inputs, models, paths, reference, render_tables, torch_reference
+from . import conv_bench, imagenet, inputs, models, paths, reference, render_tables, torch_reference
 
 #: Each image source: its directory, the set name's prefix, and how to get it.
 IMAGE_SOURCES = {
@@ -13,7 +13,7 @@ IMAGE_SOURCES = {
     "imagenet": (
         paths.IMAGENET_VAL,
         "imagenet-val",
-        "download ILSVRC2012_img_val.tar and extract it there (D25)",
+        "run `ptxc-baselines imagenet-val` (D89)",
     ),
 }
 
@@ -30,6 +30,13 @@ def parse(argv: list[str]) -> argparse.Namespace:
     images.add_argument("--source", required=True, choices=sorted(IMAGE_SOURCES))
     images.add_argument("--count", type=int, default=16)
     images.add_argument("--dtype", default="f32", choices=sorted(models.DTYPES))
+    images.add_argument(
+        "--batch", type=int, help="make the set in parts of this many images, each a set of its own"
+    )
+    val = commands.add_parser(
+        "imagenet-val", help="extract D25's validation images from the Hugging Face shards"
+    )
+    val.add_argument("--snapshot", default=str(paths.IMAGENET_1K), help="the downloaded shards")
     random = commands.add_parser("random", help="make a seeded random input set for a target model")
     random.add_argument("--model", required=True, choices=sorted(models.MODELS))
     random.add_argument("--batch", type=int, default=1)
@@ -81,12 +88,19 @@ def select_images(source: str, directory: Path, count: int) -> list[str]:
     return paths.IMAGENET_LIST.read_text().split()[:count]
 
 
-def run_images(args: argparse.Namespace) -> Path:
-    directory, prefix, fetch = IMAGE_SOURCES[args.source]
-    if not directory.is_dir():
-        sys.exit(f"{directory} does not exist: {fetch}")
-    names = select_images(args.source, directory, args.count)
-    out = paths.INPUTS / models.dtype_suffixed(f"{prefix}-{args.count}", args.dtype)
+def image_classes(source: str, directory: Path, names: list[str]) -> list[int]:
+    """Each image's true class: from the labels `imagenet-val` wrote, or for
+    ImageNetV2 the class directory it is in."""
+    if source == "imagenetv2":
+        return [int(name.split("/")[0]) for name in names]
+    labels = imagenet.labels(directory)
+    return [labels[name] for name in names]
+
+
+def write_images(out: Path, args: argparse.Namespace, names: list[str]) -> None:
+    """The images `names` of `args.source` as one set in `out`, preprocessed
+    in f32 and stored in `args.dtype`, with their classes."""
+    directory = IMAGE_SOURCES[args.source][0]
     description = {
         "kind": args.source,
         "images": names,
@@ -95,7 +109,32 @@ def run_images(args: argparse.Namespace) -> Path:
     }
     images = inputs.imagenet_inputs(directory, names).astype(inputs.NUMPY_DTYPES[args.dtype])
     inputs.write_set(out, [images], description)
+    inputs.write_labels(out, image_classes(args.source, directory, names))
+
+
+def run_images(args: argparse.Namespace) -> Path:
+    directory, prefix, fetch = IMAGE_SOURCES[args.source]
+    if not directory.is_dir():
+        sys.exit(f"{directory} does not exist: {fetch}")
+    names = select_images(args.source, directory, args.count)
+    if args.batch is None:
+        out = paths.INPUTS / models.dtype_suffixed(f"{prefix}-{args.count}", args.dtype)
+        write_images(out, args, names)
+        return out
+    if args.batch <= 0 or args.count % args.batch:
+        sys.exit(f"--batch {args.batch} does not divide --count {args.count} into whole parts")
+    name = f"{prefix}-{args.count}-batch{args.batch}"
+    out = paths.INPUTS / models.dtype_suffixed(name, args.dtype)
+    for part, start in enumerate(range(0, args.count, args.batch)):
+        write_images(out / f"part-{part:03}", args, names[start : start + args.batch])
     return out
+
+
+def run_imagenet_val(args: argparse.Namespace) -> Path:
+    shards = imagenet.verified_shards(Path(args.snapshot))
+    names = paths.IMAGENET_LIST.read_text().split()
+    imagenet.extract(shards, names, paths.IMAGENET_VAL)
+    return paths.IMAGENET_VAL
 
 
 def run_random(args: argparse.Namespace) -> Path:
@@ -113,11 +152,17 @@ def run_random(args: argparse.Namespace) -> Path:
 
 
 def run_reference(args: argparse.Namespace) -> Path:
+    """Caches the tool's outputs for each set in `args.inputs`, one per part
+    of a set made in parts, and returns where the last were cached."""
     inputs_dir = Path(args.inputs) if Path(args.inputs).is_dir() else paths.INPUTS / args.inputs
-    if args.tool == "torch":
-        return torch_reference.cache(args.model, inputs_dir)
     model = paths.model_path(args.model) if models.target_of(args.model) else Path(args.model)
-    return reference.cache(model, inputs_dir)
+
+    def cache(part: Path) -> Path:
+        if args.tool == "torch":
+            return torch_reference.cache(args.model, part)
+        return reference.cache(model, part)
+
+    return [cache(part) for part in inputs.parts(inputs_dir)][-1]
 
 
 def run_fuzz_reference(args: argparse.Namespace) -> Path:
@@ -150,6 +195,7 @@ def run_render(args: argparse.Namespace) -> Path:
 COMMANDS = {
     "export": run_export,
     "images": run_images,
+    "imagenet-val": run_imagenet_val,
     "random": run_random,
     "reference": run_reference,
     "fuzz-reference": run_fuzz_reference,

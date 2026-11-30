@@ -32,6 +32,19 @@ def write_set(directory: Path, tensors: list[np.ndarray], description: dict) -> 
     return set_id
 
 
+def write_labels(directory: Path, labels: list[int]) -> None:
+    """Writes the true class of each image in the set in `directory` as
+    `label_0.pb`, an `int64` vector beside its inputs."""
+    proto = numpy_helper.from_array(np.array(labels, dtype=np.int64))
+    (directory / "label_0.pb").write_bytes(proto.SerializeToString())
+
+
+def parts(directory: Path) -> list[Path]:
+    """The input sets in `directory`: its `part-<k>` sets in order, for a
+    set made in parts, or else the directory itself."""
+    return sorted(directory.glob("part-*")) or [directory]
+
+
 def read_set(directory: Path) -> list[np.ndarray]:
     """The tensors of the set in `directory`, in input order."""
     tensors = []
