@@ -1,0 +1,86 @@
+"""The whole-model suite's cases, inputs and checks, without a GPU."""
+
+import numpy as np
+import torch
+
+from ptxc_baselines import bench_models, models
+
+
+def test_every_model_is_timed_in_each_precision_at_each_of_its_batches_as_ptxc_bench_orders_them():
+    ids = [case.id for case in bench_models.cases()]
+
+    assert len(ids) == 14
+    assert ids[0] == "models/resnet50/f32/b1"
+    assert ids[4] == "models/resnet50/f16/b1"
+    assert ids[-1] == "models/bert-base/f16/b32"
+
+
+def test_a_case_records_its_sequence_only_for_a_model_of_sequences():
+    resnet, *_, bert = bench_models.cases()
+
+    assert resnet.params() == {"model": "resnet50", "dtype": "f32", "batch": 1}
+    assert bert.params() == {"model": "bert-base", "dtype": "f16", "batch": 32, "sequence": 128}
+
+
+def test_the_pattern_steps_through_minus_one_to_one_as_ptxc_bench_s_does():
+    values = bench_models.pattern(201)
+
+    assert values.dtype == np.float32
+    assert ((values >= -1) & (values < 1)).all()
+    np.testing.assert_allclose(values[:3], [-1.0, -0.63, -0.26], atol=1e-6)
+    assert values[200] == values[0]
+
+
+def fake_spec(*inputs: torch.Tensor, dims: list[dict[int, str]]) -> models.Export:
+    return models.Export(torch.nn.Identity(), inputs, ["x"] * len(inputs), ["y"], dims)
+
+
+def test_float_inputs_are_the_pattern_at_the_case_s_sizes_in_its_type():
+    spec = fake_spec(torch.zeros(2, 3, 4, 4), dims=[{0: "batch"}])
+    case = bench_models.ModelCase("resnet50", "f16", 8, None)
+
+    (image,) = bench_models.case_inputs(case, spec)
+
+    assert (image.shape, image.dtype) == ((8, 3, 4, 4), np.float16)
+    assert image.flat[1] == np.float16(-0.63)
+
+
+def test_integer_inputs_are_zeros_at_the_batch_and_sequence():
+    tokens = torch.zeros(2, 16, dtype=torch.int64)
+    spec = fake_spec(tokens, tokens, dims=[{0: "batch", 1: "sequence"}] * 2)
+    case = bench_models.ModelCase("bert-base", "f32", 8, 128)
+
+    arrays = bench_models.case_inputs(case, spec)
+
+    assert [(a.shape, a.dtype) for a in arrays] == [((8, 128), np.int64)] * 2
+    assert not any(array.any() for array in arrays)
+
+
+def test_outputs_are_within_the_type_s_tolerance_widened_for_the_longest_reduction():
+    case = bench_models.ModelCase("bert-base", "f16", 1, 128)
+    expected = np.array([10.0, -2.0])
+    widened = 1e-2 * 3072**0.5
+
+    near = expected * (1 + 0.9 * widened)
+    far = expected * (1 + 1.5 * widened)
+
+    assert bench_models.within_tolerance(near, expected, case)
+    assert not bench_models.within_tolerance(far, expected, case)
+
+
+def test_onnx_runtime_replays_cuda_graphs_on_pytorch_s_stream_without_tf32():
+    options = bench_models.ort_provider(123456)
+
+    assert options["enable_cuda_graph"] == "1"
+    assert options["user_compute_stream"] == "123456"
+    assert options["use_tf32"] == "0"
+
+
+def test_pytorch_is_timed_accumulating_in_f32_with_cudnn_free_to_pick_its_fastest():
+    bench_models.configure_for_timing()
+
+    assert not torch.backends.cuda.matmul.allow_tf32
+    assert not torch.backends.cudnn.allow_tf32
+    assert not torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction
+    assert torch.backends.cudnn.benchmark
+    assert not torch.backends.cudnn.deterministic

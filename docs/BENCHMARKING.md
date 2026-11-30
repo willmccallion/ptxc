@@ -178,6 +178,27 @@ PyTorch with cuDNN, with `cudnn.benchmark = True`.
 
 Reported: latency (median, p10, p90) and throughput (samples per second).
 
+`bench/models.json` lists the cases both harnesses run: ResNet-50 and
+BERT-base in f32 and f16 at the batch sizes above (D91). The MLP, GPT-2,
+torch.compile and TensorRT join them in M6.
+
+- **ptxc:** each model is compiled for the case's batch, captured by
+  `Executor<Graphed>`, and its replays timed on the executor's stream. The
+  copies of the inputs to the device and of the outputs back are timed apart,
+  as `/upload` and `/download` cases, on a stream of their own.
+- **PyTorch eager:** the module the file was exported from, in the case's
+  type, accumulating in f32 without TF32 as its references do (D88), but
+  with cuDNN free to time its algorithms and keep the fastest rather than
+  held to deterministic ones.
+- **ONNX Runtime:** the same file on the CUDA execution provider with CUDA
+  graphs and its default graph optimisations, but TF32 off, which it would
+  otherwise turn on for f32; its inputs and outputs bound on the device. It queues on PyTorch's stream without waiting, so the same
+  CUDA events time every baseline.
+- **Inputs:** float inputs a fixed pattern of values in [-1, 1), integer
+  inputs zeros, so every framework sees the same data without input sets.
+- **Checks:** ptxc's graphed outputs must equal its eager executor's, bit for
+  bit; ONNX Runtime's must be within the type's tolerance of PyTorch's.
+
 ### Tuning time and build time (M5, M6)
 
 - **Tuning:** ptxc against TVM/Ansor on the same models, each given the same
@@ -199,8 +220,8 @@ bench/results/scratch/           gitignored, for runs during development
 ptxc-bench gemm --out bench/results/scratch/              # --only f16/NN for a subset
 ptxc-bench conv --out bench/results/scratch/              # --only b32 or --only layer1 for a subset
 uv run --project baselines ptxc-baselines bench-conv --out bench/results/scratch/
-ptxc-bench models --model resnet50 --batch 1,8,32 --out bench/results/scratch/
-uv run --project baselines ptxc-baselines bench --framework trt --model resnet50 --batch 1,8,32 --out bench/results/scratch/
+ptxc-bench models --out bench/results/scratch/            # --only resnet50 or --only f16/b8 for a subset
+uv run --project baselines ptxc-baselines bench-models --out bench/results/scratch/
 uv run --project baselines ptxc-baselines render --results bench/results/<run>/ --readme README.md
 ```
 
