@@ -8,7 +8,7 @@ use super::ops::decode;
 use super::tensor_text::{parse_data, parse_type};
 use crate::builder::GraphBuilder;
 use crate::graph::Graph;
-use crate::tensor_type::TensorType;
+use crate::tensor_type::{TensorType, types_match};
 use crate::value::{ValueId, ValueName};
 use ptxc_core::HostTensor;
 use std::collections::HashMap;
@@ -83,7 +83,7 @@ impl Parser<'_> {
             .builder
             .add_node(op, operands)
             .map_err(|error| ParseError::new(position, error.into()))?;
-        self.check_results(&outputs, written, position)?;
+        self.lay_out_results(&outputs, written, position)?;
         for ((reference, at), output) in results.into_iter().zip(outputs) {
             self.define(reference, at, output)?;
         }
@@ -96,6 +96,7 @@ impl Parser<'_> {
         let ty = parse_type(&mut self.cursor)?;
         let tensor = parse_data(&mut self.cursor, &ty, self.elided)?;
         let value = self.builder.add_constant(tensor);
+        self.builder.set_layout(value, ty.layout());
         self.define(reference, at, value)
     }
 
@@ -124,15 +125,20 @@ impl Parser<'_> {
         Ok(types)
     }
 
-    fn check_results(
-        &self,
+    /// Checks each of a node's `outputs` has the element type and shape
+    /// `written` gives it, and stores it in the layout written (D92).
+    fn lay_out_results(
+        &mut self,
         outputs: &[ValueId],
         written: Vec<TensorType>,
         position: Position,
     ) -> Result<(), ParseError> {
         let graph_types: Vec<TensorType> =
             outputs.iter().map(|&output| self.builder.value_type(output).clone()).collect();
-        if graph_types == written {
+        if types_match(&graph_types, &written) {
+            for (&output, ty) in outputs.iter().zip(&written) {
+                self.builder.set_layout(output, ty.layout());
+            }
             Ok(())
         } else {
             Err(ParseError::new(

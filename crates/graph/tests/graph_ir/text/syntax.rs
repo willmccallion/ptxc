@@ -3,7 +3,7 @@ use crate::common::{add_one, binary, f32_type, shape, tensor_type, unary};
 use ptxc_core::float::{F8E4M3Fn, F16};
 use ptxc_core::{Axis, DType, Dim, HostTensor, TensorData};
 use ptxc_graph::text::{format_type, parse, print};
-use ptxc_graph::{BinaryOp, GraphBuilder, Op, SplitAttrs, UnaryOp, ValueDef, ValueName};
+use ptxc_graph::{BinaryOp, GraphBuilder, Layout, Op, SplitAttrs, UnaryOp, ValueDef, ValueName};
 
 fn tensor(dims: &[u64], data: impl Into<TensorData>) -> HostTensor {
     HostTensor::new(shape(dims), data.into()).unwrap()
@@ -75,6 +75,28 @@ fn names_that_are_not_bare_words_are_quoted_and_survive() {
         assert_eq!(parsed.value(value).name().map(ValueName::as_str), Some(name));
     }
     assert_eq!(values.len(), parsed.inputs().iter().count());
+}
+
+#[test]
+fn a_value_stored_channels_last_prints_its_layout_and_round_trips() {
+    let mut builder = GraphBuilder::new();
+    let x = builder.add_input(f32_type(&[1, 2, 1, 1]));
+    builder.set_name(x, ValueName::new("x".to_owned()));
+    let c = builder.add_constant(tensor(&[1, 2, 1, 1], vec![0.5_f32, 1.0]));
+    builder.set_layout(c, Layout::ChannelsLast);
+    let sum = add_one(&mut builder, binary(BinaryOp::Add), &[x, c]);
+    builder.set_layout(sum, Layout::ChannelsLast);
+    let graph = builder.finish(vec![sum]).unwrap();
+
+    let expected = "\
+graph(%x: f32[1, 2, 1, 1]) {
+  %0 = const f32[1, 2, 1, 1] channels_last [0.5, 1.0]
+  %1 = add %x, %0 : f32[1, 2, 1, 1] channels_last
+  return %1
+}
+";
+    assert_eq!(print(&graph), expected);
+    assert_round_trips(&graph, &[]);
 }
 
 #[test]

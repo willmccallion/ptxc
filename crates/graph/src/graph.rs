@@ -103,6 +103,13 @@ impl Graph {
         })
     }
 
+    /// Stores `value` in `layout`: its element type and shape stay as they
+    /// are, and every op lowers to read and write it in its layout (D92).
+    pub fn set_layout(&mut self, value: ValueId, layout: Layout) {
+        let ty = &mut self.values[value].ty;
+        *ty = ty.clone().with_layout(layout);
+    }
+
     pub(crate) fn push_input(&mut self, ty: TensorType) -> ValueId {
         let index = self.inputs.next_id();
         let value = self.push_value(ty, ValueDef::Input(index));

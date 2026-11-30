@@ -2,7 +2,7 @@
 
 use crate::graph::{Graph, NodeError};
 use crate::ops::Op;
-use crate::tensor_type::TensorType;
+use crate::tensor_type::{Layout, TensorType};
 use crate::value::{GraphOutputIndex, Use, ValueId, ValueName};
 use ptxc_core::HostTensor;
 
@@ -37,6 +37,11 @@ impl GraphBuilder {
     /// The type of `value`, a value of this graph.
     pub fn value_type(&self, value: ValueId) -> &TensorType {
         &self.graph.values[value].ty
+    }
+
+    /// Stores `value`, a value of this graph, in `layout` (D92).
+    pub fn set_layout(&mut self, value: ValueId, layout: Layout) {
+        self.graph.set_layout(value, layout);
     }
 
     /// Records the source model's name for `value`, a value of this graph.
