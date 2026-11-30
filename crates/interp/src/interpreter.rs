@@ -19,7 +19,9 @@ impl<'g> Interpreter<'g> {
         Self { graph }
     }
 
-    /// Binds the inputs, checking each against its declared type.
+    /// Binds the inputs, checking each against its declared element type
+    /// and shape. An input is given row-major, in whatever layout the graph
+    /// stores it (D92).
     fn bind_inputs(&self, env: &mut Env<'g>, inputs: &[HostTensor]) -> Result<(), InterpError> {
         let declared = self.graph.inputs();
         let expected = declared.iter().len();
@@ -29,7 +31,7 @@ impl<'g> Interpreter<'g> {
         for (index, (&value, tensor)) in declared.iter().zip(inputs).enumerate() {
             let expected = self.graph.value(value).ty();
             let actual = TensorType::new(tensor.dtype(), tensor.shape().clone(), Layout::RowMajor);
-            if &actual != expected {
+            if !actual.matches(expected) {
                 let (expected, actual) = (format_type(expected), format_type(&actual));
                 return Err(InterpError::InputType { index, expected, actual });
             }

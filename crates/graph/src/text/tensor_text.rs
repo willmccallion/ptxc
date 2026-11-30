@@ -28,10 +28,18 @@ impl TextWord for DType {
     }
 }
 
-/// Writes `f32[2, 3]`. Every layout is row-major until M4 adds others.
+/// The word after a type's shape that marks it channels-last.
+const CHANNELS_LAST: &str = "channels_last";
+
+/// Writes `f32[2, 3]`, or `f16[1, 64, 8, 8] channels_last` for a type in
+/// that layout.
 pub(super) fn write_type(out: &mut String, ty: &TensorType) {
     out.push_str(ty.dtype().word());
     write_dims(out, ty.shape().dims());
+    if ty.layout() == Layout::ChannelsLast {
+        out.push(' ');
+        out.push_str(CHANNELS_LAST);
+    }
 }
 
 pub(super) fn write_dims(out: &mut String, dims: &[Dim]) {
@@ -55,7 +63,9 @@ pub(super) fn parse_type(cursor: &mut Cursor) -> Result<TensorType, ParseError> 
         )
     })?;
     let shape = parse_shape(cursor)?;
-    Ok(TensorType::new(dtype, shape, Layout::RowMajor))
+    let layout =
+        if cursor.eat_word(CHANNELS_LAST) { Layout::ChannelsLast } else { Layout::RowMajor };
+    Ok(TensorType::new(dtype, shape, layout))
 }
 
 /// Reads `[2, 3]`.

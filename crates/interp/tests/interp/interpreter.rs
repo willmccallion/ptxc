@@ -38,3 +38,16 @@ fn an_input_of_the_wrong_type_is_an_error() {
     assert_eq!(wrong_shape.to_string(), "input 1 is f32[3], but the graph declares f32[2]");
     assert!(matches!(wrong_dtype, InterpError::InputType { index: 0, .. }), "{wrong_dtype}");
 }
+
+#[test]
+fn an_input_stored_channels_last_is_given_and_returned_row_major() {
+    let graph = "graph(%x: f32[1, 2, 1, 2] channels_last) {
+  %y = neg %x : f32[1, 2, 1, 2] channels_last
+  return %y
+}
+";
+
+    let outputs = run(graph, &[f32s(&[1, 2, 1, 2], &[1.0, 2.0, 3.0, 4.0])]);
+
+    assert_close(&outputs[0], &[1, 2, 1, 2], &[-1.0, -2.0, -3.0, -4.0]);
+}

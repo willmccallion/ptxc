@@ -6,7 +6,7 @@ mod tests;
 use crate::graph::Graph;
 use crate::node::{NodeId, NodeOutputIndex, NodeSlot};
 use crate::ops::{TypeError, TypeRule};
-use crate::tensor_type::{Layout, TensorType};
+use crate::tensor_type::{Layout, TensorType, types_match};
 use crate::traverse::CycleError;
 use crate::value::{Use, ValueDef, ValueId};
 use ptxc_core::IndexVec;
@@ -92,7 +92,7 @@ impl Graph {
             if let ValueDef::Constant(constant) = value.def {
                 let tensor = &self.constants[constant];
                 let ty = TensorType::new(tensor.dtype(), tensor.shape().clone(), Layout::RowMajor);
-                if value.ty != ty {
+                if !value.ty.matches(&ty) {
                     return Err(VerifyError::ConstantType(id));
                 }
             }
@@ -172,7 +172,7 @@ impl Graph {
                 .map_err(|source| VerifyError::TypeRule { node, source })?;
             let recorded: Vec<TensorType> =
                 contents.outputs.iter().map(|&value| self.values[value].ty.clone()).collect();
-            if recorded != inferred {
+            if !types_match(&recorded, &inferred) {
                 return Err(VerifyError::OutputTypes { node, recorded, inferred });
             }
         }
