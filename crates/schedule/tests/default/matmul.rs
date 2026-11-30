@@ -113,10 +113,10 @@ fn a_product_gives_blocks_of_16_by_16_threads_a_64_by_64_tile_each() {
 }
 
 /// A right operand stored depth innermost is staged depth by columns, as
-/// the threads read it, and filled along its rows (#189); one stored depth
-/// outermost already is.
+/// the threads read it, and filled along its rows, its tile's rows padded
+/// by 4 words (#189); one stored depth outermost already is staged so.
 #[test]
-fn on_cuda_cores_a_transposed_right_operand_is_staged_depth_by_columns() {
+fn on_cuda_cores_a_transposed_right_operand_is_staged_depth_by_columns_in_padded_rows() {
     let target = preset(SmVersion::SM_89).unwrap();
     let printed = |layout| {
         let compute = product(DType::F32, [2, 64, 64, 32], layout);
@@ -127,7 +127,8 @@ fn on_cuda_cores_a_transposed_right_operand_is_staged_depth_by_columns() {
     let plain = printed(PLAIN);
 
     assert!(transposed.contains("reindex b [batch] [k] [j]"), "{transposed}");
-    assert!(!plain.contains("reindex"), "{plain}");
+    assert!(transposed.contains("pad_rows b 4"), "{transposed}");
+    assert!(!plain.contains("reindex") && !plain.contains("pad_rows"), "{plain}");
 }
 
 /// A right operand indexed `[batch, n, k]` but stored channels-last, its

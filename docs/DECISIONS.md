@@ -2267,3 +2267,43 @@ the old one.
   bit for bit where no convolution's sums are reordered.
 - **Supersedes:** the row-major `Layout` of `TensorType` (D2), and
   ARCHITECTURE.md's layout pass inserting transposes at group boundaries.
+
+## D93. A tile filled down its columns pads its rows
+
+- **Context:**
+  - On CUDA cores, a product's right operand stored depth innermost (NT)
+    is staged depth by columns, `[k][n]`, as the threads read it. Its fill
+    reads the operand along its rows and writes down the tile's columns
+    (#189).
+  - A warp's fill writes 4 columns of 8 rows. The tile's rows are 64 words
+    long, so each column's 8 elements share a bank: every write conflicts
+    8 ways.
+- **Options:**
+  - The tile's XOR swizzle (D66). `Swizzle::for_rows` permutes 256-byte
+    rows the right way, but each swizzled read in the unrolled step needs
+    its own exclusive-or and add: about 64 instructions a step, against
+    128 FMAs. NT became 8% slower.
+  - A transposing copy through registers, as CUTLASS's two-stage SIMT
+    mainloop makes. Each 16-byte load along the depth is stored as 4
+    elements of a column, and those writes are conflict-free. But it needs
+    a fill that loads into registers and stores a step later, outside the
+    asynchronous pipeline every staged tile shares (D63, D68).
+  - Padded rows, as CUTLASS's SIMT mainloops pad the tile of an operand
+    they transpose (`simt_transpose_padding`). Each row is followed by a
+    warp's lanes over the tile's depth in words: 4 for the 8-deep tile.
+- **Choice:** the third.
+  - `Primitive::PadRows` follows each row of a staged tile with unused
+    elements (`RowPadding`, never zero).
+  - Lowering places the tile's elements over the padded extents, for its
+    fills and its reads alike. A fill's runs divide the padded rows, so
+    `cp.async` runs still land aligned. Validation counts the padding
+    against shared memory.
+  - The CUDA-core rule pads the tile of each right operand it stages depth
+    by columns. The tensor-core rules still swizzle: their `ldmatrix` rows
+    need 16-byte units in 8 bank groups, which padding would cost shared
+    memory to give.
+- **Reason:** each row starts 4 banks after the one before, so a warp's 32
+  writes fall in 32 banks, and reads along a row keep their constant
+  offsets, so they cost nothing. On an RTX 4060 Ti, padding made f32 NT
+  products 1.32 times faster over 32 shapes, from 0.68 of NN's speed to
+  0.90; NN and TN were unchanged.
