@@ -1,7 +1,7 @@
 //! Each way a compute definition is rejected.
 
 use crate::compute_build::{binary, f32_const, load, shape};
-use ptxc_core::{Axis, DType, Dim, Idx, Rank};
+use ptxc_core::{Axis, DType, Dim, Idx, Layout, Rank};
 use ptxc_loop::{
     BinaryOp, ComputeBuilder, ComputeError, ComputeName, IterVarId, ReduceOp, TensorExpr,
     TensorName, TensorParamId, VarId, VarName,
@@ -247,4 +247,16 @@ fn an_index_value_needs_an_integer_type_and_its_axes_in_scope() {
     let k = s.k;
     let outside = TensorExpr::Index { index: k, dtype: DType::I64 };
     assert_eq!(reject(s, outside), ComputeError::ReduceAxisOutOfScope(VarName::new("k")));
+}
+
+#[test]
+fn layouts_not_one_for_each_input_and_output_are_refused() {
+    let mut setup = setup();
+    let summed = sum(vec![setup.k_axis], load(setup.x, &[setup.i, setup.k]));
+    setup.b.output(TensorName::new("out"), summed);
+    let compute = setup.b.finish().unwrap();
+
+    let refused = compute.with_layouts(&[Layout::RowMajor], &[Layout::RowMajor]).unwrap_err();
+
+    assert_eq!(refused, ComputeError::Layouts);
 }

@@ -6,7 +6,7 @@
 //! schedule and run by an executor the caller gives, such as the loop
 //! interpreter or the GPU: the kernels a compiled program launches.
 
-use ptxc_core::{HostTensor, Idx, TensorError};
+use ptxc_core::{HostTensor, Idx, LayoutError, TensorError};
 use ptxc_graph::{Graph, PartitionError, Partitioned, ValueDef, ValueId};
 use ptxc_graph_opt::{GreedyPartitioner, Partitioner, PassManager, PipelineError};
 use ptxc_loop::{ComputeDef, LoweredKernel, ScheduleError};
@@ -40,6 +40,9 @@ pub enum LoweredError<E> {
     /// A stage's output does not fit the tensor it binds.
     #[error(transparent)]
     Shape(#[from] TensorError),
+    /// A graph input or constant could not be laid out for its value.
+    #[error(transparent)]
+    Layout(#[from] LayoutError),
     /// A stage's executor failed.
     #[error("a stage failed: {0}")]
     Stage(E),
@@ -104,16 +107,28 @@ struct Tensors<'g> {
 }
 
 impl Tensors<'_> {
+    /// The tensor bound to `binding`, its elements in the order its layout
+    /// stores them: a stage's outputs are already, and a graph input or a
+    /// constant, given row-major, is arranged so (D92).
     fn read<E>(&self, binding: Binding) -> Result<HostTensor, LoweredError<E>> {
-        let found = match binding {
-            Binding::Value(value) => match self.graph.value(value).def() {
-                ValueDef::Constant(constant) => Some(self.graph.constant(constant)),
-                ValueDef::Input(_) | ValueDef::Output { .. } => self.values.get(&value),
-            },
-            Binding::Intermediate(id) => self.intermediates.get(&id),
-            Binding::Table(id) => self.tables.get(id.index()),
-        };
-        found.cloned().ok_or(LoweredError::Binding(binding))
+        let missing = || LoweredError::Binding(binding);
+        match binding {
+            Binding::Value(value) => {
+                let layout = self.graph.value(value).ty().layout();
+                match self.graph.value(value).def() {
+                    ValueDef::Constant(constant) => {
+                        Ok(layout.arrange(self.graph.constant(constant))?.into_owned())
+                    }
+                    ValueDef::Input(_) => {
+                        let input = self.values.get(&value).ok_or_else(missing)?;
+                        Ok(layout.arrange(input)?.into_owned())
+                    }
+                    ValueDef::Output { .. } => self.values.get(&value).cloned().ok_or_else(missing),
+                }
+            }
+            Binding::Intermediate(id) => self.intermediates.get(&id).cloned().ok_or_else(missing),
+            Binding::Table(id) => self.tables.get(id.index()).cloned().ok_or_else(missing),
+        }
     }
 
     /// Stores a stage's flat output with the shape of the tensor it binds.

@@ -10,7 +10,7 @@ use crate::schedule::{
 use crate::stmt::{
     Access, Buffer, BufferId, Condition, ForKind, KernelParam, KernelVar, MemScope, Stmt, ValueExpr,
 };
-use ptxc_core::{DType, Dim, ElementCount, Idx, IndexVec, Shape};
+use ptxc_core::{DType, Dim, ElementCount, Idx, IndexVec, Layout, Rank, Shape};
 use std::collections::{BTreeSet, HashMap};
 
 /// Whether gather-index collection descends into a reduction's body.
@@ -258,15 +258,31 @@ impl<'s> Lowerer<'s> {
         coordinates
     }
 
+    /// The flat position, in a global tensor of `dims` stored in `layout`,
+    /// of the element at `indices`: the indices taken in the layout's
+    /// memory order, row-major.
+    pub(super) fn global_position(
+        &mut self,
+        indices: &[ExprId],
+        dims: &[Dim],
+        layout: Layout,
+    ) -> ExprId {
+        let order = layout.memory_order(Rank::new(dims.len()));
+        let (indices, dims): (Vec<ExprId>, Vec<Dim>) =
+            order.iter().map(|axis| (indices[axis.index()], dims[axis.index()])).unzip();
+        self.linearize(&indices, &dims)
+    }
+
     /// The flat position in `tensor` of the compute-level `index`.
     fn input_position(&mut self, tensor: TensorParamId, index: &[ExprId]) -> ExprId {
         let translated: Vec<ExprId> = index.iter().map(|&id| self.translate(id)).collect();
-        let dims = self.compute.inputs()[tensor].shape.dims().to_vec();
-        self.linearize(&translated, &dims)
+        let param = &self.compute.inputs()[tensor];
+        let (dims, layout) = (param.shape.dims().to_vec(), param.layout);
+        self.global_position(&translated, &dims, layout)
     }
 
-    /// The flat output position of the current spatial point.
-    pub(super) fn output_position(&mut self) -> ExprId {
+    /// The flat position of the current spatial point in output `output`.
+    pub(super) fn output_position(&mut self, output: usize) -> ExprId {
         let indices: Vec<ExprId> = self
             .compute
             .iter_vars()
@@ -275,7 +291,8 @@ impl<'s> Lowerer<'s> {
             .map(|(axis, _)| self.tree.axis_index(axis))
             .collect();
         let dims = self.compute.output_shape().dims().to_vec();
-        self.linearize(&indices, &dims)
+        let layout = self.compute.outputs()[output].layout;
+        self.global_position(&indices, &dims, layout)
     }
 
     /// `expr` as a kernel value. `reduced` stands in for the definition's

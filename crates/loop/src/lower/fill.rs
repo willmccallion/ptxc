@@ -115,8 +115,9 @@ impl Lowerer<'_> {
         let first = self.scaled(index, run.length);
         let coordinates = self.coordinates(first, tile);
         let read = self.tile_read(tile, &coordinates);
-        let dims = self.compute.inputs()[tile.tensor].shape.dims().to_vec();
-        let position = self.linearize(&read, &dims);
+        let param = &self.compute.inputs()[tile.tensor];
+        let (dims, layout) = (param.shape.dims().to_vec(), param.layout);
+        let position = self.global_position(&read, &dims, layout);
         let source = (self.input_buffer(tile.tensor), self.simplify(position));
         let mut in_input = Vec::new();
         for (value, bound) in self.read_ranges(tile, &coordinates, &read).into_iter().rev() {

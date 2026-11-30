@@ -11,7 +11,7 @@ use super::rebuild::{Rebuild, rebuild};
 use super::scalar::Scalar;
 use super::tensor_expr::{TensorExpr, TensorParamId};
 use crate::expr::{Expr, ExprId, VarId};
-use ptxc_core::IndexVec;
+use ptxc_core::{IndexVec, Layout};
 use std::collections::HashMap;
 use thiserror::Error;
 
@@ -231,7 +231,18 @@ impl<'c> Inliner<'c> {
             let expr = rebuild(&output.expr, &mut Consumer(&mut self))?;
             self.builder.output(output.name.clone(), expr);
         }
-        Ok(Inlined { compute: self.builder.finish()?, inputs: self.inputs })
+        let inputs: Vec<Layout> = self
+            .inputs
+            .iter()
+            .map(|input| match *input {
+                InlinedInput::Consumer(id) => self.consumer.inputs()[id].layout,
+                InlinedInput::Producer(id) => self.producer.inputs()[id].layout,
+            })
+            .collect();
+        let outputs: Vec<Layout> =
+            self.consumer.outputs().iter().map(|output| output.layout).collect();
+        let compute = self.builder.finish()?.with_layouts(&inputs, &outputs)?;
+        Ok(Inlined { compute, inputs: self.inputs })
     }
 
     /// The producer's output at `index`, an index in the new definition.

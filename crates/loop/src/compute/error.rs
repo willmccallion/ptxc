@@ -13,6 +13,9 @@ pub enum ComputeError {
     /// No outputs were added.
     #[error("a compute definition needs at least one output")]
     NoOutputs,
+    /// Layouts were not given one for each input and each output.
+    #[error("layouts were not given one for each input and output")]
+    Layouts,
     /// A tensor id that is not one of the definition's inputs.
     #[error("tensor {0:?} is not an input of this definition")]
     UnknownTensor(TensorParamId),

@@ -14,7 +14,7 @@ use super::scalar::Scalar;
 use super::scalar_op::ReduceOp;
 use super::tensor_expr::{TensorExpr, TensorParamId};
 use crate::expr::{Expr, ExprId, VarId};
-use ptxc_core::{Dim, Idx, IndexVec, Shape};
+use ptxc_core::{Dim, Idx, IndexVec, Layout, Shape};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use thiserror::Error;
 
@@ -88,6 +88,10 @@ pub enum RfactorError {
     /// The definition gathers, so its indices read loaded values.
     #[error("a definition with loaded indices is not split")]
     Gather,
+    /// A tensor the split axis spans is not row-major: splitting one of its
+    /// dimensions in two is a view only of a row-major tensor (D92).
+    #[error("the axis spans a tensor stored in a layout other than row-major")]
+    Layout,
     /// A split definition is not well-formed.
     #[error(transparent)]
     Compute(#[from] ComputeError),
@@ -139,6 +143,12 @@ impl<'c> Split<'c> {
         }
         let chunk = Dim::new(extent.get() / slices.get());
         let positions = positions(compute, axis, body)?;
+        let split_unordered = positions.iter().any(|(&tensor, position)| {
+            position.is_some() && compute.inputs()[tensor].layout != Layout::RowMajor
+        });
+        if split_unordered {
+            return Err(RfactorError::Layout);
+        }
         Ok(Self { compute, axis, slices, chunk, op: *op, output, reduction, positions })
     }
 
@@ -176,7 +186,10 @@ impl<'c> Split<'c> {
         let renaming = Renaming { axes, tensors, splits: splits.collect() };
         let mut translator = Translator::new(self.compute, builder, renaming, None);
         let expr = rebuild(self.reduction, &mut translator)?;
-        Ok((translator.finish(self.output.name.clone(), expr)?, inputs))
+        let partial = translator.finish(self.output.name.clone(), expr)?;
+        let layouts: Vec<Layout> =
+            inputs.iter().map(|&original| self.compute.inputs()[original].layout).collect();
+        Ok((partial.with_layouts(&layouts, &[Layout::RowMajor])?, inputs))
     }
 
     /// The combine definition, reading the partial definition's output, and
@@ -215,7 +228,15 @@ impl<'c> Split<'c> {
         let renaming = Renaming { axes, tensors, splits: HashMap::new() };
         let mut translator = Translator::new(self.compute, builder, renaming, Some(reduced));
         let expr = rebuild(&self.output.expr, &mut translator)?;
-        Ok((translator.finish(self.output.name.clone(), expr)?, inputs))
+        let combine = translator.finish(self.output.name.clone(), expr)?;
+        let layouts: Vec<Layout> = inputs
+            .iter()
+            .map(|input| match *input {
+                CombineInput::Partials => Layout::RowMajor,
+                CombineInput::Original(original) => self.compute.inputs()[original].layout,
+            })
+            .collect();
+        Ok((combine.with_layouts(&layouts, &[self.output.layout])?, inputs))
     }
 
     /// `shape` with dimension `position`, which the axis spans, split into

@@ -31,7 +31,8 @@ impl Lowerer<'_> {
             }
             clamped.push(self.clamped(part, dim));
         }
-        let position = self.linearize(&clamped, &dims);
+        let layout = self.compute.inputs()[tensor].layout;
+        let position = self.global_position(&clamped, &dims, layout);
         let load = ValueExpr::Load { buffer: self.input_buffer(tensor), index: position };
         let both = |all, next| ValueExpr::Binary(BinaryOp::And, Box::new(all), Box::new(next));
         match inside.into_iter().reduce(both) {

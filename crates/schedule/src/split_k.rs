@@ -6,8 +6,10 @@
 use crate::default::default_schedule;
 use crate::rules::matmul_shape::{Product, product};
 use crate::rules::{FULL_GRID, RESIDENT_GRID};
-use ptxc_core::{ByteSize, Dim, ElementCount};
-use ptxc_loop::{ComputeDef, LaunchShape, Rfactored, ScheduleError, Slices, rfactor};
+use ptxc_core::{ByteSize, Dim, ElementCount, Layout};
+use ptxc_loop::{
+    ComputeDef, LaunchShape, Rfactored, ScheduleError, Slices, TensorParamId, rfactor,
+};
 use ptxc_target::{BlockCount, Target};
 use std::sync::Arc;
 
@@ -18,13 +20,18 @@ const SLICE_ALIGNMENT: u64 = 64;
 /// The shallowest slice: enough steps for the deepest pipeline to fill.
 const MIN_SLICE_DEPTH: u64 = 128;
 
-/// `compute` split into slices of its summed axis, if it is a product its
-/// default schedule leaves the GPU idle on and `slices` finds a split.
+/// `compute` split into slices of its summed axis, if it is a product of
+/// row-major operands, the only ones `rfactor` splits (D92), its default
+/// schedule leaves the GPU idle on and `slices` finds a split.
 pub fn split_k(
     compute: &Arc<ComputeDef>,
     target: &Target,
 ) -> Result<Option<Rfactored>, ScheduleError> {
     let Some(product) = product(compute) else { return Ok(None) };
+    let is_row_major = |tensor: TensorParamId| compute.inputs()[tensor].layout == Layout::RowMajor;
+    if !(is_row_major(product.lhs) && is_row_major(product.rhs)) {
+        return Ok(None);
+    }
     let launch = default_schedule(Arc::clone(compute), target)?.lower().launch();
     let Some(slices) = workload(compute, product, launch).and_then(slices) else {
         return Ok(None);

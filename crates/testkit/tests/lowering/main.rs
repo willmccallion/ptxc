@@ -10,6 +10,7 @@ mod emitted;
 mod fused;
 mod gather;
 mod harness;
+mod layout;
 mod matmul;
 mod norm;
 mod quant;

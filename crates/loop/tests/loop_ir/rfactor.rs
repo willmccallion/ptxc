@@ -5,7 +5,7 @@
 use crate::compute_build::{binary, load, shape};
 use crate::interp::{floats, ints, run_default, tensor};
 use ptxc_core::float::{F16, Overflow};
-use ptxc_core::{DType, Dim, HostTensor, Idx, TensorData};
+use ptxc_core::{DType, Dim, HostTensor, Idx, Layout, TensorData};
 use ptxc_loop::{
     BinaryOp, CombineInput, ComputeBuilder, ComputeDef, ComputeName, ExprId, IterVarId, ReduceOp,
     RfactorError, Rfactored, Scalar, Slices, TensorExpr, TensorName, TensorParamId, VarName,
@@ -184,6 +184,16 @@ fn slices_that_do_not_divide_the_axis_are_refused() {
     let refused = rfactor(&compute, k, slices(3)).unwrap_err();
 
     assert_eq!(refused, RfactorError::Indivisible { extent: Dim::new(10), slices: slices(3) });
+}
+
+#[test]
+fn a_split_of_a_tensor_stored_channels_last_is_refused() {
+    let (row_major, k) = int_reduction(ReduceOp::Sum, [2, 8, 3]);
+    let compute = row_major.with_layouts(&[Layout::ChannelsLast], &[Layout::RowMajor]).unwrap();
+
+    let refused = rfactor(&compute, k, slices(2)).unwrap_err();
+
+    assert_eq!(refused, RfactorError::Layout);
 }
 
 #[test]

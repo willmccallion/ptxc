@@ -5,8 +5,8 @@
 use crate::error::LowerError;
 use crate::ops::{NodeContext, lower_node};
 use crate::stage::{Binding, IntermediateId, LoweredGroup, Stage, TableId};
-use ptxc_core::{HostTensor, Idx, IndexVec};
-use ptxc_graph::{FusedGroup, Graph, GroupId, TensorType, ValueId};
+use ptxc_core::{HostTensor, Idx, IndexVec, Layout};
+use ptxc_graph::{FusedGroup, Graph, GroupId, NodeId, TensorType, ValueId};
 use ptxc_loop::{InlineError, Inlined, InlinedInput, TensorParamId, inline};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -23,10 +23,40 @@ pub(crate) fn lower_group(
     for &node in group.nodes() {
         let Some(contents) = graph.node(node) else { continue };
         let outputs: Vec<ValueId> = contents.outputs().iter().copied().collect();
-        merged.append(lower_node(&NodeContext::new(graph, node, contents, &outputs))?);
+        let lowered = lower_node(&NodeContext::new(graph, node, contents, &outputs))?;
+        merged.append(laid_out(graph, node, lowered)?);
     }
     merged.inline_within(id, group.outputs())?;
     Ok(merged.finish())
+}
+
+/// `lowered`, node `node`'s stages, each storing the graph values it reads
+/// and writes in their layouts (D92); its intermediates and tables are
+/// row-major.
+fn laid_out(
+    graph: &Graph,
+    node: NodeId,
+    lowered: LoweredGroup,
+) -> Result<LoweredGroup, LowerError> {
+    let (intermediates, tables, stages) = lowered.into_parts();
+    let layout = |binding: Binding| match binding {
+        Binding::Value(value) => graph.value(value).ty().layout(),
+        Binding::Intermediate(id) => intermediates[id].layout(),
+        Binding::Table(_) => Layout::RowMajor,
+    };
+    let stages = stages
+        .into_iter()
+        .map(|stage| {
+            let inputs: Vec<Layout> =
+                stage.inputs().iter().map(|&binding| layout(binding)).collect();
+            let outputs: Vec<Layout> =
+                stage.outputs().iter().map(|&binding| layout(binding)).collect();
+            let compute = (**stage.compute()).clone().with_layouts(&inputs, &outputs);
+            let compute = compute.map_err(|source| LowerError::Compute { node, source })?;
+            Ok(Stage::new(Arc::new(compute), stage.inputs().clone(), stage.outputs().to_vec()))
+        })
+        .collect::<Result<_, LowerError>>()?;
+    Ok(LoweredGroup::new(intermediates, tables, stages))
 }
 
 /// The stages of a group's nodes, in order, with their intermediates and

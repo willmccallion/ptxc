@@ -93,6 +93,11 @@ impl<I: Idx, T> IndexVec<I, T> {
         self.raw.iter()
     }
 
+    /// The elements, mutably, in id order.
+    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
+        self.raw.iter_mut()
+    }
+
     /// The elements in id order, each with its id.
     pub fn iter_enumerated(&self) -> impl Iterator<Item = (I, &T)> {
         self.raw.iter().enumerate().map(|(index, element)| (I::new(index), element))
@@ -131,6 +136,15 @@ impl<'a, I: Idx, T> IntoIterator for &'a IndexVec<I, T> {
 
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
+    }
+}
+
+impl<'a, I: Idx, T> IntoIterator for &'a mut IndexVec<I, T> {
+    type Item = &'a mut T;
+    type IntoIter = std::slice::IterMut<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter_mut()
     }
 }
 
