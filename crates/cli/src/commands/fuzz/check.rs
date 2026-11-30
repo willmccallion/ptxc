@@ -3,12 +3,11 @@
 //! is one, and a backend, such as the GPU, against the loop interpreter
 //! exactly, or within tolerance where it multiplies on tensor cores (D60).
 
-use crate::commands::agreement::agree;
 use ptxc_core::{ElementCount, Evaluate, HostTensor};
 use ptxc_graph::Graph;
 use ptxc_interp::Interpreter;
 use ptxc_loop::RunError;
-use ptxc_testkit::compare::Tolerance;
+use ptxc_testkit::compare::{Tolerance, compare_outputs};
 use ptxc_testkit::generate::{Case, Recipe};
 use ptxc_testkit::lowered::LoweredError;
 use ptxc_testkit::sums::{SumRounding, interpreted};
@@ -59,8 +58,10 @@ pub(super) fn check_graph(
     let continuous = !matches!(expected, Expected::Nothing);
     if let Some((source, expected)) = independent(graph, inputs, expected)? {
         let length = longest(inputs);
-        agree(&lowered, &expected, |dtype| Tolerance::for_dtype(dtype).for_reduction(length))
-            .map_err(|message| mismatch(format!("lowered against {source}: {message}")))?;
+        compare_outputs(&lowered, &expected, |dtype| {
+            Tolerance::for_dtype(dtype).for_reduction(length)
+        })
+        .map_err(|message| mismatch(format!("lowered against {source}: {message}")))?;
     }
     let Some(backend) = backend else { return Ok(()) };
     let outputs =
@@ -68,7 +69,7 @@ pub(super) fn check_graph(
     if !compares_backend(rounding, continuous) {
         return Ok(());
     }
-    agree(&outputs, &lowered, |dtype| rounding.tolerance(dtype))
+    compare_outputs(&outputs, &lowered, |dtype| rounding.tolerance(dtype))
         .map_err(|message| mismatch(format!("the backend against the loop interpreter: {message}")))
 }
 
