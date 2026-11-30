@@ -1,0 +1,8 @@
+{
+  "description": "The target models timed whole, each exported model at each batch size (BENCHMARKING.md). ptxc-bench models and ptxc-baselines bench-models both read this file.",
+  "dtypes": ["f32", "f16"],
+  "models": [
+    { "name": "resnet50", "batches": [1, 8, 32, 64] },
+    { "name": "bert-base", "batches": [1, 8, 32], "sequence": 128 }
+  ]
+}
