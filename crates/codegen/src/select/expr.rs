@@ -1,6 +1,6 @@
 //! Selects instructions for index and value expressions.
 
-use super::known::IndexOp;
+use super::known::{FlooredPart, IndexOp};
 use super::position::constant_factor;
 use super::values::{Held, Narrow, narrow, widen};
 use super::{CodegenError, Selector};
@@ -21,9 +21,7 @@ impl Selector<'_> {
         }
     }
 
-    /// `a op b` on 64-bit index values, as `signedness` reads them: the
-    /// register that already holds it where one does. An operation on a
-    /// `Var`, whose value changes, is never reused.
+    /// `a op b` on 64-bit index values, as `signedness` reads them.
     pub(super) fn index_op(
         &mut self,
         op: BinaryOp,
@@ -31,18 +29,24 @@ impl Selector<'_> {
         a: Value<B64>,
         b: Value<B64>,
     ) -> Reg<B64> {
-        let operands = [a.operand(), b.operand()];
-        let fixed = operands.iter().all(|operand| match operand {
+        let key = IndexOp::Binary { op, signedness, operands: [a.operand(), b.operand()] };
+        self.numbered(key, |this| this.builder.int(op, signedness, a, b))
+    }
+
+    /// `op`'s result, from the register that already holds it where one
+    /// does, or from `compute`. An operation on a `Var`, whose value
+    /// changes, is never reused.
+    fn numbered(&mut self, op: IndexOp, compute: impl FnOnce(&mut Self) -> Reg<B64>) -> Reg<B64> {
+        if let Some(held) = self.known.op(&op) {
+            return held;
+        }
+        let held = compute(self);
+        let fixed = op.operands().iter().all(|operand| match operand {
             Operand::Reg(reg) => !self.builder.is_variable(*reg),
             Operand::Int(_) | Operand::F32(_) => true,
         });
-        let key = IndexOp { op, signedness, operands };
-        if let Some(held) = self.known.op(&key) {
-            return held;
-        }
-        let held = self.builder.int(op, signedness, a, b);
         if fixed {
-            self.known.remember_op(key, held);
+            self.known.remember_op(op, held);
         }
         held
     }
@@ -110,7 +114,7 @@ impl Selector<'_> {
             return Ok(self.unsigned32(BinaryOp::Div, dividend, divisor));
         }
         let divisor = self.index_operand(b)?;
-        Ok(self.floored(dividend, divisor).0)
+        Ok(self.floored(FlooredPart::Quotient, dividend, divisor))
     }
 
     /// The remainder of `a` by `b` with `b`'s sign: a mask where `b` is a
@@ -126,7 +130,7 @@ impl Selector<'_> {
             return Ok(self.unsigned32(BinaryOp::Rem, dividend, divisor));
         }
         let divisor = self.index_operand(b)?;
-        Ok(self.floored(dividend, divisor).1)
+        Ok(self.floored(FlooredPart::Remainder, dividend, divisor))
     }
 
     /// `b`'s value if it is a positive constant that fits in `i32` and every
@@ -143,11 +147,14 @@ impl Selector<'_> {
     /// `op`, `Div` or `Rem`, on `dividend`'s low 32 bits and `divisor`,
     /// unsigned, widened back to 64 bits.
     fn unsigned32(&mut self, op: BinaryOp, dividend: Value<B64>, divisor: i32) -> Reg<B64> {
-        let narrow: Reg<B32> =
-            self.builder.convert(CvtMode::Plain, (PtxType::U32, PtxType::U64), dividend);
-        let unsigned = Signedness::Unsigned;
-        let result = self.builder.int(op, unsigned, narrow.into(), Value::<B32>::int(divisor));
-        self.builder.convert(CvtMode::Plain, (PtxType::U64, PtxType::U32), result.into())
+        let key = IndexOp::Narrow { op, dividend: dividend.operand(), divisor };
+        self.numbered(key, |this| {
+            let narrow: Reg<B32> =
+                this.builder.convert(CvtMode::Plain, (PtxType::U32, PtxType::U64), dividend);
+            let unsigned = Signedness::Unsigned;
+            let result = this.builder.int(op, unsigned, narrow.into(), Value::<B32>::int(divisor));
+            this.builder.convert(CvtMode::Plain, (PtxType::U64, PtxType::U32), result.into())
+        })
     }
 
     /// `id`'s value if it is a constant positive power of two. Floored
@@ -159,24 +166,31 @@ impl Selector<'_> {
         u64::try_from(divisor).is_ok_and(u64::is_power_of_two).then_some(divisor)
     }
 
-    /// `a` divided by `b`, floored, and the remainder with `b`'s sign:
-    /// the truncating quotient less one, and the remainder plus `b`, where
-    /// the truncating remainder is nonzero with the other sign from `b`.
-    fn floored(&mut self, a: Value<B64>, b: Value<B64>) -> (Reg<B64>, Reg<B64>) {
-        let signed = Signedness::Signed;
-        let quotient = self.index_op(BinaryOp::Div, signed, a, b);
-        let remainder = self.index_op(BinaryOp::Rem, signed, a, b);
-        let nonzero =
-            self.builder.compare_int(Compare::Ne, signed, remainder.into(), Value::<B64>::int(0));
-        let signs = self.index_op(BinaryOp::Xor, Signedness::Bits, remainder.into(), b);
-        let opposite =
-            self.builder.compare_int(Compare::Lt, signed, signs.into(), Value::<B64>::int(0));
-        let adjust = self.builder.predicate(BinaryOp::And, nonzero, opposite);
-        let lower = self.index_op(BinaryOp::Sub, signed, quotient.into(), Value::<B64>::int(1));
-        let shifted = self.index_op(BinaryOp::Add, signed, remainder.into(), b);
-        let quotient = self.builder.select(PtxType::B64, lower.into(), quotient.into(), adjust);
-        let remainder = self.builder.select(PtxType::B64, shifted.into(), remainder.into(), adjust);
-        (quotient, remainder)
+    /// The `part` of `a` divided by `b`, floored: the truncating quotient
+    /// less one, or the truncating remainder plus `b`, where that remainder
+    /// is nonzero with the other sign from `b`.
+    fn floored(&mut self, part: FlooredPart, a: Value<B64>, b: Value<B64>) -> Reg<B64> {
+        let key = IndexOp::Floored { part, operands: [a.operand(), b.operand()] };
+        self.numbered(key, |this| {
+            let signed = Signedness::Signed;
+            let quotient = this.index_op(BinaryOp::Div, signed, a, b);
+            let remainder = this.index_op(BinaryOp::Rem, signed, a, b);
+            let zero = Value::<B64>::int(0);
+            let nonzero = this.builder.compare_int(Compare::Ne, signed, remainder.into(), zero);
+            let signs = this.index_op(BinaryOp::Xor, Signedness::Bits, remainder.into(), b);
+            let opposite = this.builder.compare_int(Compare::Lt, signed, signs.into(), zero);
+            let adjust = this.builder.predicate(BinaryOp::And, nonzero, opposite);
+            let (truncated, adjusted) = match part {
+                FlooredPart::Quotient => {
+                    let one = Value::<B64>::int(1);
+                    (quotient, this.index_op(BinaryOp::Sub, signed, quotient.into(), one))
+                }
+                FlooredPart::Remainder => {
+                    (remainder, this.index_op(BinaryOp::Add, signed, remainder.into(), b))
+                }
+            };
+            this.builder.select(PtxType::B64, adjusted.into(), truncated.into(), adjust)
+        })
     }
 
     /// The integer element `index` of `buffer`, an index tensor, as `s64`.
