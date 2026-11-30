@@ -118,6 +118,9 @@ fn write_step(out: &mut String, (compute, loops): (&ComputeDef, &LoopTree), step
             let (bits, unit, shift) = (swizzle.bits(), swizzle.unit(), swizzle.shift());
             write!(out, "swizzle {name} {bits} {unit} {shift}")
         }
+        Primitive::PadRows { tensor, padding } => {
+            write!(out, "pad_rows {} {}", compute.inputs()[*tensor].name, padding.get())
+        }
         Primitive::Pipeline { loop_, stages } => {
             write!(out, "pipeline {} {}", name(*loop_), stages.get())
         }

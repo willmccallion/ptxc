@@ -72,8 +72,9 @@ impl Lowerer<'_> {
     }
 
     /// How `tile` is copied: in the longest of `RUN_BYTES` whose length
-    /// divides the tile's innermost extent and its origin's innermost
-    /// coordinate, so a run lies in one row of the tile, aligned, and whose
+    /// divides the tile's innermost extent, its buffer's rows and its
+    /// origin's innermost coordinate, so a run lies in one row of the tile,
+    /// aligned, and whose
     /// elements are adjacent in one row of the input, aligned; and one
     /// element where none is, where the tile's padding is not zero, which
     /// an asynchronous copy cannot fill, or where the input is empty, so
@@ -85,10 +86,11 @@ impl Lowerer<'_> {
             return Run { length: 1, copy: RunCopy::Direct };
         }
         let element = dtype.element_size().get();
-        let length = match (tile.extents.last(), tile.origin.last()) {
-            (Some(extent), Some(&origin)) => {
+        let length = match (tile.extents.last(), tile.stored.last(), tile.origin.last()) {
+            (Some(extent), Some(row), Some(&origin)) => {
                 let fits = |run: u64| {
                     extent.get().is_multiple_of(run)
+                        && row.get().is_multiple_of(run)
                         && self.exprs.is_multiple_of(origin, run)
                         && self.runs_in_input(tile, run)
                 };
@@ -233,25 +235,33 @@ impl Lowerer<'_> {
 
     /// The place in `tile` of the `element`th element its fill walks, row-
     /// major or with coordinate `along` fastest: its coordinates from the
-    /// tile's origin, and its row-major position in the tile.
+    /// tile's origin, and its position in the tile's buffer.
     fn walked(
         &mut self,
         element: ExprId,
         tile: &Tile,
         along: Option<usize>,
     ) -> (Vec<ExprId>, ExprId) {
-        let Some(along) = along else {
-            return (self.delinearize(element, &tile.extents), element);
+        let locals = match along {
+            None => self.delinearize(element, &tile.extents),
+            Some(along) => self.delinearized_along(element, &tile.extents, along),
         };
-        let order: Vec<usize> =
-            (0..tile.extents.len()).filter(|&at| at != along).chain([along]).collect();
-        let extents: Vec<Dim> = order.iter().map(|&at| tile.extents[at]).collect();
-        let mut placed: Vec<(usize, ExprId)> =
-            order.into_iter().zip(self.delinearize(element, &extents)).collect();
-        placed.sort_unstable_by_key(|&(at, _)| at);
-        let locals: Vec<ExprId> = placed.into_iter().map(|(_, local)| local).collect();
-        let place = self.linearize(&locals, &tile.extents);
+        // Walked row-major, a tile stored dense is at its own elements' places.
+        let is_own_place = along.is_none() && tile.stored == tile.extents;
+        let place = if is_own_place { element } else { self.linearize(&locals, &tile.stored) };
         (locals, place)
+    }
+
+    /// The coordinates in `extents` of flat position `flat` in an order
+    /// with coordinate `along` innermost and the others row-major.
+    fn delinearized_along(&mut self, flat: ExprId, extents: &[Dim], along: usize) -> Vec<ExprId> {
+        let order: Vec<usize> =
+            (0..extents.len()).filter(|&at| at != along).chain([along]).collect();
+        let walked: Vec<Dim> = order.iter().map(|&at| extents[at]).collect();
+        let mut placed: Vec<(usize, ExprId)> =
+            order.into_iter().zip(self.delinearize(flat, &walked)).collect();
+        placed.sort_unstable_by_key(|&(at, _)| at);
+        placed.into_iter().map(|(_, local)| local).collect()
     }
 
     /// The coordinates of the tile element at `locals` from its origin.

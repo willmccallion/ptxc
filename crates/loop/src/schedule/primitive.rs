@@ -38,6 +38,22 @@ impl StageCount {
     }
 }
 
+/// The unused elements after each row of a staged tile; never zero.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct RowPadding(u64);
+
+impl RowPadding {
+    /// `elements`, if it is not zero.
+    pub const fn new(elements: u64) -> Option<Self> {
+        if elements == 0 { None } else { Some(Self(elements)) }
+    }
+
+    /// The elements.
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
 /// A CUDA grid or block axis a loop can be bound to.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum ThreadAxis {
@@ -157,6 +173,17 @@ pub enum Primitive {
         tensor: TensorParamId,
         /// The swizzle.
         swizzle: Swizzle,
+    },
+    /// Follows each row of an input's staged tile, along its last
+    /// coordinate, with unused elements, as CUTLASS's SIMT mainloops pad
+    /// the tile of an operand they transpose: a fill writing down a column
+    /// then puts consecutive rows in different banks, and reads along a
+    /// row stay a constant offset apart, which a swizzle's are not.
+    PadRows {
+        /// The staged input.
+        tensor: TensorParamId,
+        /// The elements after each row.
+        padding: RowPadding,
     },
     /// Fills the tiles staged at a serial loop `stages - 1` iterations
     /// ahead, as CUTLASS's multistage mainloop does: shared memory holds

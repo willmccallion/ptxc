@@ -11,7 +11,9 @@ use super::context::Lowerer;
 use super::reindex::TileSpace;
 use crate::compute::{ComputeDef, IterVarId, Scalar, TensorName, TensorParamId};
 use crate::expr::{Expr, ExprId, LinearSum, VarId};
-use crate::schedule::{CacheId, CacheRead, LoopAnnotation, LoopId, LoopTree, ScheduleError};
+use crate::schedule::{
+    CacheId, CacheRead, LoopAnnotation, LoopId, LoopTree, RowPadding, ScheduleError,
+};
 use crate::stmt::{BufferId, MemScope, Stmt, ValueExpr};
 use ptxc_core::{Dim, Idx};
 use ptxc_target::ThreadsPerBlock;
@@ -32,6 +34,8 @@ pub(super) struct Tile {
     /// The coordinates of the tile's first element.
     pub(super) origin: Vec<ExprId>,
     pub(super) extents: Vec<Dim>,
+    /// The extents its buffer holds it in: its rows padded, if they are.
+    pub(super) stored: Vec<Dim>,
     /// The iterations of `at` whose tiles the buffer holds at once, one
     /// after another: the pipeline's stages, or 1.
     pub(super) slots: Dim,
@@ -73,6 +77,18 @@ pub(super) fn tile_size(extents: &[Dim]) -> u64 {
     extents.iter().map(|extent| extent.get()).product()
 }
 
+/// The extents a buffer holds a tile of `extents` in, each row followed
+/// by `row_padding`'s elements: its last extent widened. A scalar tile has
+/// no rows to pad.
+pub(crate) fn stored_extents(extents: &[Dim], row_padding: Option<RowPadding>) -> Vec<Dim> {
+    let (Some(padding), Some((last, rows))) = (row_padding, extents.split_last()) else {
+        return extents.to_vec();
+    };
+    let mut stored = rows.to_vec();
+    stored.push(Dim::new(last.get().saturating_add(padding.get())));
+    stored
+}
+
 impl Lowerer<'_> {
     /// Makes each cache's tile buffer, with the `extents` validation found,
     /// to be filled by `threads` threads.
@@ -88,7 +104,8 @@ impl Lowerer<'_> {
             let input = &compute.inputs()[cache.tensor];
             let name = format!("{}_tile", input.name);
             let slots = slots_at(tree, cache.at);
-            let size = slots.get() * tile_size(extents);
+            let stored = stored_extents(extents, cache.row_padding);
+            let size = slots.get() * tile_size(&stored);
             let scope = MemScope::Shared { swizzle: cache.swizzle };
             let buffer = self.scratch(&name, input.dtype, scope, size);
             let tile = Tile {
@@ -100,6 +117,7 @@ impl Lowerer<'_> {
                 coordinates,
                 origin,
                 extents: extents.clone(),
+                stored,
                 slots,
                 threads,
             };
@@ -219,7 +237,7 @@ impl Lowerer<'_> {
             let offset = self.exprs.add(coordinate, negated);
             offsets.push(self.simplify(offset));
         }
-        let position = self.linearize(&offsets, &tile.extents);
+        let position = self.linearize(&offsets, &tile.stored);
         let iteration = self.exprs.var(VarId::new(tile.at.index()));
         match self.slot_start(&tile, iteration) {
             Some(start) => self.exprs.add(start, position),
@@ -236,7 +254,7 @@ impl Lowerer<'_> {
         }
         let slots = self.extent(tile.slots);
         let slot = self.exprs.floor_mod(iteration, slots);
-        let size = self.extent(Dim::new(tile_size(&tile.extents)));
+        let size = self.extent(Dim::new(tile_size(&tile.stored)));
         let start = self.exprs.mul(slot, size);
         let start = self.simplify(start);
         (self.exprs.get(start) != Expr::Const(0)).then_some(start)

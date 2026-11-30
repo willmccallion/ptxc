@@ -342,6 +342,7 @@ pub enum Primitive {                                    // compute-at and layout
     Tensorize { m: LoopId, n: LoopId, k: LoopId, instruction: MmaInstruction }, // one mma per warp
     Pipeline { loop_: LoopId, stages: StageCount },     // the tiles staged at `loop_` filled `stages - 1` ahead
     Swizzle { tensor: TensorParamId, swizzle: Swizzle }, // the staged tile's bytes XOR-permuted
+    PadRows { tensor: TensorParamId, padding: RowPadding }, // unused elements after each of its rows (D93)
     Reindex { tensor: TensorParamId, groups: Vec<Vec<IterVarId>> }, // the tile a box in the iteration space (D70)
 }
 ```
@@ -460,6 +461,14 @@ on them is unchanged; units are at least 16 bytes, so no copy or
 to hold whole blocks, so bytes never leave it. `Swizzle::for_tile` picks
 CUTLASS's swizzle for a row-major tile: 16-byte units permuted by the row's
 place among 8, so the 8 rows an `ldmatrix` reads fall in 8 bank groups.
+
+A tile with padded rows stores each row, along its last coordinate,
+followed by unused elements, as CUTLASS's SIMT mainloops pad the tile of an
+operand they transpose (D93). Only where elements are placed changes: the
+tile's reads and fills linearize its coordinates over the padded extents, a
+fill's runs divide the padded rows so each lands aligned, and validation
+counts the padding against shared memory. Unlike a swizzle's, a padded
+tile's reads along a row stay a constant offset apart.
 
 `Tensorize` makes the innermost three loops of a product one `mma` tile per
 warp, the block's `threadIdx.x` its 32 lanes (D58). Validation checks the

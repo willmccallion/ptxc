@@ -159,6 +159,12 @@ pub enum ScheduleError {
     /// A second swizzle of one input's tile.
     #[error("input {0}'s tile is already swizzled")]
     AlreadySwizzled(TensorName),
+    /// A padding of an input that is not staged.
+    #[error("input {0} is not staged in shared memory, so it has no tile to pad")]
+    PadUnstaged(TensorName),
+    /// A second padding of one input's tile.
+    #[error("input {0}'s tile already has padded rows")]
+    AlreadyPadded(TensorName),
     /// A swizzle whose blocks do not divide the tile.
     #[error("input {0}'s tile does not hold whole blocks of its swizzle")]
     SwizzleLayout(TensorName),
