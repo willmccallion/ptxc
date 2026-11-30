@@ -42,6 +42,9 @@ pub enum CompileError {
     /// is a compiler bug.
     #[error("a kernel's parameters do not match its stage's tensors")]
     StageArity,
+    /// A constant could not be laid out for its value.
+    #[error(transparent)]
+    Layout(#[from] ptxc_core::LayoutError),
     /// A graph input or output has no name to bind it by.
     #[error("graph input or output {0:?} has no name")]
     Unnamed(ValueId),

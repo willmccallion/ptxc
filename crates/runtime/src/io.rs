@@ -1,5 +1,6 @@
 //! Binding host inputs and outputs: each checked against the program's
-//! bindings, staged into its own device allocation, and read back.
+//! bindings, staged into its own device allocation in its binding's layout,
+//! and read back into row-major order (D92).
 
 use crate::error::RuntimeError;
 use crate::load::allocation;
@@ -38,7 +39,7 @@ pub(crate) fn stage(
             let name = binding.name.clone();
             return Err(RuntimeError::Input { name, dtype, shape: binding.shape.clone() });
         }
-        let bytes = input.data().to_le_bytes();
+        let bytes = binding.layout.arrange(input)?.data().to_le_bytes();
         if !bytes.is_empty() {
             stream.copy_from_host(&bytes, buffer)?;
         }
@@ -99,7 +100,7 @@ pub(crate) fn download(
                 stream.copy_to_host(device, &mut bytes)?;
             }
             let data = TensorData::from_le_bytes(buffer.dtype, &bytes)?;
-            Ok(HostTensor::new(binding.shape.clone(), data)?)
+            Ok(binding.layout.restore(data, &binding.shape)?)
         })
         .collect()
 }

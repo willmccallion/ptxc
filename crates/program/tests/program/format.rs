@@ -1,4 +1,5 @@
 use crate::sample;
+use ptxc_core::Layout;
 use ptxc_program::{FORMAT_VERSION, FormatError, Program, load, save};
 
 fn saved() -> Vec<u8> {
@@ -24,6 +25,20 @@ fn a_program_round_trips_through_its_file() {
     let loaded = load(&save(&program).unwrap()).unwrap();
 
     assert_eq!(loaded, program);
+}
+
+#[test]
+fn a_binding_s_layout_round_trips_through_the_file() {
+    let mut parts = sample();
+    for binding in parts.inputs.iter_mut().chain(parts.outputs.iter_mut()) {
+        binding.layout = Layout::ChannelsLast;
+    }
+    let program = Program::new(parts).unwrap();
+
+    let loaded = load(&save(&program).unwrap()).unwrap();
+
+    assert_eq!(loaded, program);
+    assert_eq!(loaded.inputs().iter().next().unwrap().layout, Layout::ChannelsLast);
 }
 
 #[test]

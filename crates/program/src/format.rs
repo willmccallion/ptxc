@@ -6,7 +6,7 @@ use crate::buffer_plan::{Buffer, BufferId, InputIndex, Location, OutputIndex};
 use crate::kernel::{KernelId, KernelSpec, LaunchConfig};
 use crate::program::{IoBinding, Program, ProgramError, ProgramParts};
 use crate::step::Step;
-use ptxc_core::{ByteOffset, ByteSize, DType, Dim, ElementCount, Idx, KernelName, Shape};
+use ptxc_core::{ByteOffset, ByteSize, DType, Dim, ElementCount, Idx, KernelName, Layout, Shape};
 use ptxc_target::{BlockCount, SmVersion, ThreadsPerBlock};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -15,7 +15,7 @@ use thiserror::Error;
 const MAGIC: [u8; 4] = *b"PTXC";
 
 /// The format this crate writes and reads.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 /// The magic, the version and the header length.
 const PREAMBLE_BYTES: usize = 16;
@@ -100,6 +100,33 @@ struct IoEntry {
     name: String,
     dims: Vec<u64>,
     buffer: usize,
+    layout: LayoutEntry,
+}
+
+/// A binding's layout, by name.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LayoutEntry {
+    RowMajor,
+    ChannelsLast,
+}
+
+impl From<Layout> for LayoutEntry {
+    fn from(layout: Layout) -> Self {
+        match layout {
+            Layout::RowMajor => Self::RowMajor,
+            Layout::ChannelsLast => Self::ChannelsLast,
+        }
+    }
+}
+
+impl From<LayoutEntry> for Layout {
+    fn from(entry: LayoutEntry) -> Self {
+        match entry {
+            LayoutEntry::RowMajor => Self::RowMajor,
+            LayoutEntry::ChannelsLast => Self::ChannelsLast,
+        }
+    }
 }
 
 /// `program` as the bytes of a program file.
@@ -180,6 +207,7 @@ fn io_entry(binding: &IoBinding) -> IoEntry {
         name: binding.name.clone(),
         dims: binding.shape.dims().iter().map(|dim| dim.get()).collect(),
         buffer: binding.buffer.index(),
+        layout: binding.layout.into(),
     }
 }
 
@@ -231,5 +259,6 @@ fn step(entry: StepEntry) -> Step {
 fn io_binding(entry: IoEntry) -> Result<IoBinding, FormatError> {
     let shape = Shape::new(entry.dims.iter().copied().map(Dim::new).collect())
         .map_err(|_| FormatError::Shape(entry.dims))?;
-    Ok(IoBinding { name: entry.name, shape, buffer: BufferId::new(entry.buffer) })
+    let (buffer, layout) = (BufferId::new(entry.buffer), entry.layout.into());
+    Ok(IoBinding { name: entry.name, shape, buffer, layout })
 }

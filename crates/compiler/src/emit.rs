@@ -128,7 +128,8 @@ impl<'g> Emitter<'g> {
         buffer: BufferId,
     ) -> Result<IoBinding, CompileError> {
         let name = name.ok_or(CompileError::Unnamed(value))?.as_str().to_owned();
-        Ok(IoBinding { name, shape: self.graph.value(value).ty().shape().clone(), buffer })
+        let ty = self.graph.value(value).ty();
+        Ok(IoBinding { name, shape: ty.shape().clone(), buffer, layout: ty.layout() })
     }
 
     /// A buffer of `value`'s type at `location`.
@@ -148,7 +149,11 @@ impl<'g> Emitter<'g> {
             return Ok(id);
         }
         let id = match self.graph.value(value).def() {
-            ValueDef::Constant(constant) => self.constant(self.graph.constant(constant))?,
+            ValueDef::Constant(constant) => {
+                let layout = self.graph.value(value).ty().layout();
+                let arranged = layout.arrange(self.graph.constant(constant))?;
+                self.constant(&arranged)?
+            }
             ValueDef::Input(_) | ValueDef::Output { .. } => {
                 let ty = self.graph.value(value).ty();
                 self.arena_buffer(ty.dtype(), ty.shape())
