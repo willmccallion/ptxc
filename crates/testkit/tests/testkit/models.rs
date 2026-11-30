@@ -1,10 +1,11 @@
 //! The target models' accuracy checks.
 
-use ptxc_core::{ElementCount, HostTensor};
+use ptxc_core::{Dim, ElementCount, HostTensor};
 use ptxc_testkit::compare::OutputsMismatch;
 use ptxc_testkit::data::{DataError, Export, Precision};
 use ptxc_testkit::models::{
     BERT_BASE, BERT_BASE_F16, MLP, ModelCheck, RESNET50, RESNET50_F16, RESNET50_UNFOLDED,
+    bert_base_against_pytorch,
 };
 use ptxc_testkit::reference::{ReferenceError, Tool};
 
@@ -63,4 +64,14 @@ fn outputs_are_held_to_their_type_s_tolerance_widened_by_the_longest_reduction()
 
     assert!(matches!(unwidened, Err(OutputsMismatch::Output { .. })), "{unwidened:?}");
     assert_eq!(widened, Ok(()));
+}
+
+#[test]
+fn bert_base_against_pytorch_runs_a_batch_of_the_f32_model_s_sequences() {
+    let check = bert_base_against_pytorch(Precision::F16, Dim::new(256));
+
+    assert_eq!(check.inputs.name(), "bert-base-batch256-sequence128-seed0");
+    assert_eq!(check.tool, Tool::PyTorch(check.export));
+    assert_eq!(check.longest_reduction, BERT_BASE.longest_reduction);
+    assert_eq!(bert_base_against_pytorch(Precision::F16, Dim::new(1)), BERT_BASE_F16);
 }

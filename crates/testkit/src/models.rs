@@ -114,14 +114,20 @@ pub const BERT_BASE: ModelCheck = ModelCheck {
     longest_reduction: ElementCount::new(3072),
 };
 
-const BERT_BASE_F16_EXPORT: Export = Export { model: "bert-base", precision: Precision::F16 };
+/// BERT-base exported in `precision`, on a `batch` of the f32 model's
+/// sequences, against PyTorch running the module it was exported from.
+pub const fn bert_base_against_pytorch(precision: Precision, batch: Dim) -> ModelCheck {
+    let export = Export { model: "bert-base", precision };
+    ModelCheck {
+        export,
+        inputs: random("bert-base", batch.get()),
+        tool: Tool::PyTorch(export),
+        longest_reduction: BERT_BASE.longest_reduction,
+    }
+}
 
 /// BERT-base in f16 on the f32 model's token ids, against PyTorch.
-pub const BERT_BASE_F16: ModelCheck = ModelCheck {
-    export: BERT_BASE_F16_EXPORT,
-    tool: Tool::PyTorch(BERT_BASE_F16_EXPORT),
-    ..BERT_BASE
-};
+pub const BERT_BASE_F16: ModelCheck = bert_base_against_pytorch(Precision::F16, Dim::new(1));
 
 /// GPT-2 on random token ids, against ONNX Runtime.
 pub const GPT2: ModelCheck = ModelCheck {
