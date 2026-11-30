@@ -3,7 +3,7 @@
 
 use crate::matmul::{PLAIN, product};
 use crate::{launch_dims, stage};
-use ptxc_core::DType;
+use ptxc_core::{DType, Layout};
 use ptxc_schedule::{default_schedule, split_k};
 use ptxc_target::{SmVersion, Target, preset};
 use std::sync::Arc;
@@ -35,4 +35,15 @@ fn a_product_that_fills_the_gpu_or_is_no_product_is_not_split() {
 
     assert!(split_k(&filling, &target()).unwrap().is_none());
     assert!(split_k(&copy, &target()).unwrap().is_none());
+}
+
+#[test]
+fn a_product_of_an_operand_stored_channels_last_is_not_split() {
+    let row_major = product(DType::F16, [1, 4, 64, 3072], PLAIN);
+    let layouts = [Layout::RowMajor, Layout::ChannelsLast];
+    let compute = (*row_major).clone().with_layouts(&layouts, &[Layout::RowMajor]).unwrap();
+
+    let split = split_k(&Arc::new(compute), &target()).unwrap();
+
+    assert!(split.is_none());
 }

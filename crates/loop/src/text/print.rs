@@ -6,7 +6,7 @@ use crate::compute::{
     ComputeDef, IndexVar, IterKind, IterVarId, TensorExpr, TensorParamId, UnaryOp,
 };
 use crate::expr::{ExprId, VarId};
-use ptxc_core::{DType, Dim, Shape};
+use ptxc_core::{Dim, Layout, Shape};
 use std::fmt::Write;
 
 /// The text of `def`:
@@ -25,16 +25,16 @@ pub fn print_compute(def: &ComputeDef) -> String {
         if index > 0 {
             out.push_str(", ");
         }
-        let _infallible =
-            write!(out, "%{}: {}", param.name, type_text(param.dtype.name(), &param.shape));
+        let ty = type_text(param.dtype.name(), &param.shape, param.layout);
+        let _infallible = write!(out, "%{}: {ty}", param.name);
     }
     out.push_str(") {\n");
     for (var, definition) in def.vars().iter_enumerated() {
         printer.write_var(&mut out, var, definition);
     }
-    let output_type = |dtype: DType| type_text(dtype.name(), def.output_shape());
     for output in def.outputs() {
-        let _infallible = write!(out, "  %{}: {} = ", output.name, output_type(output.dtype));
+        let ty = type_text(output.dtype.name(), def.output_shape(), output.layout);
+        let _infallible = write!(out, "  %{}: {ty} = ", output.name);
         printer.write_expr(&mut out, &output.expr);
         out.push('\n');
     }
@@ -42,10 +42,15 @@ pub fn print_compute(def: &ComputeDef) -> String {
     out
 }
 
-/// `f32[2, 3]`.
-fn type_text(dtype: &str, shape: &Shape) -> String {
+/// `f32[2, 3]`, or `f16[1, 8, 4, 4] channels_last` in that layout, as the
+/// graph IR prints types.
+fn type_text(dtype: &str, shape: &Shape, layout: Layout) -> String {
     let dims: Vec<String> = shape.dims().iter().map(|dim: &Dim| dim.get().to_string()).collect();
-    format!("{dtype}[{}]", dims.join(", "))
+    let suffix = match layout {
+        Layout::RowMajor => "",
+        Layout::ChannelsLast => " channels_last",
+    };
+    format!("{dtype}[{}]{suffix}", dims.join(", "))
 }
 
 struct ComputePrinter<'d> {

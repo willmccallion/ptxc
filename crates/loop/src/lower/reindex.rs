@@ -8,7 +8,7 @@ use super::context::Lowerer;
 use crate::compute::{IndexVar, IterVarId, TensorParamId};
 use crate::expr::{ExprId, VarId};
 use crate::schedule::ScheduleError;
-use ptxc_core::Dim;
+use ptxc_core::{Dim, Rank};
 use std::collections::HashMap;
 
 /// The space a tile is a box in.
@@ -95,25 +95,32 @@ impl Lowerer<'_> {
     }
 
     /// Whether `run` elements of `tile` adjacent along its innermost
-    /// coordinate, from a multiple of `run`, are adjacent in one row of the
-    /// input, from a multiple of `run`. Reindexed, the innermost group's
-    /// innermost axis then steps by one through a whole run, and must step
-    /// the input's innermost index part alike and no other part.
+    /// coordinate, from a multiple of `run`, are adjacent in the input's
+    /// memory, from a multiple of `run`. A box of the input's axes runs along
+    /// its last axis, which only row-major stores innermost. Reindexed, the
+    /// innermost group's innermost axis then steps by one through a whole
+    /// run, and must step the index of the axis stored innermost alike, and
+    /// no other index: in channels-last, the channels (D92).
     pub(super) fn runs_in_input(&self, tile: &Tile, run: u64) -> bool {
         let compute = self.compute;
-        let dims = compute.inputs()[tile.tensor].shape.dims();
-        if !dims.last().is_some_and(|innermost| innermost.get().is_multiple_of(run)) {
+        let param = &compute.inputs()[tile.tensor];
+        let dims = param.shape.dims();
+        let order = param.layout.memory_order(Rank::new(dims.len()));
+        let Some(innermost) = order.last().map(|axis| axis.index()) else { return false };
+        if !dims[innermost].get().is_multiple_of(run) {
             return false;
         }
-        let TileSpace::Iteration { groups, index } = &tile.space else { return true };
-        let innermost = groups.last().and_then(|group| group.last()).copied();
-        let Some((axis, var)) = innermost.and_then(|axis| Some((axis, compute.axis_var(axis)?)))
+        let TileSpace::Iteration { groups, index } = &tile.space else {
+            return innermost + 1 == dims.len();
+        };
+        let stepping = groups.last().and_then(|group| group.last()).copied();
+        let Some((axis, var)) = stepping.and_then(|axis| Some((axis, compute.axis_var(axis)?)))
         else {
             return false;
         };
-        let Some((&last, outer)) = index.split_last() else { return false };
+        let reads_var = |part: ExprId| compute.exprs().vars(part).contains(&var);
         compute.iter_vars()[axis].extent.get().is_multiple_of(run)
-            && compute.exprs().steps_with(last, var, run)
-            && outer.iter().all(|&part| !compute.exprs().vars(part).contains(&var))
+            && compute.exprs().steps_with(index[innermost], var, run)
+            && index.iter().enumerate().all(|(at, &part)| at == innermost || !reads_var(part))
     }
 }

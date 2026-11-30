@@ -212,7 +212,7 @@ impl Lowerer<'_> {
     pub(super) fn store_output(&mut self, result: &ValueExpr) -> Stmt {
         let output = self.compute.outputs()[0].clone();
         let value = self.value(&output.expr, result);
-        let position = self.output_position();
+        let position = self.output_position(0);
         let store = Stmt::Store { buffer: self.outputs[0], index: position, value };
         let spatial_only = self.wrap_loaded_outside_reduction(&output.expr, store);
         let guards: Vec<_> = self

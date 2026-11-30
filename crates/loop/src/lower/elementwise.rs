@@ -8,10 +8,12 @@ use crate::stmt::{Stmt, ValueExpr};
 impl Lowerer<'_> {
     /// The loops over every point, storing each output there.
     pub(super) fn elementwise(&mut self) -> Stmt {
-        let position = self.output_position();
         let unused = ValueExpr::Const(Scalar::bool(false));
         let mut stores = Vec::new();
-        for (output, &buffer) in self.compute.outputs().iter().zip(&self.outputs.clone()) {
+        for (index, (output, &buffer)) in
+            self.compute.outputs().iter().zip(&self.outputs.clone()).enumerate()
+        {
+            let position = self.output_position(index);
             let value = self.value(&output.expr, &unused);
             let store = Stmt::Store { buffer, index: position, value };
             stores.push(self.wrap_loaded(&output.expr, store));

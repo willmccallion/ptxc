@@ -7,7 +7,7 @@ use super::iter_var::{IterKind, IterVar, IterVarId};
 use super::names::{ComputeName, TensorName, VarName};
 use super::tensor_expr::{TensorExpr, TensorParamId};
 use crate::expr::{ExprArena, ExprId, VarId};
-use ptxc_core::{DType, Dim, IndexVec, Shape};
+use ptxc_core::{DType, Dim, IndexVec, Layout, Shape};
 
 /// Builds a compute definition: inputs, axes, index variables and outputs,
 /// with index arithmetic in its `ExprArena`.
@@ -36,7 +36,7 @@ impl ComputeBuilder {
 
     /// Adds an input tensor.
     pub fn input(&mut self, name: TensorName, dtype: DType, shape: Shape) -> TensorParamId {
-        self.inputs.push(TensorParam { name, dtype, shape })
+        self.inputs.push(TensorParam { name, dtype, shape, layout: Layout::RowMajor })
     }
 
     /// Adds a spatial axis: the next output axis.
@@ -88,7 +88,7 @@ impl ComputeBuilder {
         let mut outputs = Vec::with_capacity(self.outputs.len());
         for (name, expr) in self.outputs {
             let dtype = checker.output(&expr)?;
-            outputs.push(OutputDef { name, dtype, expr });
+            outputs.push(OutputDef { name, dtype, expr, layout: Layout::RowMajor });
         }
         checker.every_reduce_axis_used()?;
         if checker.has_reduction() && outputs.len() > 1 {

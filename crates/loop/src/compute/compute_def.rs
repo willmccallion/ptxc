@@ -1,11 +1,12 @@
 //! `ComputeDef`: iteration domain, inputs and output expressions.
 
+use super::error::ComputeError;
 use super::iter_var::{IterVar, IterVarId};
 use super::names::{ComputeName, TensorName, VarName};
 use super::scalar_op::UnaryOp;
 use super::tensor_expr::{TensorExpr, TensorParamId};
 use crate::expr::{ExprArena, ExprId, VarId};
-use ptxc_core::{DType, IndexVec, Shape};
+use ptxc_core::{DType, IndexVec, Layout, Shape};
 
 /// An input tensor.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -14,8 +15,10 @@ pub struct TensorParam {
     pub name: TensorName,
     /// The element type.
     pub dtype: DType,
-    /// The shape, row-major.
+    /// The shape.
     pub shape: Shape,
+    /// The order its elements are stored in, which its loads honour.
+    pub layout: Layout,
 }
 
 /// What a variable in an index expression stands for.
@@ -44,6 +47,8 @@ pub struct OutputDef {
     pub dtype: DType,
     /// Each element's value.
     pub expr: TensorExpr,
+    /// The order its elements are stored in.
+    pub layout: Layout,
 }
 
 /// What a kernel computes, without saying how, as Halide's and TVM's
@@ -97,6 +102,26 @@ impl ComputeDef {
     /// The shape every output has: the spatial axes' extents.
     pub const fn output_shape(&self) -> &Shape {
         &self.output_shape
+    }
+
+    /// The definition with its inputs stored in `inputs`' layouts and its
+    /// outputs in `outputs`', one each, in order; every tensor a builder
+    /// makes is row-major until then.
+    pub fn with_layouts(
+        mut self,
+        inputs: &[Layout],
+        outputs: &[Layout],
+    ) -> Result<Self, ComputeError> {
+        if inputs.len() != self.inputs.len() || outputs.len() != self.outputs.len() {
+            return Err(ComputeError::Layouts);
+        }
+        for (param, &layout) in self.inputs.iter_mut().zip(inputs) {
+            param.layout = layout;
+        }
+        for (output, &layout) in self.outputs.iter_mut().zip(outputs) {
+            output.layout = layout;
+        }
+        Ok(self)
     }
 
     /// The element type of `expr`, one of this definition's expressions
