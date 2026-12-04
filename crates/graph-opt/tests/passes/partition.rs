@@ -182,3 +182,16 @@ graph(%a: i8[8, 2, 4], %b: i8[2, 8, 6]) {
 
     assert_eq!(groups(text), [vec![0], vec![1, 2]]);
 }
+
+#[test]
+fn a_transpose_that_would_stride_an_8_bit_right_operands_depth_stays_apart() {
+    let text = "\
+graph(%a: i8[2, 4, 8], %b: i8[8, 2, 6]) {
+  %0 = transpose<permutation=[1, 0, 2]> %b : i8[2, 8, 6] channels_last
+  %1 = matmul_integer<a=[0], b=[0]> %a, %0 : i32[2, 4, 6]
+  return %1
+}
+";
+
+    assert_eq!(groups(text), [vec![0], vec![1]]);
+}
