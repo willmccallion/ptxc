@@ -129,3 +129,56 @@ graph(%x: f32[4, 8], %w: f32[8, 1], %y: f32[4, 6]) {
 
     assert_eq!(groups(text), [vec![0], vec![1]]);
 }
+
+#[test]
+fn a_transpose_that_would_stride_an_8_bit_operands_depth_stays_apart() {
+    let text = "\
+graph(%a: i8[8, 4], %b: i8[8, 6]) {
+  %0 = transpose<permutation=[1, 0]> %a : i8[4, 8]
+  %1 = matmul_integer<a=[0], b=[0]> %0, %b : i32[4, 6]
+  return %1
+}
+";
+
+    assert_eq!(groups(text), [vec![0], vec![1]]);
+}
+
+#[test]
+fn a_transpose_that_stores_an_8_bit_operands_depth_innermost_joins_its_product() {
+    let text = "\
+graph(%a: i8[4, 8], %b: i8[6, 8]) {
+  %0 = transpose<permutation=[1, 0]> %b : i8[8, 6]
+  %1 = matmul_integer<a=[0], b=[0]> %a, %0 : i32[4, 6]
+  return %1
+}
+";
+
+    assert_eq!(groups(text), [vec![0, 1]]);
+}
+
+#[test]
+fn a_transpose_that_strides_a_16_bit_operands_depth_joins_its_product() {
+    let text = "\
+graph(%a: f16[8, 4], %b: f16[8, 6]) {
+  %0 = transpose<permutation=[1, 0]> %a : f16[4, 8]
+  %1 = matmul %0, %b : f16[4, 6]
+  return %1
+}
+";
+
+    assert_eq!(groups(text), [vec![0, 1]]);
+}
+
+#[test]
+fn a_transpose_read_through_another_stays_apart_where_it_would_stride_an_8_bit_depth() {
+    let text = "\
+graph(%a: i8[8, 2, 4], %b: i8[2, 8, 6]) {
+  %0 = transpose<permutation=[2, 1, 0]> %a : i8[4, 2, 8]
+  %1 = transpose<permutation=[1, 0, 2]> %0 : i8[2, 4, 8]
+  %2 = matmul_integer<a=[0], b=[0]> %1, %b : i32[2, 4, 6]
+  return %2
+}
+";
+
+    assert_eq!(groups(text), [vec![0], vec![1, 2]]);
+}

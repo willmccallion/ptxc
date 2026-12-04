@@ -133,9 +133,9 @@ power cap, falling as low as 2325 MHz.
   `MatMulInteger` for int8 to i32; and, for E4M3, the quantized matmul
   with unit scales and an f32 result that `DequantizeLinear` feeding
   `MatMul` folds into (D72). Neither quantized product takes a transpose,
-  so a transposed A or B is a `Transpose` node before it, which runs as a
-  kernel of its own, and is timed with the product, until fusion (M4)
-  folds it into the product's reads (#176).
+  so a transposed A or B is a `Transpose` node before it, timed with the
+  product. Fusion folds B's into the product's reads (#176); A's runs as a
+  kernel of its own, as folding it would stride A's depth (D94).
 
 ### Convolution (`ptxc-bench conv`, M3)
 
