@@ -1,6 +1,7 @@
 //! Which ops may fuse with which (D82).
 
-use ptxc_graph::Op;
+use ptxc_core::{Axis, ByteSize, DType, Idx, Rank};
+use ptxc_graph::{Op, OperandIndex};
 
 /// What an op is to fusion.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -82,4 +83,48 @@ pub(super) fn takes_into_reads(reader: &Op, roles: &[Role]) -> bool {
             !matches!(reader, Op::Attention(_))
         }
     }
+}
+
+/// Where an operand stores the axis a product sums it along.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum DepthStride {
+    /// Innermost, so a fill copies runs along it.
+    Innermost,
+    /// Further out.
+    Strided,
+}
+
+/// The axis along which a product shaped as `MatMul` sums its operand at
+/// `position`, of `rank` axes; `None` for other ops. The products of 8-bit
+/// operands, `MatMulInteger` and `QMatMul`, are all shaped so.
+pub(super) fn depth_axis(op: &Op, position: OperandIndex, rank: Rank) -> Option<Axis> {
+    if !matches!(op, Op::MatMul | Op::MatMulInteger(_) | Op::QMatMul(_)) {
+        return None;
+    }
+    let last = rank.get().checked_sub(1)?;
+    match position.index() {
+        0 => Some(Axis::new(last)),
+        1 => Some(Axis::new(last.saturating_sub(1))),
+        _ => None,
+    }
+}
+
+/// Where a transpose feeding a product stores the operand's depth, and
+/// where its input stores it, which the product would read were the
+/// transpose folded into it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TransposedDepth {
+    pub(super) written: DepthStride,
+    pub(super) folded: DepthStride,
+}
+
+/// Whether a product may read its operand of `dtype` through a transpose:
+/// everywhere but an 8-bit operand whose depth the transpose stores
+/// innermost and the fold would stride (D94). Tensor cores load such an
+/// operand's fragments a byte at a time, as `ldmatrix` transposes only
+/// 16-bit elements on the GPUs ptxc targets.
+pub(super) fn reads_through_transpose(dtype: DType, depth: TransposedDepth) -> bool {
+    let eight_bit = dtype.element_size() == ByteSize::new(1);
+    let strided = depth.written == DepthStride::Innermost && depth.folded == DepthStride::Strided;
+    !(eight_bit && strided)
 }

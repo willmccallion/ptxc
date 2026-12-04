@@ -316,7 +316,7 @@ fn a_gemm_folds_unless_it_scales_its_product_or_its_c() {
 }
 
 #[test]
-fn a_folded_gemm_fuses_with_the_transposes_it_reads_and_the_c_it_adds() {
+fn a_folded_gemm_fuses_with_the_c_it_adds_and_the_transposes_tensor_cores_read_whole() {
     let text = "\
 graph(%a: u8[4, 2], %b: i8[3, 4], %c: f32[3]) {
   %0 = dequantize<params=[u8, [0.05, 128]], output=f32> %a : f32[4, 2]
@@ -331,7 +331,7 @@ graph(%a: u8[4, 2], %b: i8[3, 4], %c: f32[3]) {
     let partitioned = GreedyPartitioner.partition(folded).unwrap();
 
     let groups: Vec<usize> = partitioned.groups().iter().map(|group| group.nodes().len()).collect();
-    assert_eq!(groups, [4]);
+    assert_eq!(groups, [1, 3], "A's transpose would stride its depth, so it stays apart");
 }
 
 /// A convolution, 2 by 2 and two channels to two, of the input `%x`,

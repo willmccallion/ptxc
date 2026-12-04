@@ -2307,3 +2307,44 @@ the old one.
   offsets, so they cost nothing. On an RTX 4060 Ti, padding made f32 NT
   products 1.32 times faster over 32 shapes, from 0.68 of NN's speed to
   0.90; NN and TN were unchanged.
+
+## D94. A transpose folds into an 8-bit operand only where ldmatrix loads it
+
+- **Context:**
+  - Fusion inlines a `Transpose` into the reads of the product it feeds
+    (D82). Tensor cores load an operand's fragments with `ldmatrix` where
+    the operand stores its depth, the axis the product sums, innermost,
+    and with `ldmatrix.trans` where it does not. On the GPUs ptxc targets
+    `.trans` moves only 16-bit elements, so an 8-bit operand stored
+    otherwise is loaded a byte at a time.
+  - Folded into an int8 or FP8 product with A transposed (TN), the
+    transpose left A's depth strided, and the product loaded both
+    operands byte by byte: 256 single-byte shared loads a step, where NN
+    makes 128 and NT none. M4's published run found int8 TN at 0.50 of
+    M3's speed, where M3 had run the transpose as a kernel of its own
+    (#248).
+- **Options:**
+  - fold every transpose, as D82 did;
+  - fold a transpose into an 8-bit operand only where the fold does not
+    stride a depth the transpose stores innermost, as XLA's
+    `TransposeFolding` folds only the transposes the backend says a dot
+    reads;
+  - a fill that transposes 8-bit tiles in registers as it stages them, so
+    every transpose folds. It loads into registers outside the
+    asynchronous pipeline, as D93's second option would have.
+- **Choice:** the second. The partitioner follows each product operand's
+  depth back through the transposes in its group, by their permutations,
+  and compares where the transpose and its input store it, by their
+  layouts' memory order.
+- **Result:** on an RTX 4060 Ti, int8 TN products ran 1.99 times faster
+  over the sweep's 32 shapes (3.87 times where M is at least 1000), at
+  115% of cuBLAS's throughput where they had fallen to 58%; E4M3 TN ran
+  1.84 times faster. Both are back at M3's speed, and int8 NT kept its
+  fold and its speed, 97% of cuBLAS.
+- **Reason:** the transpose kernel reads and writes A once, where the
+  folded product pays 128 more byte loads, and the shifts and ors that
+  pack them, in every step of every warp. The third option
+  would let TN fold too, at the cost of a fill outside the pipeline; the
+  search can weigh it later.
+- **Supersedes:** D82's rule that a product takes every transpose into its
+  reads.

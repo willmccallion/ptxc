@@ -1,8 +1,11 @@
 //! Greedy producer-consumer fusion.
 
 use super::partitioner::Partitioner;
-use super::policy::{Role, role, takes_into_reads};
-use ptxc_graph::{Graph, NodeId, PartitionError, Partitioned, Use, ValueId};
+use super::policy::{
+    DepthStride, Role, TransposedDepth, depth_axis, reads_through_transpose, role, takes_into_reads,
+};
+use ptxc_core::Axis;
+use ptxc_graph::{Graph, NodeId, Op, PartitionError, Partitioned, Use, ValueId};
 use std::collections::{HashMap, HashSet};
 
 /// XLA's producer-consumer fusion, greedily (D82): each group, taken from
@@ -11,8 +14,10 @@ use std::collections::{HashMap, HashSet};
 ///
 /// A producer that reduces joins only consumers that read it elementwise
 /// at each of its elements, so its reduction becomes their epilogue's; one
-/// that does not is inlined into its readers' loads where `policy` allows.
-/// A group holds at most one reduction or product.
+/// that does not is inlined into its readers' loads where `policy` allows,
+/// a transpose into a product's operand only where tensor cores can still
+/// load the operand's fragments whole (D94). A group holds at most one
+/// reduction or product.
 #[derive(Clone, Copy, Debug)]
 pub struct GreedyPartitioner;
 
@@ -68,8 +73,8 @@ impl<'g> Groups<'g> {
     }
 
     /// Whether `group` may absorb `producer`: every reader of what
-    /// `producer` computes is in `group`, and `policy` lets those readers
-    /// take it.
+    /// `producer` computes is in `group`, and `policy` lets those readers,
+    /// and the products reading through them, take it.
     fn absorbs(&self, group: usize, producer: usize) -> bool {
         let roles: Vec<Role> = self.roles(producer).collect();
         if roles.contains(&Role::Apart) {
@@ -78,7 +83,8 @@ impl<'g> Groups<'g> {
         let Some(readers) = self.readers(producer, group) else { return false };
         let reduces = roles.iter().any(|role| matches!(role, Role::Anchor(_)));
         if !reduces {
-            return readers.iter().all(|&(reader, _)| self.takes_into_reads(reader, &roles));
+            let taken = readers.iter().all(|&(reader, _)| self.takes_into_reads(reader, &roles));
+            return taken && self.products_read_through(group, producer);
         }
         let anchored = self.roles(group).any(|role| matches!(role, Role::Anchor(_)));
         !anchored && readers.iter().all(|&(reader, value)| self.reads_elementwise(reader, value))
@@ -113,6 +119,65 @@ impl<'g> Groups<'g> {
     /// loads.
     fn takes_into_reads(&self, reader: NodeId, roles: &[Role]) -> bool {
         self.graph.node(reader).is_some_and(|node| takes_into_reads(node.op(), roles))
+    }
+
+    /// Whether every product of `group` reading an operand through a
+    /// transpose of `producer` may, by `reads_through_transpose`.
+    fn products_read_through(&self, group: usize, producer: usize) -> bool {
+        let nodes = self.members[producer].iter().filter_map(|&node| self.graph.node(node));
+        nodes.into_iter().all(|node| {
+            match (node.op(), node.operands().iter().as_slice(), node.outputs().iter().as_slice()) {
+                (Op::Transpose(attrs), &[input], &[output]) => {
+                    self.products_read_transposed(group, &attrs.permutation, [input, output])
+                }
+                _ => true,
+            }
+        })
+    }
+
+    /// Whether every product of `group` reading `output`, transposed by
+    /// `permutation` from `input`, may read `input` through it.
+    fn products_read_transposed(
+        &self,
+        group: usize,
+        permutation: &[Axis],
+        [input, output]: [ValueId; 2],
+    ) -> bool {
+        let dtype = self.graph.value(output).ty().dtype();
+        self.product_depths(group, output).into_iter().all(|depth| {
+            let written = self.depth_stride(output, depth);
+            let folded = self.depth_stride(input, permutation[depth.index()]);
+            reads_through_transpose(dtype, TransposedDepth { written, folded })
+        })
+    }
+
+    /// The axes of `value` along which the products of `group` sum it,
+    /// reading it directly or through transposes in `group`.
+    fn product_depths(&self, group: usize, value: ValueId) -> Vec<Axis> {
+        let rank = self.graph.value(value).ty().shape().rank();
+        let mut depths = Vec::new();
+        for reader in self.graph.uses(value) {
+            let Use::Operand { node, index } = *reader else { continue };
+            if self.group_of[&node] != group {
+                continue;
+            }
+            let Some(node) = self.graph.node(node) else { continue };
+            match (node.op(), node.outputs().iter().as_slice()) {
+                (Op::Transpose(attrs), &[output]) => {
+                    let read = self.product_depths(group, output).into_iter();
+                    depths.extend(read.map(|depth| attrs.permutation[depth.index()]));
+                }
+                (op, _) => depths.extend(depth_axis(op, index, rank)),
+            }
+        }
+        depths
+    }
+
+    /// Where `value` stores `axis`.
+    fn depth_stride(&self, value: ValueId, axis: Axis) -> DepthStride {
+        let ty = self.graph.value(value).ty();
+        let innermost = ty.layout().memory_order(ty.shape().rank()).last() == Some(&axis);
+        if innermost { DepthStride::Innermost } else { DepthStride::Strided }
     }
 
     /// Whether `reader` is elementwise and reads `value` at each of its own
