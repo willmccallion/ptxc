@@ -431,7 +431,11 @@ inside every loop that fills a tile. A guard on a split's inner loops is
 checked once more, inside the outermost loop it reads, at their last
 iterations: where it holds there, those loops run unguarded, as TVM's
 `LoopPartition` gives a loop's full iterations a body with no condition
-(D95). A
+(D95). Where it fails only in the last iteration of that loop, as a split
+depth's guard does, the last iteration runs apart instead, after the loop,
+bound by a `Let`: the loop's own iterations then check no depth in their
+updates or their tiles' copies, and a pipelined loop's refills stop before
+the last iteration's tiles, which its peeled copy fills itself (D96). A
 reduction keeps an accumulator per spatial point inside its first
 reduction loop, as TVM's `decompose_reduction` does, and an f32 sum of a
 product accumulates through a fused multiply-add (D57). A reduction bound

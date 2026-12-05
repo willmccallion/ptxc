@@ -24,17 +24,70 @@ impl Lowerer<'_> {
         tiles: &[Tile],
         body: Stmt,
     ) -> Stmt {
-        let ahead = stages.get() - 1;
-        // The loop may run again inside an outer one, whose last iteration
-        // may still be reading the slots the first fills write.
+        let mut steps = self.prologue((var, extent), stages, tiles);
+        steps.push(self.pipelined_loop((var, extent), stages, tiles, body));
+        Stmt::Seq(steps)
+    }
+
+    /// As `pipelined`, with the last iteration run apart from the others:
+    /// `whole` in every iteration but the last, whose tiles alone may
+    /// overhang the inputs, and `last` in it. The loop's copies then check
+    /// no bounds the last iteration's need, and the last iteration's start
+    /// once the loop is done, into a slot no iteration still reads. The
+    /// loop runs at least `stages` iterations, so the prologue fills none
+    /// of the last's.
+    pub(super) fn pipelined_peeled(
+        &mut self,
+        (var, extent): (VarId, Dim),
+        stages: StageCount,
+        tiles: &[Tile],
+        (whole, last): (Stmt, Stmt),
+    ) -> Stmt {
+        let mut steps = self.prologue((var, extent), stages, tiles);
+        let before = Dim::new(extent.get() - 1);
+        steps.push(self.pipelined_loop((var, before), stages, tiles, whole));
+        let at = self.extent(before);
+        let last = Stmt::Seq(vec![
+            self.fill_iteration(tiles, var, at),
+            Stmt::AsyncCommit,
+            Stmt::AsyncWait { pending: 0 },
+            Stmt::Barrier,
+            last,
+        ]);
+        steps.push(Stmt::Let { var, value: at, body: Box::new(last) });
+        Stmt::Seq(steps)
+    }
+
+    /// The copies of the first `stages - 1` iterations' tiles, a group
+    /// each, after a barrier: the loop may run again inside an outer one,
+    /// whose last iteration may still be reading the slots they write.
+    fn prologue(
+        &mut self,
+        (var, extent): (VarId, Dim),
+        stages: StageCount,
+        tiles: &[Tile],
+    ) -> Vec<Stmt> {
         let mut steps = vec![Stmt::Barrier];
-        for iteration in 0..u64::from(ahead) {
+        for iteration in 0..u64::from(stages.get() - 1) {
             if iteration < extent.get() {
                 let at = self.extent(Dim::new(iteration));
                 steps.push(self.fill_iteration(tiles, var, at));
             }
             steps.push(Stmt::AsyncCommit);
         }
+        steps
+    }
+
+    /// The loop over `var` to `extent`: each iteration waits for its tiles,
+    /// starts the copies `stages - 1` iterations ahead, and runs `body`.
+    fn pipelined_loop(
+        &mut self,
+        (var, extent): (VarId, Dim),
+        stages: StageCount,
+        tiles: &[Tile],
+        body: Stmt,
+    ) -> Stmt {
+        let ahead = stages.get() - 1;
         let refill = self.refill(tiles, (var, extent), ahead);
         let iteration = vec![
             Stmt::AsyncWait { pending: ahead - 1 },
@@ -43,13 +96,7 @@ impl Lowerer<'_> {
             Stmt::AsyncCommit,
             body,
         ];
-        steps.push(Stmt::For {
-            var,
-            extent,
-            kind: ForKind::Serial,
-            body: Box::new(Stmt::Seq(iteration)),
-        });
-        Stmt::Seq(steps)
+        Stmt::For { var, extent, kind: ForKind::Serial, body: Box::new(Stmt::Seq(iteration)) }
     }
 
     /// Each iteration's copies of `tiles` for the iteration `ahead` later,

@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc 2806cedd70d9b9f1b6120a236e8e724e2bf5c63cb3e54e96a1e39e4e783f5cda # shrinks to extents = [1, 1, 1], tile = 2, stages = [(0, 1)]
 cc aa61c35c4b84e2908ef3d8de5995739e20bb2e73b5173ba3e4865598468578d1 # shrinks to extents = [3, 1, 1], steps = [], binds = [(0, 2)], stages = [(1, 1)]
+cc afcb82f37eb8ad924eb2f507adc864c279ac0eb3c3aeaa1b49fffac342a17ff5 # shrinks to extents = [1, 1, 6], steps = [Split { position: 2, factors: [2, 2] }, Fuse { position: 2, count: 2 }], binds = [], stages = [(0, 0)]

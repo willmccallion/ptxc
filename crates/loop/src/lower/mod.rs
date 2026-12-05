@@ -8,6 +8,7 @@ mod elementwise;
 mod fill;
 mod guards;
 mod padding;
+mod peel;
 mod pipeline;
 mod reduction;
 mod reindex;
