@@ -107,6 +107,15 @@ element by element; channels-last comes with M4's layout pass.
 Every case: [bench/results/2026-11-25-8ef7be1/conv.md](bench/results/2026-11-25-8ef7be1/conv.md).
 <!-- bench:conv:end -->
 
+### Whole models against PyTorch eager and ONNX Runtime
+
+ptxc replays each model as one CUDA graph. PyTorch runs eager, and ONNX
+Runtime runs the same file on its CUDA execution provider with CUDA graphs.
+Times are per batch, with the inputs and outputs already on the device.
+
+<!-- bench:models:begin -->
+<!-- bench:models:end -->
+
 ## Pipeline
 
 ```
