@@ -10,8 +10,8 @@ kernel row_sums(%x: i32[8] read, %out: i32[4] write)
   }
   alloc %acc: i32[1] local {
     %acc[0] = 0:i32
-    for %k in 2 {
-      if %i.1 + 3 < 4 {
+    if %i.1 + 3 < 4 {
+      for %k in 2 {
         %acc[0] = add(%acc[0], %x[%k + %i.1 * 2 + 6])
       }
     }

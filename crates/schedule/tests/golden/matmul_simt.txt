@@ -31,11 +31,21 @@ kernel product(%a: f32[2800] read, %b: f32[1800] read, %out: f32[6300] write)
           async wait 2
           barrier
           async commit
-          for %k.1 in 8 unroll {
-            for %i.2 in 4 unroll {
-              for %j.2 in 4 unroll {
-                if %k.1 + %k.0 * 8 < 20 {
+          if %k.0 * 8 + 7 < 20 {
+            for %k.1 in 8 unroll {
+              for %i.2 in 4 unroll {
+                for %j.2 in 4 unroll {
                   %acc[%i.2 * 4 + %j.2] = fma(cast<f32>(%a_tile[%k.0 * 512 + %i.2 + %i.1 * 4 + %k.1 * 64]), cast<f32>(%b_tile[%k.0 * 512 + %j.2 + %j.1 * 4 + %k.1 * 64]), %acc[%i.2 * 4 + %j.2])
+                }
+              }
+            }
+          } else {
+            for %k.1 in 8 unroll {
+              if %k.1 + %k.0 * 8 < 20 {
+                for %i.2 in 4 unroll {
+                  for %j.2 in 4 unroll {
+                    %acc[%i.2 * 4 + %j.2] = fma(cast<f32>(%a_tile[%k.0 * 512 + %i.2 + %i.1 * 4 + %k.1 * 64]), cast<f32>(%b_tile[%k.0 * 512 + %j.2 + %j.1 * 4 + %k.1 * 64]), %acc[%i.2 * 4 + %j.2])
+                  }
                 }
               }
             }

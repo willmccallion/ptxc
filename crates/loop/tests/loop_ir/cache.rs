@@ -129,11 +129,43 @@ fn an_update_reading_only_tiles_is_guarded_only_on_its_reduction() {
     let [unstaged, staged] = [unstaged, staged].map(|schedule| print_kernel(&lower(schedule)));
 
     // The update and the store each check the row and column bounds where
-    // the update reads the inputs; reading tiles, only the store does.
+    // the update reads the inputs; reading tiles, only the store does. The
+    // depth is checked once a step, and again in a step past it.
     let guards = |text: &str, bound: &str| text.matches(&format!(" < {bound} {{")).count();
     assert_eq!([guards(&unstaged, "37"), guards(&unstaged, "45")], [2, 2], "{unstaged}");
     assert_eq!([guards(&staged, "37"), guards(&staged, "45")], [1, 1], "{staged}");
-    assert_eq!(guards(&staged, "70"), 1, "{staged}");
+    assert_eq!(guards(&staged, "70"), 2, "{staged}");
+}
+
+#[test]
+fn a_guard_outside_a_step_checked_once_is_not_checked_again_inside_it() {
+    let extents = [37, 45, 70];
+    let compute = matmul(extents);
+    let (mut schedule, [ko, _]) = tiled(&compute, [8, 16]);
+    stage(&mut schedule, a(), ko);
+
+    let text = print_kernel(&lower(schedule.clone()));
+
+    // The update reads b from memory, so it checks the row and column
+    // bounds as well, inside the step that fills a's tile and outside the
+    // check of a whole step; the store checks them again.
+    let guards = |bound: &str| text.matches(&format!(" < {bound} {{")).count();
+    assert_eq!([guards("37"), guards("45")], [2, 2], "{text}");
+    agrees_with_default(&compute, schedule, &operands(extents));
+}
+
+#[test]
+fn a_whole_step_of_a_staged_reduction_runs_its_updates_unguarded() {
+    let compute = matmul([37, 45, 70]);
+    let (mut schedule, [ko, _]) = tiled(&compute, [8, 16]);
+    stage(&mut schedule, a(), ko);
+    stage(&mut schedule, b(), ko);
+
+    let text = print_kernel(&lower(schedule));
+
+    // Steps 0 to 3 cover depths below 64, all inside 70; step 4 overhangs.
+    let whole = "if %k.0 * 16 + 15 < 70 {\n            for %k.1 in 16 {\n              %acc[0]";
+    assert!(text.contains(whole), "{text}");
 }
 
 #[test]
