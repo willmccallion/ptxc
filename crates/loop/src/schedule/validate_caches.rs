@@ -1,13 +1,15 @@
-//! Checks the inputs staged in shared memory against the final nest and
-//! the target: where each stage sits, that each pipelined loop has tiles to
+//! Checks the inputs staged in shared memory and registers against the
+//! final nest and the target: where each stage sits, that each pipelined
+//! loop has tiles to
 //! fill ahead, that each reindexed input is staged, that each swizzle
 //! permutes bytes only within its tile, and that the tiles fit.
 
 use super::apply::cache::{LoadSite, loads_of};
 use super::error::ScheduleError;
-use super::loop_tree::{CacheRead, LoopAnnotation, LoopKind, LoopTree};
-use crate::compute::ComputeDef;
-use crate::lower::{slots_at, stored_extents, tile_extents};
+use super::loop_tree::LoopId;
+use super::loop_tree::{CacheRead, LocalCache, LoopAnnotation, LoopKind, LoopTree};
+use crate::compute::{ComputeDef, TensorParamId};
+use crate::lower::{local_extents, slots_at, stored_extents, tile_extents};
 use ptxc_core::{ByteSize, Dim};
 use ptxc_target::Target;
 
@@ -49,14 +51,62 @@ fn check_placement(
     if shares_reduction {
         return Err(ScheduleError::CacheCrossThread(name()));
     }
-    let mut enclosing = tree.nest.iter().take_while(|&&id| id != cache.at);
-    let in_reduction_loops =
-        at.kind == LoopKind::Reduce || enclosing.any(|&id| tree.loops[id].kind == LoopKind::Reduce);
-    let loads = loads_of(compute, cache.tensor);
+    check_read_inside(compute, tree, (cache.tensor, cache.at))
+}
+
+/// `tensor`, staged at `at`, is read nowhere outside the reduction's body
+/// if `at` is at or inside the reduction's loops, which run only around
+/// that body.
+fn check_read_inside(
+    compute: &ComputeDef,
+    tree: &LoopTree,
+    (tensor, at): (TensorParamId, LoopId),
+) -> Result<(), ScheduleError> {
+    let mut enclosing = tree.nest.iter().take_while(|&&id| id != at);
+    let in_reduction_loops = tree.loops[at].kind == LoopKind::Reduce
+        || enclosing.any(|&id| tree.loops[id].kind == LoopKind::Reduce);
+    let loads = loads_of(compute, tensor);
     if in_reduction_loops && loads.iter().any(|load| load.site == LoadSite::OutsideReduction) {
-        return Err(ScheduleError::CacheOutsideReduction(name()));
+        return Err(ScheduleError::CacheOutsideReduction(compute.inputs()[tensor].name.clone()));
     }
     Ok(())
+}
+
+/// `local` is at a loop of the nest each thread runs in turn, inside the
+/// loop its input's shared tile is staged at, in a nest that is not
+/// tensorized.
+fn check_local_placement(
+    compute: &ComputeDef,
+    tree: &LoopTree,
+    local: LocalCache,
+) -> Result<(), ScheduleError> {
+    let name = || compute.inputs()[local.tensor].name.clone();
+    if tree.tensorized().is_some() {
+        return Err(ScheduleError::LocalTensorized(name()));
+    }
+    let staged_at = tree.caches().iter().find(|cache| cache.tensor == local.tensor).map(|c| c.at);
+    let depth = |id: LoopId| tree.nest.iter().position(|&nested| nested == id);
+    let inside = match (staged_at.and_then(depth), depth(local.at)) {
+        (Some(staged), Some(held)) => held > staged,
+        _ => false,
+    };
+    let at = &tree.loops[local.at];
+    if !inside || !at.annotation.runs_in_turn() {
+        return Err(ScheduleError::LocalNotInside { tensor: name(), at: at.name.clone() });
+    }
+    check_read_inside(compute, tree, (local.tensor, local.at))
+}
+
+/// Each local cache's extents, per coordinate of its input's tile, once
+/// each sits where lowering can copy it.
+pub(super) fn check_local_caches(
+    compute: &ComputeDef,
+    tree: &LoopTree,
+) -> Result<Vec<Vec<Dim>>, ScheduleError> {
+    for &local in tree.local_caches() {
+        check_local_placement(compute, tree, local)?;
+    }
+    local_extents(compute, tree)
 }
 
 /// Every pipelined loop has an input staged at it.

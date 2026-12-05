@@ -132,6 +132,28 @@ pub enum ScheduleError {
     /// lowering does not combine with one yet.
     #[error("input {0} cannot be staged in a reduction shared between threads")]
     CacheCrossThread(TensorName),
+    /// An input held in registers that is not staged in shared memory.
+    #[error("input {0} is not staged in shared memory, so it has no tile to hold in registers")]
+    LocalUnstaged(TensorName),
+    /// An input held in registers twice.
+    #[error("input {0} is already held in registers")]
+    AlreadyCachedLocal(TensorName),
+    /// An input held in registers at a loop that is not a loop of the nest
+    /// each thread runs in turn, inside the loop its tile is staged at.
+    #[error(
+        "input {tensor} is held in registers at loop {at}, which is not a loop each thread runs \
+         in turn inside the loop its tile is staged at"
+    )]
+    LocalNotInside {
+        /// The input held.
+        tensor: TensorName,
+        /// The loop it is held at.
+        at: VarName,
+    },
+    /// An input held in registers in a tensorized nest, whose fragments
+    /// hold its operands instead.
+    #[error("input {0} cannot be held in registers in a tensorized nest")]
+    LocalTensorized(TensorName),
     /// A reindexed input that is not staged, so has no tile to reindex.
     #[error("input {0} is reindexed but not staged in shared memory")]
     ReindexUnstaged(TensorName),

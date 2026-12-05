@@ -2,6 +2,7 @@
 //! indices, loads and values become kernel-level ones.
 
 use super::cache::{Tile, allocate_tiles};
+use super::local::LocalTile;
 use crate::compute::{ComputeDef, IndexVar, IterVarId, TensorExpr, TensorParamId, VarName};
 use crate::expr::{Expr, ExprArena, ExprId, Interval, Simplifier, VarId, VarRanges};
 use crate::schedule::{
@@ -36,6 +37,8 @@ pub(super) struct Lowerer<'s> {
     ranges: VarRanges,
     /// The tiles of the inputs staged in shared memory, by stage.
     pub(super) tiles: IndexVec<CacheId, Tile>,
+    /// The inputs held in registers.
+    pub(super) locals: Vec<LocalTile>,
     /// A tensorized nest's lane, its index on `threadIdx.x`.
     pub(super) lane: Option<VarId>,
 }
@@ -71,6 +74,7 @@ impl<'s> Lowerer<'s> {
             loaded: HashMap::new(),
             ranges,
             tiles: IndexVec::new(),
+            locals: Vec::new(),
             lane,
         };
         lowerer.add_params();
@@ -332,12 +336,14 @@ impl<'s> Lowerer<'s> {
     }
 
     /// `body` inside the loops of `loops`, outermost first, each loop that
-    /// a tile is staged at filling it first.
+    /// a tile is staged or an input held in registers at filling it first.
     pub(super) fn wrap_loops(&mut self, loops: &[LoopId], body: Stmt) -> Stmt {
         loops.iter().rev().fold(body, |body, &id| {
             let found = &self.tree.loops()[id];
             let (var, extent) = (VarId::new(id.index()), found.extent);
             let kind = for_kind(found.annotation);
+            let locals = self.locals_read_in(id, &body);
+            let body = self.copy_locals_before(&locals, body);
             let tiles = self.tiles_read_in(id, &body);
             let looped = match found.annotation {
                 LoopAnnotation::Pipelined(stages) if !tiles.is_empty() => {
@@ -348,7 +354,11 @@ impl<'s> Lowerer<'s> {
                     Stmt::For { var, extent, kind, body: Box::new(body) }
                 }
             };
-            allocate_tiles(&tiles, looped)
+            let looped = allocate_tiles(&tiles, looped);
+            locals.iter().rev().fold(looped, |body, local| Stmt::Alloc {
+                buffer: local.buffer,
+                body: Box::new(body),
+            })
         })
     }
 

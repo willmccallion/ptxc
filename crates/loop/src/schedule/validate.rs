@@ -6,7 +6,7 @@
 use super::error::ScheduleError;
 use super::loop_tree::{LoopAnnotation, LoopId, LoopKind, LoopTree};
 use super::primitive::ThreadAxis;
-use super::validate_caches::check_caches;
+use super::validate_caches::{check_caches, check_local_caches};
 use super::validate_tensorize::{TensorizedProduct, check_tensorized};
 use super::{Open, Schedule};
 use ptxc_core::Dim;
@@ -20,6 +20,8 @@ pub struct Validated {
     threads: ThreadsPerBlock,
     /// Each cache's tile extents, per axis of its input.
     tiles: Vec<Vec<Dim>>,
+    /// Each local cache's extents, per coordinate of its input's tile.
+    locals: Vec<Vec<Dim>>,
     /// The product a tensorized nest computes.
     product: Option<TensorizedProduct>,
 }
@@ -44,12 +46,13 @@ impl Schedule<Open> {
         check_vectors(&self.loops)?;
         check_cross_thread(&self.loops)?;
         let tiles = check_caches(&self.compute, &self.loops, target)?;
+        let locals = check_local_caches(&self.compute, &self.loops)?;
         let product = check_tensorized(&self.compute, &self.loops, (&tiles, threads))?;
         Ok(Schedule {
             compute: self.compute,
             loops: self.loops,
             trace: self.trace,
-            state: Validated { threads, tiles, product },
+            state: Validated { threads, tiles, locals, product },
         })
     }
 }
@@ -64,6 +67,12 @@ impl Schedule<Validated> {
     /// caches were staged.
     pub(crate) fn tiles(&self) -> &[Vec<Dim>] {
         &self.state.tiles
+    }
+
+    /// Each local cache's extents, per coordinate of its input's tile, in
+    /// the order the local caches were made.
+    pub(crate) fn locals(&self) -> &[Vec<Dim>] {
+        &self.state.locals
     }
 
     /// The product a tensorized nest computes.

@@ -1,9 +1,10 @@
-//! Applies `cache_read`: an input's tile staged in shared memory at a loop.
+//! Applies `cache_read`: an input's tile staged in shared memory at a loop,
+//! and a thread's part of it held in registers at a loop inside that one.
 
 use crate::compute::{ComputeDef, IndexVar, Scalar, TensorExpr, TensorParamId};
 use crate::expr::ExprId;
 use crate::schedule::error::ScheduleError;
-use crate::schedule::loop_tree::{CacheRead, LoopId, LoopTree};
+use crate::schedule::loop_tree::{CacheRead, LocalCache, LoopId, LoopTree};
 
 /// Where a load sits in its output's expression.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -56,6 +57,31 @@ impl LoopTree {
             swizzle: None,
             row_padding: None,
         });
+        Ok(())
+    }
+
+    /// Holds the elements of `tensor`'s shared tile that each iteration of
+    /// `at` reads in registers. Where `at` sits is checked by validation,
+    /// as a stage's loop is.
+    pub(in crate::schedule) fn cache_local(
+        &mut self,
+        compute: &ComputeDef,
+        tensor: TensorParamId,
+        at: LoopId,
+    ) -> Result<(), ScheduleError> {
+        let input = compute.inputs().get(tensor).ok_or(ScheduleError::UnknownTensor(tensor))?;
+        let found = self.current_loop(at)?;
+        if !found.annotation.runs_in_turn() {
+            let (tensor, at) = (input.name.clone(), found.name.clone());
+            return Err(ScheduleError::LocalNotInside { tensor, at });
+        }
+        if !self.caches.iter().any(|cache| cache.tensor == tensor) {
+            return Err(ScheduleError::LocalUnstaged(input.name.clone()));
+        }
+        if self.local_caches.iter().any(|cache| cache.tensor == tensor) {
+            return Err(ScheduleError::AlreadyCachedLocal(input.name.clone()));
+        }
+        self.local_caches.push(LocalCache { tensor, at });
         Ok(())
     }
 }

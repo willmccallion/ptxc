@@ -125,21 +125,27 @@ impl Lowerer<'_> {
         }
     }
 
-    /// The loops a tile at `at` spans, with their extents: the serial loops
-    /// inside `at`, and every loop bound to a thread, since the block's
-    /// threads share the tile. A loop bound to a block is fixed across it.
+    /// The loops a tile at `at` spans, with their extents: the loops inside
+    /// `at` that no axis binds, and every loop bound to a thread, since the
+    /// block's threads share the tile. A loop bound to a block is fixed
+    /// across it.
     fn spanned(&self, at: LoopId) -> Vec<(VarId, Dim)> {
         let tree = self.tree;
-        let annotation = |id: LoopId| tree.loops()[id].annotation;
-        let nest = tree.nest().iter().copied();
-        let inside = nest.clone().skip_while(|&id| id != at).skip(1);
-        let serial_inside =
-            inside.filter(|&id| !matches!(annotation(id), LoopAnnotation::Bound(_)));
-        let threads = nest.filter(
-            |&id| matches!(annotation(id), LoopAnnotation::Bound(axis) if !axis.is_block()),
-        );
-        serial_inside
-            .chain(threads)
+        let threads = tree.nest().iter().copied().filter(|&id| {
+            matches!(tree.loops()[id].annotation, LoopAnnotation::Bound(axis) if !axis.is_block())
+        });
+        let mut spanned = self.unbound_inside(at);
+        spanned.extend(threads.map(|id| (VarId::new(id.index()), tree.loops()[id].extent)));
+        spanned
+    }
+
+    /// The loops inside `at` that no axis binds, with their extents: those
+    /// one thread runs for each iteration of `at`.
+    pub(super) fn unbound_inside(&self, at: LoopId) -> Vec<(VarId, Dim)> {
+        let tree = self.tree;
+        let inside = tree.nest().iter().copied().skip_while(|&id| id != at).skip(1);
+        inside
+            .filter(|&id| !matches!(tree.loops()[id].annotation, LoopAnnotation::Bound(_)))
             .map(|id| (VarId::new(id.index()), tree.loops()[id].extent))
             .collect()
     }
@@ -147,7 +153,7 @@ impl Lowerer<'_> {
     /// The space `cache`'s tile is a box in, and its coordinates over the
     /// kernel's loops: the input's index, simplified, or the reindexed
     /// groups' coordinates.
-    fn tile_space(&mut self, cache: &CacheRead) -> (TileSpace, Vec<ExprId>) {
+    pub(super) fn tile_space(&mut self, cache: &CacheRead) -> (TileSpace, Vec<ExprId>) {
         let tree = self.tree;
         if let Some(found) = tree.reindexed().iter().find(|found| found.tensor == cache.tensor) {
             let space =
@@ -182,7 +188,7 @@ impl Lowerer<'_> {
 
     /// One more than `axis`'s growth over the `spanned` loops, each of which
     /// it must read alone in a term with a non-negative coefficient.
-    fn tile_extent(
+    pub(super) fn tile_extent(
         &self,
         axis: ExprId,
         spanned: &[(VarId, Dim)],
@@ -213,15 +219,19 @@ impl Lowerer<'_> {
     }
 
     /// `axis` at the first point of the `spanned` loops: each at 0.
-    fn first_point(&mut self, axis: ExprId, spanned: &[(VarId, Dim)]) -> ExprId {
+    pub(super) fn first_point(&mut self, axis: ExprId, spanned: &[(VarId, Dim)]) -> ExprId {
         let zero = self.constant(0);
         let first =
             spanned.iter().fold(axis, |expr, &(var, _)| self.exprs.substitute(expr, var, zero));
         self.simplify(first)
     }
 
-    /// A load of `tensor` from its tile, if it is staged.
+    /// A load of `tensor` from its registers, if it is held in them, or
+    /// else from its tile, if it is staged.
     pub(super) fn tile_load(&mut self, tensor: TensorParamId) -> Option<ValueExpr> {
+        if let Some(local) = self.local_load(tensor) {
+            return Some(local);
+        }
         let (cache, tile) = self.tiles.iter_enumerated().find(|(_, tile)| tile.tensor == tensor)?;
         let buffer = tile.buffer;
         Some(ValueExpr::Load { buffer, index: self.tile_position(cache) })
@@ -230,19 +240,32 @@ impl Lowerer<'_> {
     /// The position in stage `cache`'s tile of the element a load of its
     /// input reads.
     pub(super) fn tile_position(&mut self, cache: CacheId) -> ExprId {
+        let coordinates = self.tiles[cache].coordinates.clone();
+        self.tile_position_at(cache, &coordinates)
+    }
+
+    /// The position in stage `cache`'s tile of the element at
+    /// `coordinates`.
+    pub(super) fn tile_position_at(&mut self, cache: CacheId, coordinates: &[ExprId]) -> ExprId {
         let tile = self.tiles[cache].clone();
-        let mut offsets = Vec::new();
-        for (&coordinate, &origin) in tile.coordinates.iter().zip(&tile.origin) {
-            let negated = self.negated(origin);
-            let offset = self.exprs.add(coordinate, negated);
-            offsets.push(self.simplify(offset));
-        }
+        let offsets = self.offsets(coordinates, &tile.origin);
         let position = self.linearize(&offsets, &tile.stored);
         let iteration = self.exprs.var(VarId::new(tile.at.index()));
         match self.slot_start(&tile, iteration) {
             Some(start) => self.exprs.add(start, position),
             None => position,
         }
+    }
+
+    /// Each of `coordinates` less the one of `origin` it pairs with.
+    pub(super) fn offsets(&mut self, coordinates: &[ExprId], origin: &[ExprId]) -> Vec<ExprId> {
+        let mut offsets = Vec::new();
+        for (&coordinate, &start) in coordinates.iter().zip(origin) {
+            let negated = self.negated(start);
+            let offset = self.exprs.add(coordinate, negated);
+            offsets.push(self.simplify(offset));
+        }
+        offsets
     }
 
     /// The first element of the copy of `tile` for the iteration of its
