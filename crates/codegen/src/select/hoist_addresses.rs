@@ -58,9 +58,10 @@ impl Selector<'_> {
 fn accesses(stmt: &Stmt, found: &mut Vec<Access>) {
     match stmt {
         Stmt::Seq(stmts) => stmts.iter().for_each(|stmt| accesses(stmt, found)),
-        Stmt::For { body, .. } | Stmt::Alloc { body, .. } | Stmt::FragmentEach { body, .. } => {
-            accesses(body, found);
-        }
+        Stmt::For { body, .. }
+        | Stmt::Let { body, .. }
+        | Stmt::Alloc { body, .. }
+        | Stmt::FragmentEach { body, .. } => accesses(body, found),
         Stmt::If { then, otherwise, .. } => {
             accesses(then, found);
             if let Some(otherwise) = otherwise {

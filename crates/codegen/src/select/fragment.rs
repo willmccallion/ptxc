@@ -70,6 +70,7 @@ fn collect_mmas(stmt: &Stmt, mmas: &mut Vec<(MmaInstruction, [FragmentTile; 3])>
     match stmt {
         Stmt::Seq(stmts) => stmts.iter().for_each(|stmt| collect_mmas(stmt, mmas)),
         Stmt::For { body, .. }
+        | Stmt::Let { body, .. }
         | Stmt::Alloc { body, .. }
         | Stmt::LoadIndex { body, .. }
         | Stmt::FragmentEach { body, .. } => collect_mmas(body, mmas),

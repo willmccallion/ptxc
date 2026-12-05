@@ -3,7 +3,7 @@
 use super::{CodegenError, Selector, hoist};
 use crate::ast::{B64, Compare, CvtMode, PtxType, Reg, Signedness, Special, Value};
 use ptxc_core::Dim;
-use ptxc_loop::{Condition, ForKind, Interval, KernelVar, Stmt, ThreadAxis, VarId};
+use ptxc_loop::{Condition, ExprId, ForKind, Interval, KernelVar, Stmt, ThreadAxis, VarId};
 
 const fn special(axis: ThreadAxis) -> Special {
     match axis {
@@ -53,6 +53,7 @@ impl Selector<'_> {
                 self.declare(*buffer)?;
                 self.statement(body)
             }
+            Stmt::Let { var, value, body } => self.bound(*var, *value, body),
             Stmt::LoadIndex { var, buffer, index, body } => {
                 let loaded = self.load_index(*buffer, *index)?;
                 let _previous = self.vars.insert(*var, loaded);
@@ -95,6 +96,18 @@ impl Selector<'_> {
     }
 
     /// `then`, skipped where `condition` fails.
+    /// `body` with `var` holding the index `value`. `generate` unrolls
+    /// first, which substitutes every `Let`'s value, so none reaches here
+    /// from it; a `Let` is still selected as its meaning says.
+    fn bound(&mut self, var: VarId, value: ExprId, body: &Stmt) -> Result<(), CodegenError> {
+        if let Some(range) = self.kernel.exprs().bounds(value, &self.ranges) {
+            self.ranges.insert(var, range);
+        }
+        let bound = self.index(value)?;
+        let _previous = self.vars.insert(var, bound);
+        self.statement(body)
+    }
+
     fn guarded(
         &mut self,
         condition: Condition,

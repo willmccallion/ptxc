@@ -109,4 +109,8 @@ exclude_re = [
     # An affine sum keeps only nonzero coefficients, so `> 0` and `>= 0`
     # admit the same terms.
     "replace > with >= in largest_at",
+    # `generate` unrolls before selecting, and unrolling substitutes every
+    # `Let`, so no kernel reaches the selector's binding of one.
+    "replace Selector<'_>::bound -> Result<\\(\\), CodegenError> with Ok\\(\\(\\)\\)",
+    "delete match arm Stmt::Let \\{ var, value, body \\} in Selector<'_>::statement",
 ]

@@ -64,6 +64,16 @@ pub enum Stmt {
         /// The statement run where the condition fails.
         otherwise: Option<Box<Self>>,
     },
+    /// Binds `var` to the index `value` for `body`, as TVM's `LetStmt`
+    /// does: a loop's iteration run on its own.
+    Let {
+        /// The variable bound.
+        var: VarId,
+        /// Its value.
+        value: ExprId,
+        /// Where it is bound.
+        body: Box<Self>,
+    },
     /// `buffer`, a shared or local buffer, for the extent of `body`.
     Alloc {
         /// The buffer.
@@ -179,6 +189,7 @@ impl Stmt {
         match self {
             Self::Seq(statements) => statements.iter().any(Self::has_mma),
             Self::For { body, .. }
+            | Self::Let { body, .. }
             | Self::Alloc { body, .. }
             | Self::LoadIndex { body, .. }
             | Self::FragmentEach { body, .. } => body.has_mma(),
@@ -200,7 +211,9 @@ impl Stmt {
     pub(crate) fn reads(&self, buffer: BufferId) -> bool {
         match self {
             Self::Seq(statements) => statements.iter().any(|statement| statement.reads(buffer)),
-            Self::For { body, .. } | Self::Alloc { body, .. } => body.reads(buffer),
+            Self::For { body, .. } | Self::Let { body, .. } | Self::Alloc { body, .. } => {
+                body.reads(buffer)
+            }
             Self::If { then, otherwise, .. } => {
                 then.reads(buffer)
                     || otherwise.as_ref().is_some_and(|otherwise| otherwise.reads(buffer))
