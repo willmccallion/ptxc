@@ -139,6 +139,29 @@ fn scratch_buffers_are_used_inside_their_allocation_and_in_bounds() {
 }
 
 #[test]
+fn an_access_under_a_condition_that_never_holds_is_never_out_of_bounds() {
+    let mut base = kernel();
+    let shared = scratch(&mut base, MemScope::Shared { swizzle: None }, DType::F32, 4);
+    let thread = thread_var(&base);
+    let (four, five) = (base.exprs.constant(4), base.exprs.constant(5));
+    let past = base.exprs.add(thread, four);
+    let store = Stmt::Store { buffer: shared, index: past, value: float(0.0) };
+    let guarded = |bound| Stmt::If {
+        condition: Condition { index: past, bound },
+        then: Box::new(store.clone()),
+        otherwise: None,
+    };
+    let alloc = |body| with_body(&base, Stmt::Alloc { buffer: shared, body: Box::new(body) });
+
+    // The thread is below 4, so `thread + 4 < 4` never holds; `< 5` does.
+    assert_eq!(verify(&alloc(guarded(four))), Ok(()));
+    assert_eq!(
+        verify(&alloc(guarded(five))),
+        Err(VerifyError::OutOfBounds(TensorName::new("scratch")))
+    );
+}
+
+#[test]
 fn a_condition_on_a_variable_tightens_its_range() {
     let mut base = kernel();
     let shared = scratch(&mut base, MemScope::Shared { swizzle: None }, DType::F32, 4);
