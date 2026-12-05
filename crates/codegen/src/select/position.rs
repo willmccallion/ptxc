@@ -9,6 +9,7 @@
 //! of an address a loop does not change is a sum of its own, which
 //! `hoist_addresses` computes before the loop.
 
+use super::alignment::twos;
 use super::{CodegenError, Selector};
 use crate::ast::{B64, BinaryOp, PtxType, Reg, Signedness, Value};
 use ptxc_loop::{BufferId, Expr, ExprArena, ExprId, KernelVar};
@@ -108,7 +109,7 @@ impl Selector<'_> {
         let element = self.kernel.buffers()[buffer].dtype.element_size().get();
         let mut terms = Terms { placed: Vec::new(), shifted: Vec::new(), constant };
         for term in linear {
-            let twos = self.twos(term.expr, None);
+            let twos = twos(self.kernel.exprs(), term.expr, None);
             if moves_unchanged((twos, term.coefficient), element, swizzle.period_bytes()) {
                 terms.shifted.push(term);
             } else {

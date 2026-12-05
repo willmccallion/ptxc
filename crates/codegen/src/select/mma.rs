@@ -1,6 +1,7 @@
 //! Selects `ldmatrix` for a multiplicand's fragment load where the tile's
 //! rows are aligned for it, and `mma.sync` for each `mma`.
 
+use super::alignment::twos;
 use super::fragment::{Fragment, signed};
 use super::lanes::{BLOCK_ROWS, LaneLayout, Role, TileAxis};
 use super::memory::Storage;
@@ -72,7 +73,7 @@ impl Selector<'_> {
         let shared =
             matches!(self.storage.get(&source), Some(Storage::Array { space: Space::Shared, .. }));
         let aligned = (at.stride.get() * size).is_multiple_of(MATRIX_ROW_BYTES)
-            && self.twos(at.origin, None) + size.trailing_zeros()
+            && twos(self.kernel.exprs(), at.origin, None) + size.trailing_zeros()
                 >= MATRIX_ROW_BYTES.trailing_zeros();
         let usable = fragment.role != Role::Accumulator
             && shared
