@@ -72,6 +72,30 @@ fn a_barrier_where_a_thread_dependent_condition_fails_is_rejected() {
 }
 
 #[test]
+fn a_let_bounds_its_variable_by_its_value() {
+    let mut base = kernel();
+    let shared = scratch(&mut base, MemScope::Shared { swizzle: None }, DType::F32, 4);
+    let bound = base.vars.push(KernelVar::Loop(VarName::new("v")));
+    let index = base.exprs.var(bound);
+    let store = Stmt::Store { buffer: shared, index, value: float(0.0) };
+    let bind = |value: i64, base: &mut LoweredKernel| {
+        let value = base.exprs.constant(value);
+        let body = Stmt::Let { var: bound, value, body: Box::new(store.clone()) };
+        with_body(base, Stmt::Alloc { buffer: shared, body: Box::new(body) })
+    };
+
+    assert_eq!(verify(&bind(3, &mut base)), Ok(()));
+    assert_eq!(
+        verify(&bind(4, &mut base)),
+        Err(VerifyError::OutOfBounds(TensorName::new("scratch")))
+    );
+    assert_eq!(
+        verify(&with_body(&base, store.clone())),
+        Err(VerifyError::UnboundVar(VarName::new("v")))
+    );
+}
+
+#[test]
 fn a_condition_tightens_no_range_where_it_fails() {
     let mut base = kernel();
     let shared = scratch(&mut base, MemScope::Shared { swizzle: None }, DType::F32, 4);

@@ -180,6 +180,26 @@ fn threads_a_condition_fails_for_run_its_otherwise_branch() {
 }
 
 #[test]
+fn a_let_binds_its_variable_for_its_body() {
+    let mut base = kernel();
+    let lane = thread(&mut base);
+    let bound = base.vars.push(crate::stmt::KernelVar::Loop(crate::compute::VarName::new("v")));
+    let (bound_expr, four) = (base.exprs.var(bound), base.exprs.constant(4));
+    let upper = base.exprs.add(lane, bound_expr);
+    let stores = [lane, upper].map(|index| Stmt::Store {
+        buffer: BufferId::new(Y),
+        index,
+        value: float(3.0),
+    });
+    let body = Stmt::Let { var: bound, value: four, body: Box::new(Stmt::Seq(stores.into())) };
+
+    let outputs = run(&with_body(&base, body), &[input()]).unwrap();
+
+    let TensorData::F32(values) = outputs[0].data() else { panic!() };
+    assert_eq!(values, &[3.0; 8]);
+}
+
+#[test]
 fn a_read_by_one_thread_then_a_write_by_another_races() {
     let mut base = kernel();
     let tile = shared(&mut base, 4);

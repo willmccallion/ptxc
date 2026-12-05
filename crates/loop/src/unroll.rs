@@ -33,16 +33,11 @@ impl Unroller {
             Stmt::For { var, extent, kind: ForKind::Unrolled, body } => {
                 self.expand(*var, *extent, body)
             }
-            Stmt::For { var, extent, kind, body } => {
-                if let Some(range) = Interval::of_loop(*extent) {
-                    self.ranges.insert(*var, range);
-                }
-                let body = Box::new(self.stmt(body));
-                Stmt::For { var: *var, extent: *extent, kind: *kind, body }
-            }
+            Stmt::For { var, extent, kind, body } => self.kept_loop(*var, *extent, *kind, body),
             Stmt::If { condition, then, otherwise } => {
                 self.guarded(*condition, then, otherwise.as_deref())
             }
+            Stmt::Let { var, value, body } => self.bound(*var, *value, body),
             Stmt::Alloc { buffer, body } => {
                 Stmt::Alloc { buffer: *buffer, body: Box::new(self.stmt(body)) }
             }
@@ -88,6 +83,28 @@ impl Unroller {
                 body: Box::new(self.stmt(body)),
             },
         }
+    }
+
+    /// A loop that stays a loop, its body expanded within its range.
+    fn kept_loop(&mut self, var: VarId, extent: Dim, kind: ForKind, body: &Stmt) -> Stmt {
+        if let Some(range) = Interval::of_loop(extent) {
+            self.ranges.insert(var, range);
+        }
+        let body = Box::new(self.stmt(body));
+        Stmt::For { var, extent, kind, body }
+    }
+
+    /// `body` with `var` replaced by `value`, as the copies of an unrolled
+    /// loop take theirs.
+    fn bound(&mut self, var: VarId, value: ExprId, body: &Stmt) -> Stmt {
+        let value = self.index(value);
+        if let Some(range) = self.exprs.bounds(value, &self.ranges) {
+            self.ranges.insert(var, range);
+        }
+        self.values.push((var, value));
+        let bound = self.stmt(body);
+        let _bound = self.values.pop();
+        bound
     }
 
     /// One copy of `body` per value of `var` below `extent`, in order; none
@@ -267,5 +284,23 @@ mod tests {
             stored,
             [(Expr::Const(0), Scalar::f32(1.0)), (Expr::Const(1), Scalar::f32(2.0))]
         );
+    }
+
+    #[test]
+    fn a_let_is_replaced_by_its_body_with_its_value_substituted() {
+        let mut kernel = crate::test_kernels::kernel();
+        let bound = kernel.vars.push(KernelVar::Loop(crate::compute::VarName::new("v")));
+        let (index, three) = (kernel.exprs.var(bound), kernel.exprs.constant(3));
+        let store = Stmt::Store {
+            buffer: crate::stmt::BufferId::new(1),
+            index,
+            value: crate::stmt::ValueExpr::Const(Scalar::f32(1.0)),
+        };
+        kernel.body = Stmt::Let { var: bound, value: three, body: Box::new(store) };
+
+        let expanded = unrolled(&kernel);
+
+        let Stmt::Store { index, .. } = expanded.body() else { panic!("{:?}", expanded.body()) };
+        assert_eq!(expanded.exprs().get(*index), Expr::Const(3));
     }
 }

@@ -100,6 +100,15 @@ fn unflatten(flat: usize, dims: [usize; 3]) -> [usize; 3] {
 
 impl Block<'_, '_> {
     /// Runs `stmt` on the `active` threads, statement by statement.
+    /// Sets `var` to `value` in each of `active`'s threads.
+    fn bind(&mut self, var: VarId, value: ExprId, active: &[usize]) -> Result<(), RunError> {
+        for &thread in active {
+            let bound = self.index(value, thread)?;
+            let _previous = self.threads[thread].vars.insert(var, bound);
+        }
+        Ok(())
+    }
+
     /// `active`'s threads for which `condition` holds, and the rest.
     fn split_on(
         &self,
@@ -137,6 +146,10 @@ impl Block<'_, '_> {
                 otherwise.as_ref().map_or(Ok(()), |otherwise| self.exec(otherwise, &failed))
             }
             Stmt::Alloc { buffer, body } => self.alloc(*buffer, body, active),
+            Stmt::Let { var, value, body } => {
+                self.bind(*var, *value, active)?;
+                self.exec(body, active)
+            }
             Stmt::LoadIndex { var, buffer, index, body } => {
                 for &thread in active {
                     let position = self.index(*index, thread)?;

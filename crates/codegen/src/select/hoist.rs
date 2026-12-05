@@ -36,7 +36,9 @@ pub(super) fn invariant_indices(kernel: &LoweredKernel, scope: &Stmt) -> Vec<Exp
 fn bound_vars(stmt: &Stmt, bound: &mut HashSet<VarId>) {
     match stmt {
         Stmt::Seq(stmts) => stmts.iter().for_each(|stmt| bound_vars(stmt, bound)),
-        Stmt::For { var, body, .. } | Stmt::LoadIndex { var, body, .. } => {
+        Stmt::For { var, body, .. }
+        | Stmt::Let { var, body, .. }
+        | Stmt::LoadIndex { var, body, .. } => {
             let _new = bound.insert(*var);
             bound_vars(body, bound);
         }
@@ -74,7 +76,7 @@ fn statement_roots(stmt: &Stmt, roots: &mut Vec<ExprId>) {
                 statement_roots(otherwise, roots);
             }
         }
-        Stmt::LoadIndex { index, body, .. } => {
+        Stmt::LoadIndex { index, body, .. } | Stmt::Let { value: index, body, .. } => {
             roots.push(*index);
             statement_roots(body, roots);
         }

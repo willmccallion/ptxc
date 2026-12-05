@@ -54,6 +54,17 @@ struct Scope<'k> {
 }
 
 impl Scope<'_> {
+    /// `body` with `var` bound to `value`, in the range of its values.
+    fn binding(&self, var: VarId, value: ExprId, body: &Stmt) -> Result<(), VerifyError> {
+        self.index(value)?;
+        let mut inner = self.clone();
+        let _new = inner.bound.insert(var);
+        if let Some(range) = self.facts.bounds(self.kernel.exprs(), value) {
+            inner.facts.insert_range(var, range);
+        }
+        inner.stmt(body)
+    }
+
     fn stmt(&mut self, stmt: &Stmt) -> Result<(), VerifyError> {
         match stmt {
             Stmt::Seq(stmts) => stmts.iter().try_for_each(|stmt| self.stmt(stmt)),
@@ -77,6 +88,7 @@ impl Scope<'_> {
                 otherwise.as_ref().map_or(Ok(()), |otherwise| failed.stmt(otherwise))
             }
             Stmt::Alloc { buffer, body } => self.alloc(*buffer, body),
+            Stmt::Let { var, value, body } => self.binding(*var, *value, body),
             Stmt::LoadIndex { var, buffer, index, body } => {
                 self.load(*buffer, *index)?;
                 let dtype = self.kernel.buffers()[*buffer].dtype;

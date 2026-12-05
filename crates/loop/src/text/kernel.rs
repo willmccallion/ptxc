@@ -99,6 +99,12 @@ impl KernelPrinter<'_> {
                 let _infallible = writeln!(out, "{pad}alloc {typed} {scope} {{");
                 self.close(out, body, depth);
             }
+            Stmt::Let { var, value, body } => {
+                let _infallible = write!(out, "{pad}let %{} = ", self.name(*var));
+                self.index(out, *value);
+                out.push_str(" {\n");
+                self.close(out, body, depth);
+            }
             Stmt::LoadIndex { var, buffer, index, body } => {
                 let _infallible = write!(out, "{pad}let %{} = ", self.name(*var));
                 self.access(out, *buffer, *index);
