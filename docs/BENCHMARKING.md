@@ -75,17 +75,26 @@ sudo nvidia-smi --reset-memory-clocks
 sudo nvidia-smi --persistence-mode=0
 ```
 
-The SM frequency is chosen once at M3: the highest clock this card holds
-without power or thermal throttling through the sweeps' hungriest loads.
-Those are ptxc's and cuBLAS's GEMMs back to back: f32 2048³ NT on CUDA
-cores, and int8 4096³ and f16 8192³ on tensor cores.
+The SM frequency is the highest clock this card holds without power or
+thermal throttling through the sweeps' hungriest loads, chosen again when a
+milestone adds a suite. Those loads are ptxc's and cuBLAS's GEMMs back to
+back (f32 2048³ NT on CUDA cores, and int8 4096³ and f16 8192³ on tensor
+cores) and, from M4, f32 BERT-base at batch 32 under ptxc, and under
+PyTorch eager and ONNX Runtime back to back.
 - A clock holds a load when every busy sample of `nvidia-smi`, taken every
   0.5 s, reads the lock with no throttle reason.
-- The search bisects the supported clocks from 2100 to 2700 MHz with 60 s
-  of each load, then confirms the clock it finds with 180 s of each,
-  stepping down while it does not hold.
+- The search bisects a range of supported clocks (2100 to 2700 MHz at M3)
+  with 60 s of each load, then confirms the clock it finds with 180 s of
+  each, stepping down while it does not hold.
 
-Recorded 2026-11-25: **2355 MHz**. Through 180 s of each load, every
+Recorded 2026-11-30, for M4: **2295 MHz**. The search ran from 2100 to
+2355 MHz, M3's lock. Through 180 s of each load, every busy sample read
+2295 MHz with no throttle reason, at up to 157 W of the 160 W limit and
+70 °C under the baselines' BERT, 150 W under f32 GEMMs, 128 W under
+ptxc's BERT, 126 W under int8 and 93 W under f16. At 2310 MHz the
+baselines' BERT reached 160 W and hit the software power cap within 60 s.
+
+Recorded 2026-11-25, for M3: 2355 MHz. Through 180 s of each load, every
 busy sample read 2355 MHz with no throttle reason, at up to 160 W of the
 160 W limit and 69 °C under f32, 135 W under int8 and 98 W under f16. At
 2370 MHz the f32 load held for 60 s but fell to 2355 MHz in 21 of 350
