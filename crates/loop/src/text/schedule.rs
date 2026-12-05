@@ -104,6 +104,9 @@ fn write_step(out: &mut String, (compute, loops): (&ComputeDef, &LoopTree), step
         Primitive::CacheRead { tensor, at } => {
             write!(out, "cache_read {} {}", compute.inputs()[*tensor].name, name(*at))
         }
+        Primitive::CacheLocal { tensor, at } => {
+            write!(out, "cache_local {} {}", compute.inputs()[*tensor].name, name(*at))
+        }
         Primitive::Reindex { tensor, groups } => {
             let axes = |group: &[IterVarId]| {
                 let names: Vec<String> =

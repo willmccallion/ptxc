@@ -7,6 +7,7 @@ mod cross_thread;
 mod elementwise;
 mod fill;
 mod guards;
+mod local;
 mod padding;
 mod peel;
 mod pipeline;
@@ -18,6 +19,7 @@ use crate::schedule::{LoopAnnotation, LoopKind, Schedule, Validated};
 use crate::stmt::{LaunchShape, LoweredKernel, MemScope};
 pub(crate) use cache::{slots_at, stored_extents, tile_extents};
 use context::Lowerer;
+pub(crate) use local::local_extents;
 use ptxc_core::KernelName;
 use ptxc_target::{BlockCount, SmemBytes, ThreadsPerBlock};
 pub(crate) use tensorize::{operand_layout, tile_steps_with};
@@ -30,6 +32,7 @@ impl Schedule<Validated> {
         let tree = self.loops();
         let mut lowerer = Lowerer::new(self.compute(), tree);
         lowerer.stage(self.tiles(), self.threads());
+        lowerer.stage_locals(self.locals());
         let reduction =
             self.compute().outputs().first().and_then(|output| output.expr.reduction()).cloned();
         let shared = tree.nest().iter().copied().find(|&id| {

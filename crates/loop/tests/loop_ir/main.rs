@@ -11,6 +11,7 @@ mod expressions;
 mod fused;
 mod inline;
 mod interp;
+mod local;
 mod lower;
 mod padded_rows;
 mod padding;

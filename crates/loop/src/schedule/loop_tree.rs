@@ -44,6 +44,12 @@ impl LoopAnnotation {
     pub const fn runs_serially(self) -> bool {
         matches!(self, Self::Serial | Self::Pipelined(_))
     }
+
+    /// Whether each thread runs the loop's iterations one after another,
+    /// as a loop running serially or unrolled does.
+    pub const fn runs_in_turn(self) -> bool {
+        self.runs_serially() || matches!(self, Self::Unrolled)
+    }
 }
 
 /// A loop: its name, extent, kind and how it runs.
@@ -91,6 +97,17 @@ pub struct CacheRead {
     pub row_padding: Option<RowPadding>,
 }
 
+/// An input whose shared tile's elements each thread reads in one
+/// iteration of loop `at` are held in its registers
+/// (`Primitive::CacheLocal`).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct LocalCache {
+    /// The input, staged in shared memory.
+    pub tensor: TensorParamId,
+    /// The loop whose every iteration copies them.
+    pub at: LoopId,
+}
+
 /// An input whose staged tile is a box in the iteration space
 /// (`Primitive::Reindex`): a coordinate per group of axes, fused
 /// row-major.
@@ -125,7 +142,7 @@ pub struct Tensorized {
 ///
 /// It holds every loop made so far, the current nest from outermost to
 /// innermost, each axis's index over the nest's loop variables, the guards
-/// the nest needs, and the inputs staged in shared memory.
+/// the nest needs, and the inputs staged in shared memory and registers.
 #[derive(Clone, Debug)]
 pub struct LoopTree {
     pub(super) loops: IndexVec<LoopId, Loop>,
@@ -134,6 +151,7 @@ pub struct LoopTree {
     pub(super) axes: IndexVec<IterVarId, ExprId>,
     pub(super) guards: Vec<Guard>,
     pub(super) caches: Vec<CacheRead>,
+    pub(super) local_caches: Vec<LocalCache>,
     pub(super) reindexed: Vec<Reindexed>,
     pub(super) tensorized: Option<Tensorized>,
 }
@@ -149,6 +167,7 @@ impl LoopTree {
             axes: IndexVec::new(),
             guards: Vec::new(),
             caches: Vec::new(),
+            local_caches: Vec::new(),
             reindexed: Vec::new(),
             tensorized: None,
         };
@@ -210,6 +229,11 @@ impl LoopTree {
     /// The inputs staged in shared memory, in the order they were staged.
     pub fn caches(&self) -> &[CacheRead] {
         &self.caches
+    }
+
+    /// The inputs held in registers, in the order they were cached.
+    pub fn local_caches(&self) -> &[LocalCache] {
+        &self.local_caches
     }
 
     /// The inputs whose tiles are boxes in the iteration space, in the

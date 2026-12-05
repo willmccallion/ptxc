@@ -112,6 +112,11 @@ exclude_re = [
     # A split's guard at its outer loop's second-to-last iteration reaches
     # at most (n - 1) * factor - 1, below the extent, so `<` and `<=` agree.
     "replace < with <= in Lowerer<'_>::only_last_iteration_fails",
+    # A register box's first element is a sum over the loops outside it,
+    # each scaled by a stride of the tile, its rows or the box's own extent;
+    # where the sum is aligned to a run, so are those, so the extent and row
+    # checks before it hold too.
+    "replace && with \\|\\| in Lowerer<'_>::local_run",
     # `generate` unrolls before selecting, and unrolling substitutes every
     # `Let`, so no kernel reaches the selector's binding of one.
     "replace Selector<'_>::bound -> Result<\\(\\), CodegenError> with Ok\\(\\(\\)\\)",
