@@ -5,28 +5,36 @@ model, optimises and fuses its graph, schedules each fused kernel for the
 GPU, emits PTX directly, and runs the result through the CUDA driver API
 with a statically planned memory arena and CUDA graphs.
 
-**Status:** M3, tensor-core GEMM and convolution benchmarked against
-cuBLAS, is done. ptxc tiles matrix products and convolutions onto tensor
-cores in f16, bf16, E4M3 and int8, with `ldmatrix`, `mma.sync`, multi-stage
-`cp.async` pipelines, swizzled shared memory and split-K, in PTX it emits
-itself.
-- f16 GEMMs with M, N and K at least 1024 run at 90% of cuBLAS's
-  throughput as a geometric mean (NN 89%, NT 89%, TN 91%), with
-  hand-picked tiles before any autotuning.
-- Every swept GEMM and convolution is checked at full size against an f64
-  reference. On tensor cores, every `mma` type at the sweep's kinds of
-  shape, made small enough to interpret, and all 23 of ResNet-50's
-  convolution layers match the loop interpreter bit for bit.
+**Status:** M4, ResNet-50 and BERT end to end, is done. ptxc compiles
+both models from ONNX in f32 and f16, stores convolution chains
+channels-last, plans every intermediate into one arena at compile time, and
+replays each model as one CUDA graph.
+- ResNet-50 in f16 scores 76.54% top-1 on 5,000 ImageNet validation
+  images, against PyTorch's 76.56%. It runs 1.06–1.55x as fast as PyTorch
+  eager and 2.0–3.5x as fast as ONNX Runtime with CUDA graphs.
+- BERT-base matches ONNX Runtime in f32 and PyTorch in f16, each within
+  its type's tolerance. At batch 1 it runs 1.01x (f32) and 1.37x (f16) as
+  fast as PyTorch eager.
+- Each target model's arena is as small as its live values allow, at a
+  batch of 8.
+- Channels-last makes ResNet-50's convolutions 2.75–2.89x faster than
+  NCHW, at 54–64% of cuDNN channels-last.
+- Products with B transposed caught up: int8 and E4M3 read it with
+  `ldmatrix` instead of a transposing kernel of their own
+  ([#176](https://github.com/willmccallion/ptxc/issues/176)), and f32
+  stages it without bank conflicts
+  ([#189](https://github.com/willmccallion/ptxc/issues/189)). int8 NT runs
+  at 98% of cuBLAS (from 25%), E4M3 NT at 77% (from 22%) and f32 NT at
+  55% (from 16%).
 - Where ptxc loses, the [results](#results) show it:
-  - ResNet-50's convolutions run at 26–32% of cuDNN. ptxc takes them NCHW,
-    as ONNX gives them; channels-last comes with M4's layout pass.
-  - int8 and E4M3 run at 22–25% of cuBLAS in NT, the layout its fast
-    kernels take, where ptxc builds the transposed operand with a kernel
-    of its own ([#176](https://github.com/willmccallion/ptxc/issues/176)).
-  - f32 on CUDA cores runs at 55–56% of cuBLAS in NN and TN, 16% with B
-    transposed ([#189](https://github.com/willmccallion/ptxc/issues/189)),
-    and least with few rows
-    ([#180](https://github.com/willmccallion/ptxc/issues/180)).
+  - ResNet-50 in f32 runs at 0.28–0.38x of PyTorch and ONNX Runtime. Its
+    products run on CUDA cores, whose tiles M5 tunes
+    ([#180](https://github.com/willmccallion/ptxc/issues/180),
+    [#244](https://github.com/willmccallion/ptxc/issues/244),
+    [#245](https://github.com/willmccallion/ptxc/issues/245),
+    [#246](https://github.com/willmccallion/ptxc/issues/246)).
+  - BERT-base at batches 8 and 32 runs at 0.65–0.84x of both baselines,
+    and at batch 1 at 0.85x of ONNX Runtime.
 - M2's correctness checks, from the ONNX node tests to fuzzing against ONNX
   Runtime, are described in [docs/TESTING.md](docs/TESTING.md).
 
