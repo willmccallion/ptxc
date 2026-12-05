@@ -40,7 +40,9 @@ impl Unroller {
                 let body = Box::new(self.stmt(body));
                 Stmt::For { var: *var, extent: *extent, kind: *kind, body }
             }
-            Stmt::If { condition, then } => self.guarded(*condition, then),
+            Stmt::If { condition, then, otherwise } => {
+                self.guarded(*condition, then, otherwise.as_deref())
+            }
             Stmt::Alloc { buffer, body } => {
                 Stmt::Alloc { buffer: *buffer, body: Box::new(self.stmt(body)) }
             }
@@ -102,10 +104,10 @@ impl Unroller {
         Stmt::Seq(copies)
     }
 
-    /// `then` under `condition`, both with the current values substituted:
-    /// `then` alone where the ranges show the condition always holds, and
-    /// nothing where they show it never does.
-    fn guarded(&mut self, condition: Condition, then: &Stmt) -> Stmt {
+    /// `then` under `condition`, and `otherwise` where it fails, all with
+    /// the current values substituted: one branch alone where the ranges
+    /// decide the condition.
+    fn guarded(&mut self, condition: Condition, then: &Stmt, otherwise: Option<&Stmt>) -> Stmt {
         let condition = self.condition(condition);
         let index = self.exprs.bounds(condition.index, &self.ranges);
         let bound = self.exprs.bounds(condition.bound, &self.ranges);
@@ -114,10 +116,13 @@ impl Unroller {
                 return self.stmt(then);
             }
             if index.min() >= bound.max() {
-                return Stmt::Seq(Vec::new());
+                return otherwise
+                    .map_or_else(|| Stmt::Seq(Vec::new()), |otherwise| self.stmt(otherwise));
             }
         }
-        Stmt::If { condition, then: Box::new(self.stmt(then)) }
+        let then = Box::new(self.stmt(then));
+        let otherwise = otherwise.map(|otherwise| Box::new(self.stmt(otherwise)));
+        Stmt::If { condition, then, otherwise }
     }
 
     /// `condition` with the current values substituted in both sides.
@@ -178,14 +183,14 @@ impl Unroller {
 #[cfg(test)]
 mod tests {
     use super::unrolled;
-    use crate::compute::TensorName;
+    use crate::compute::{Scalar, TensorName};
     use crate::expr::Expr;
     use crate::stmt::{
         Buffer, ForKind, FragmentShape, FragmentTile, KernelVar, MemScope, Stmt, TileAccess,
         TileOrder,
     };
     use crate::test_kernels::warp_kernel;
-    use ptxc_core::{DType, Dim, ElementCount};
+    use ptxc_core::{DType, Dim, ElementCount, Idx};
 
     #[test]
     fn an_unrolled_loop_puts_each_copy_of_a_tile_load_at_its_own_origin_and_tile() {
@@ -223,5 +228,44 @@ mod tests {
             })
             .collect();
         assert_eq!(places, [[Expr::Const(0); 2], [Expr::Const(256), Expr::Const(1)]]);
+    }
+
+    #[test]
+    fn an_unrolled_condition_keeps_the_branch_each_copy_takes() {
+        let mut kernel = crate::test_kernels::kernel();
+        let step = kernel.vars.push(KernelVar::Loop(crate::compute::VarName::new("step")));
+        let (index, one) = (kernel.exprs.var(step), kernel.exprs.constant(1));
+        let store = |value: f32| Stmt::Store {
+            buffer: crate::stmt::BufferId::new(1),
+            index,
+            value: crate::stmt::ValueExpr::Const(Scalar::f32(value)),
+        };
+        kernel.body = Stmt::For {
+            var: step,
+            extent: Dim::new(2),
+            kind: ForKind::Unrolled,
+            body: Box::new(Stmt::If {
+                condition: crate::stmt::Condition { index, bound: one },
+                then: Box::new(store(1.0)),
+                otherwise: Some(Box::new(store(2.0))),
+            }),
+        };
+
+        let expanded = unrolled(&kernel);
+
+        let Stmt::Seq(copies) = expanded.body() else { panic!("{:?}", expanded.body()) };
+        let stored: Vec<(Expr, Scalar)> = copies
+            .iter()
+            .map(|copy| match copy {
+                Stmt::Store { index, value: crate::stmt::ValueExpr::Const(value), .. } => {
+                    (expanded.exprs().get(*index), *value)
+                }
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            stored,
+            [(Expr::Const(0), Scalar::f32(1.0)), (Expr::Const(1), Scalar::f32(2.0))]
+        );
     }
 }

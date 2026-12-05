@@ -54,12 +54,15 @@ pub enum Stmt {
         /// The body.
         body: Box<Self>,
     },
-    /// `then` where `condition` holds.
+    /// `then` where `condition` holds, and `otherwise`, if any, where it
+    /// does not, as TVM's `IfThenElse`.
     If {
         /// The condition.
         condition: Condition,
         /// The statement it guards.
         then: Box<Self>,
+        /// The statement run where the condition fails.
+        otherwise: Option<Box<Self>>,
     },
     /// `buffer`, a shared or local buffer, for the extent of `body`.
     Alloc {
@@ -176,10 +179,12 @@ impl Stmt {
         match self {
             Self::Seq(statements) => statements.iter().any(Self::has_mma),
             Self::For { body, .. }
-            | Self::If { then: body, .. }
             | Self::Alloc { body, .. }
             | Self::LoadIndex { body, .. }
             | Self::FragmentEach { body, .. } => body.has_mma(),
+            Self::If { then, otherwise, .. } => {
+                then.has_mma() || otherwise.as_ref().is_some_and(|otherwise| otherwise.has_mma())
+            }
             Self::Mma { .. } => true,
             Self::Store { .. }
             | Self::Barrier
@@ -195,8 +200,10 @@ impl Stmt {
     pub(crate) fn reads(&self, buffer: BufferId) -> bool {
         match self {
             Self::Seq(statements) => statements.iter().any(|statement| statement.reads(buffer)),
-            Self::For { body, .. } | Self::If { then: body, .. } | Self::Alloc { body, .. } => {
-                body.reads(buffer)
+            Self::For { body, .. } | Self::Alloc { body, .. } => body.reads(buffer),
+            Self::If { then, otherwise, .. } => {
+                then.reads(buffer)
+                    || otherwise.as_ref().is_some_and(|otherwise| otherwise.reads(buffer))
             }
             Self::LoadIndex { buffer: read, body, .. } => *read == buffer || body.reads(buffer),
             Self::Store { value, .. } => value.reads(buffer),
@@ -310,6 +317,12 @@ mod tests {
                 Stmt::If {
                     condition: Condition { index, bound: index },
                     then: Box::new(body.clone()),
+                    otherwise: None,
+                },
+                Stmt::If {
+                    condition: Condition { index, bound: index },
+                    then: Box::new(Stmt::Barrier),
+                    otherwise: Some(Box::new(body.clone())),
                 },
                 Stmt::Alloc { buffer: BufferId::new(3), body: Box::new(body.clone()) },
                 Stmt::LoadIndex {
@@ -348,6 +361,12 @@ mod tests {
                 Stmt::If {
                     condition: Condition { index, bound: index },
                     then: Box::new(body.clone()),
+                    otherwise: None,
+                },
+                Stmt::If {
+                    condition: Condition { index, bound: index },
+                    then: Box::new(Stmt::Barrier),
+                    otherwise: Some(Box::new(body.clone())),
                 },
                 Stmt::Alloc { buffer: BufferId::new(3), body: Box::new(body) },
             ]

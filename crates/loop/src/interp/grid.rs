@@ -9,7 +9,7 @@ use super::value::{Value, wrap};
 use super::warp::warp_of;
 use crate::expr::{ExprId, VarId};
 use crate::schedule::ThreadAxis;
-use crate::stmt::{BufferId, KernelVar, LoweredKernel, MemScope, Stmt, ValueExpr};
+use crate::stmt::{BufferId, Condition, KernelVar, LoweredKernel, MemScope, Stmt, ValueExpr};
 use std::collections::{BTreeSet, HashMap};
 
 /// One thread's variables and local buffers.
@@ -100,6 +100,23 @@ fn unflatten(flat: usize, dims: [usize; 3]) -> [usize; 3] {
 
 impl Block<'_, '_> {
     /// Runs `stmt` on the `active` threads, statement by statement.
+    /// `active`'s threads for which `condition` holds, and the rest.
+    fn split_on(
+        &self,
+        condition: Condition,
+        active: &[usize],
+    ) -> Result<(Vec<usize>, Vec<usize>), RunError> {
+        let (mut taken, mut failed) = (Vec::new(), Vec::new());
+        for &thread in active {
+            if self.index(condition.index, thread)? < self.index(condition.bound, thread)? {
+                taken.push(thread);
+            } else {
+                failed.push(thread);
+            }
+        }
+        Ok((taken, failed))
+    }
+
     pub(super) fn exec(&mut self, stmt: &Stmt, active: &[usize]) -> Result<(), RunError> {
         match stmt {
             Stmt::Seq(stmts) => stmts.iter().try_for_each(|stmt| self.exec(stmt, active)),
@@ -114,14 +131,10 @@ impl Block<'_, '_> {
                 }
                 Ok(())
             }
-            Stmt::If { condition, then } => {
-                let mut taken = Vec::new();
-                for &thread in active {
-                    if self.index(condition.index, thread)? < self.index(condition.bound, thread)? {
-                        taken.push(thread);
-                    }
-                }
-                self.exec(then, &taken)
+            Stmt::If { condition, then, otherwise } => {
+                let (taken, failed) = self.split_on(*condition, active)?;
+                self.exec(then, &taken)?;
+                otherwise.as_ref().map_or(Ok(()), |otherwise| self.exec(otherwise, &failed))
             }
             Stmt::Alloc { buffer, body } => self.alloc(*buffer, body, active),
             Stmt::LoadIndex { var, buffer, index, body } => {

@@ -50,10 +50,47 @@ fn a_barrier_under_a_thread_dependent_condition_is_rejected() {
     let body = Stmt::If {
         condition: Condition { index: thread, bound: one },
         then: Box::new(Stmt::Barrier),
+        otherwise: None,
     };
 
     assert_eq!(verify(&with_body(&base, body)), Err(VerifyError::DivergentBarrier));
     assert_eq!(verify(&with_body(&base, Stmt::Barrier)), Ok(()));
+}
+
+#[test]
+fn a_barrier_where_a_thread_dependent_condition_fails_is_rejected() {
+    let mut base = kernel();
+    let thread = thread_var(&base);
+    let one = base.exprs.constant(1);
+    let body = Stmt::If {
+        condition: Condition { index: thread, bound: one },
+        then: Box::new(Stmt::Seq(Vec::new())),
+        otherwise: Some(Box::new(Stmt::Barrier)),
+    };
+
+    assert_eq!(verify(&with_body(&base, body)), Err(VerifyError::DivergentBarrier));
+}
+
+#[test]
+fn a_condition_tightens_no_range_where_it_fails() {
+    let mut base = kernel();
+    let shared = scratch(&mut base, MemScope::Shared { swizzle: None }, DType::F32, 4);
+    let thread = thread_var(&base);
+    let (two, four) = (base.exprs.constant(2), base.exprs.constant(4));
+    let partner = base.exprs.add(thread, two);
+    let store = Stmt::Store { buffer: shared, index: partner, value: float(0.0) };
+    let branches = |then: Stmt, otherwise: Stmt| Stmt::If {
+        condition: Condition { index: partner, bound: four },
+        then: Box::new(then),
+        otherwise: Some(Box::new(otherwise)),
+    };
+    let alloc = |body| with_body(&base, Stmt::Alloc { buffer: shared, body: Box::new(body) });
+
+    assert_eq!(verify(&alloc(branches(store.clone(), Stmt::Seq(Vec::new())))), Ok(()));
+    assert_eq!(
+        verify(&alloc(branches(Stmt::Seq(Vec::new()), store))),
+        Err(VerifyError::OutOfBounds(TensorName::new("scratch")))
+    );
 }
 
 #[test]
@@ -112,6 +149,7 @@ fn a_condition_on_a_variable_tightens_its_range() {
     let guarded = |index, bound| Stmt::If {
         condition: Condition { index, bound },
         then: Box::new(Stmt::Store { buffer: shared, index: partner, value: float(0.0) }),
+        otherwise: None,
     };
     let alloc = |body| with_body(&base, Stmt::Alloc { buffer: shared, body: Box::new(body) });
 
@@ -144,7 +182,7 @@ fn a_condition_on_an_expression_bounds_larger_indices_built_on_it() {
     let mut guarded = |bound| {
         let bound = base.exprs.constant(bound);
         let condition = Condition { index: scaled, bound };
-        let body = Stmt::If { condition, then: Box::new(copy.clone()) };
+        let body = Stmt::If { condition, then: Box::new(copy.clone()), otherwise: None };
         with_body(&base, Stmt::Alloc { buffer: shared, body: Box::new(body) })
     };
 
@@ -218,8 +256,11 @@ fn a_barrier_under_a_condition_on_a_loop_is_allowed() {
     let mut base = kernel();
     let looped = base.vars.push(KernelVar::Loop(VarName::new("l")));
     let (var, two) = (base.exprs.var(looped), base.exprs.constant(2));
-    let guarded =
-        Stmt::If { condition: Condition { index: var, bound: two }, then: Box::new(Stmt::Barrier) };
+    let guarded = Stmt::If {
+        condition: Condition { index: var, bound: two },
+        then: Box::new(Stmt::Barrier),
+        otherwise: None,
+    };
     let body = Stmt::For {
         var: looped,
         extent: Dim::new(4),
@@ -241,6 +282,7 @@ fn a_condition_on_a_bare_variable_tightens_its_range() {
     let guarded = Stmt::If {
         condition: Condition { index: thread, bound: two },
         then: Box::new(store.clone()),
+        otherwise: None,
     };
     let alloc = |body| with_body(&base, Stmt::Alloc { buffer: shared, body: Box::new(body) });
 
@@ -265,6 +307,7 @@ fn a_condition_on_a_whole_index_caps_an_access_at_that_same_index() {
         body: Box::new(Stmt::If {
             condition: Condition { index: sum, bound: three },
             then: Box::new(Stmt::Store { buffer: shared, index, value: float(0.0) }),
+            otherwise: None,
         }),
     };
     let alloc = |body| with_body(&base, Stmt::Alloc { buffer: shared, body: Box::new(body) });

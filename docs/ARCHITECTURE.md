@@ -404,7 +404,7 @@ pub struct LoweredKernel {
 pub enum Stmt {
     Seq(Vec<Stmt>),
     For { var: VarId, extent: Dim, kind: ForKind, body: Box<Stmt> },     // Serial, Unrolled, Vectorized
-    If { condition: Condition, then: Box<Stmt> },                       // index < bound
+    If { condition: Condition, then: Box<Stmt>, otherwise: Option<Box<Stmt>> }, // index < bound
     Alloc { buffer: BufferId, body: Box<Stmt> },                        // shared or local
     LoadIndex { var: VarId, buffer: BufferId, index: ExprId, body: Box<Stmt> },
     Store { buffer: BufferId, index: ExprId, value: ValueExpr },

@@ -70,10 +70,15 @@ fn collect_mmas(stmt: &Stmt, mmas: &mut Vec<(MmaInstruction, [FragmentTile; 3])>
     match stmt {
         Stmt::Seq(stmts) => stmts.iter().for_each(|stmt| collect_mmas(stmt, mmas)),
         Stmt::For { body, .. }
-        | Stmt::If { then: body, .. }
         | Stmt::Alloc { body, .. }
         | Stmt::LoadIndex { body, .. }
         | Stmt::FragmentEach { body, .. } => collect_mmas(body, mmas),
+        Stmt::If { then, otherwise, .. } => {
+            collect_mmas(then, mmas);
+            if let Some(otherwise) = otherwise {
+                collect_mmas(otherwise, mmas);
+            }
+        }
         Stmt::Mma { instruction, a, b, accumulator } => {
             mmas.push((*instruction, [*a, *b, *accumulator]));
         }

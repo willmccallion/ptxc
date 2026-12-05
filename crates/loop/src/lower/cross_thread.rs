@@ -60,6 +60,7 @@ impl Lowerer<'_> {
         steps.push(Stmt::If {
             condition: Condition { index: lane, bound: first_lane },
             then: Box::new(store),
+            otherwise: None,
         });
         if !outer.is_empty() {
             steps.push(Stmt::Barrier);
@@ -226,8 +227,10 @@ impl Lowerer<'_> {
         let inner = Stmt::If {
             condition: Condition { index: reach, bound: lanes },
             then: Box::new(combine_step),
+            otherwise: None,
         };
-        Stmt::If { condition: Condition { index: step.lane, bound: half }, then: Box::new(inner) }
+        let condition = Condition { index: step.lane, bound: half };
+        Stmt::If { condition, then: Box::new(inner), otherwise: None }
     }
 }
 

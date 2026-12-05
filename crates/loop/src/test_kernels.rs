@@ -179,6 +179,7 @@ fn warp_copy(kernel: &mut LoweredKernel, from: BufferId, to: BufferId, size: u64
         body: Box::new(Stmt::If {
             condition: Condition { index: element, bound },
             then: Box::new(copy),
+            otherwise: None,
         }),
     }
 }

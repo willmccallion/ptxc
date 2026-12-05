@@ -46,7 +46,9 @@ impl Selector<'_> {
                 Ok(())
             }
             Stmt::For { var, extent, body, .. } => self.for_loop(*var, *extent, body),
-            Stmt::If { condition, then } => self.guarded(*condition, then),
+            Stmt::If { condition, then, otherwise } => {
+                self.guarded(*condition, then, otherwise.as_deref())
+            }
             Stmt::Alloc { buffer, body } => {
                 self.declare(*buffer)?;
                 self.statement(body)
@@ -93,7 +95,12 @@ impl Selector<'_> {
     }
 
     /// `then`, skipped where `condition` fails.
-    fn guarded(&mut self, condition: Condition, then: &Stmt) -> Result<(), CodegenError> {
+    fn guarded(
+        &mut self,
+        condition: Condition,
+        then: &Stmt,
+        otherwise: Option<&Stmt>,
+    ) -> Result<(), CodegenError> {
         let index = self.index(condition.index)?;
         let bound = self.index_operand(condition.bound)?;
         let outside =
@@ -102,7 +109,16 @@ impl Selector<'_> {
         self.builder.branch(skip, Some((outside, true)));
         let outer = self.known.clone();
         self.statement(then)?;
-        self.builder.place(skip);
+        self.known.leave(outer.clone());
+        if let Some(otherwise) = otherwise {
+            let end = self.builder.label();
+            self.builder.branch(end, None);
+            self.builder.place(skip);
+            self.statement(otherwise)?;
+            self.builder.place(end);
+        } else {
+            self.builder.place(skip);
+        }
         self.known.leave(outer);
         Ok(())
     }

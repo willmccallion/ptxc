@@ -5,7 +5,9 @@ use super::cast::cast_name;
 use super::index::write_index;
 use crate::compute::UnaryOp;
 use crate::expr::{ExprId, VarId};
-use crate::stmt::{Access, BufferId, ForKind, KernelVar, LoweredKernel, MemScope, Stmt, ValueExpr};
+use crate::stmt::{
+    Access, BufferId, Condition, ForKind, KernelVar, LoweredKernel, MemScope, Stmt, ValueExpr,
+};
 use std::fmt::Write;
 
 /// The text of `kernel`:
@@ -89,14 +91,8 @@ impl KernelPrinter<'_> {
                     writeln!(out, "{pad}for %{} in {}{kind} {{", self.name(*var), extent.get());
                 self.close(out, body, depth);
             }
-            Stmt::If { condition, then } => {
-                out.push_str(&pad);
-                out.push_str("if ");
-                self.index(out, condition.index);
-                out.push_str(" < ");
-                self.index(out, condition.bound);
-                out.push_str(" {\n");
-                self.close(out, then, depth);
+            Stmt::If { condition, then, otherwise } => {
+                self.write_if(out, *condition, (then, otherwise.as_deref()), depth);
             }
             Stmt::Alloc { buffer, body } => {
                 let (typed, scope) = (self.buffer_type(*buffer), self.scope(*buffer));
@@ -160,6 +156,30 @@ impl KernelPrinter<'_> {
     }
 
     /// Writes `body` one level in, then the closing brace.
+    /// `if index < bound { then } else { otherwise }`, the `else` only where
+    /// there is an `otherwise`.
+    fn write_if(
+        &self,
+        out: &mut String,
+        condition: Condition,
+        (then, otherwise): (&Stmt, Option<&Stmt>),
+        depth: usize,
+    ) {
+        let pad = "  ".repeat(depth);
+        out.push_str(&pad);
+        out.push_str("if ");
+        self.index(out, condition.index);
+        out.push_str(" < ");
+        self.index(out, condition.bound);
+        out.push_str(" {\n");
+        self.write_stmt(out, then, depth + 1);
+        if let Some(otherwise) = otherwise {
+            let _infallible = writeln!(out, "{pad}}} else {{");
+            self.write_stmt(out, otherwise, depth + 1);
+        }
+        let _infallible = writeln!(out, "{pad}}}");
+    }
+
     pub(super) fn close(&self, out: &mut String, body: &Stmt, depth: usize) {
         self.write_stmt(out, body, depth + 1);
         let _infallible = writeln!(out, "{}}}", "  ".repeat(depth));
