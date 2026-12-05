@@ -75,8 +75,12 @@ impl Computed<'_> {
     fn statement(&mut self, stmt: &Stmt) {
         match stmt {
             Stmt::Seq(stmts) => stmts.iter().for_each(|stmt| self.statement(stmt)),
-            Stmt::For { body, .. } | Stmt::If { then: body, .. } | Stmt::Alloc { body, .. } => {
-                self.statement(body);
+            Stmt::For { body, .. } | Stmt::Alloc { body, .. } => self.statement(body),
+            Stmt::If { then, otherwise, .. } => {
+                self.statement(then);
+                if let Some(otherwise) = otherwise {
+                    self.statement(otherwise);
+                }
             }
             Stmt::LoadIndex { buffer, index, body, .. } => {
                 self.access(*buffer, *index);

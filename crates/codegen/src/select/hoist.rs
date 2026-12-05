@@ -44,7 +44,13 @@ fn bound_vars(stmt: &Stmt, bound: &mut HashSet<VarId>) {
             bound.extend([*row, *column]);
             bound_vars(body, bound);
         }
-        Stmt::If { then: body, .. } | Stmt::Alloc { body, .. } => bound_vars(body, bound),
+        Stmt::If { then, otherwise, .. } => {
+            bound_vars(then, bound);
+            if let Some(otherwise) = otherwise {
+                bound_vars(otherwise, bound);
+            }
+        }
+        Stmt::Alloc { body, .. } => bound_vars(body, bound),
         Stmt::Store { .. }
         | Stmt::Barrier
         | Stmt::AsyncCopy { .. }
@@ -61,9 +67,12 @@ fn statement_roots(stmt: &Stmt, roots: &mut Vec<ExprId>) {
     match stmt {
         Stmt::Seq(stmts) => stmts.iter().for_each(|stmt| statement_roots(stmt, roots)),
         Stmt::For { body, .. } | Stmt::Alloc { body, .. } => statement_roots(body, roots),
-        Stmt::If { condition, then } => {
+        Stmt::If { condition, then, otherwise } => {
             roots.extend([condition.index, condition.bound]);
             statement_roots(then, roots);
+            if let Some(otherwise) = otherwise {
+                statement_roots(otherwise, roots);
+            }
         }
         Stmt::LoadIndex { index, body, .. } => {
             roots.push(*index);

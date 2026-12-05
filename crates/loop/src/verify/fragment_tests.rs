@@ -153,7 +153,11 @@ fn every_lane_of_a_warp_reaches_a_fragment_statement() {
         let fill = Stmt::FragmentFill { fragment: product.c, value: Scalar::zero(DType::F32) };
         let lane = product.kernel.exprs.var(crate::expr::VarId::new(0));
         let half = product.kernel.exprs.constant(16);
-        Stmt::If { condition: Condition { index: lane, bound: half }, then: Box::new(fill) }
+        Stmt::If {
+            condition: Condition { index: lane, bound: half },
+            then: Box::new(fill),
+            otherwise: None,
+        }
     });
     let mut partial = product();
     partial.kernel.launch.block[0] = ThreadsPerBlock::new(48);

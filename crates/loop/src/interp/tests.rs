@@ -155,6 +155,31 @@ fn a_thread_rereading_its_own_shared_element_does_not_race() {
 }
 
 #[test]
+fn threads_a_condition_fails_for_run_its_otherwise_branch() {
+    let mut base = kernel();
+    let lane = thread(&mut base);
+    let (two, four) = (base.exprs.constant(2), base.exprs.constant(4));
+    let upper = base.exprs.add(lane, four);
+    let store_both = |value: f64| {
+        Stmt::Seq(
+            [lane, upper]
+                .map(|index| Stmt::Store { buffer: BufferId::new(Y), index, value: float(value) })
+                .into(),
+        )
+    };
+    let body = Stmt::If {
+        condition: crate::stmt::Condition { index: lane, bound: two },
+        then: Box::new(store_both(1.0)),
+        otherwise: Some(Box::new(store_both(2.0))),
+    };
+
+    let outputs = run(&with_body(&base, body), &[input()]).unwrap();
+
+    let TensorData::F32(values) = outputs[0].data() else { panic!() };
+    assert_eq!(values, &[1.0, 1.0, 2.0, 2.0, 1.0, 1.0, 2.0, 2.0]);
+}
+
+#[test]
 fn a_read_by_one_thread_then_a_write_by_another_races() {
     let mut base = kernel();
     let tile = shared(&mut base, 4);
@@ -163,6 +188,7 @@ fn a_read_by_one_thread_then_a_write_by_another_races() {
     let only_lane_one = |stmt| Stmt::If {
         condition: crate::stmt::Condition { index: lane, bound: one },
         then: Box::new(stmt),
+        otherwise: None,
     };
     let body = Stmt::Alloc {
         buffer: tile,

@@ -367,7 +367,8 @@ impl<'s> Lowerer<'s> {
         let guards: Vec<Guard> = guards.into_iter().copied().collect();
         guards.iter().rev().fold(body, |body, guard| {
             let bound = self.extent(guard.extent);
-            Stmt::If { condition: Condition { index: guard.index, bound }, then: Box::new(body) }
+            let condition = Condition { index: guard.index, bound };
+            Stmt::If { condition, then: Box::new(body), otherwise: None }
         })
     }
 

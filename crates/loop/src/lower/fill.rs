@@ -302,7 +302,9 @@ impl Lowerer<'_> {
 
 /// `body` inside an `If` for each of `conditions`, the first innermost.
 fn guarded_by(conditions: Vec<Condition>, body: Stmt) -> Stmt {
-    conditions
-        .into_iter()
-        .fold(body, |then, condition| Stmt::If { condition, then: Box::new(then) })
+    conditions.into_iter().fold(body, |then, condition| Stmt::If {
+        condition,
+        then: Box::new(then),
+        otherwise: None,
+    })
 }

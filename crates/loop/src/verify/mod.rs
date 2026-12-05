@@ -65,14 +65,16 @@ impl Scope<'_> {
                 }
                 inner.stmt(body)
             }
-            Stmt::If { condition, then } => {
+            Stmt::If { condition, then, otherwise } => {
                 self.index(condition.index)?;
                 self.index(condition.bound)?;
                 let mut inner = self.clone();
                 inner.divergent |= self.depends_on_thread(condition.index)
                     || self.depends_on_thread(condition.bound);
+                let mut failed = inner.clone();
                 inner.facts.refine(self.kernel.exprs(), *condition);
-                inner.stmt(then)
+                inner.stmt(then)?;
+                otherwise.as_ref().map_or(Ok(()), |otherwise| failed.stmt(otherwise))
             }
             Stmt::Alloc { buffer, body } => self.alloc(*buffer, body),
             Stmt::LoadIndex { var, buffer, index, body } => {
