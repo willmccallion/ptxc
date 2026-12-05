@@ -2425,3 +2425,52 @@ the old one.
   own copies rather than overlapping them, once per product.
 - **Supersedes:** D95's per-step check, where the guard fails only in the
   loop's last iteration.
+
+## D97. A thread's operands are copied into registers by `cache_local`
+
+- **Context:** the CUDA-core product kernel reads each multiply-add's
+  operands from shared memory one 4-byte element at a time: 64
+  `ld.shared.f32` a step, and B's reads conflict 2 ways in every layout
+  (#246). CUTLASS's SIMT warp iterators load a thread's fragment of both
+  operands once per element of the depth, with 16-byte loads.
+- **Options:**
+  - merge adjacent scalar loads into vector loads in code generation, as
+    LLVM's load-store vectorizer does: general, but code generation would
+    have to find runs across the unrolled step and prove them adjacent,
+    aligned and unwritten in between;
+  - a scheduling primitive staging a thread's part of a shared tile in a
+    local array, as TVM's `cache_read` to `"local"` with `compute_at`
+    does, filled by a vectorized loop that code generation selects as one
+    vector load, as it already selects a fill's copies.
+- **Choice:** the second.
+  - `Primitive::CacheLocal { tensor, at }` holds the elements of a staged
+    input's tile that each iteration of `at`, a loop each thread runs in
+    turn inside the tile's loop, reads: a box over the tile's coordinates
+    spanning the loops inside `at` that no axis binds.
+  - Lowering copies the box from the tile at the start of each iteration:
+    an unrolled loop per coordinate, the innermost split into runs of 16
+    or 8 bytes, each a vectorized loop, where the run divides the box's
+    row and the tile's and starts aligned; else one element at a time.
+    The input's loads read the array.
+  - Code generation selects a vectorized copy from a global or shared run
+    into a local array as one vector load into the array's registers, and
+    counts the array's run as constant-indexed, so D62 keeps it in
+    registers.
+  - The CUDA-core rule holds both operands every 4 elements of the depth:
+    a thread's 4 rows or columns over 4 of the depth, 16 floats, read with
+    16-byte loads along whichever the tile holds adjacent. Every read then
+    takes the fewest wavefronts a 16-byte load can, in NN, NT and TN.
+    Holding them at each element instead reads `a`, stored depth innermost
+    in NN and NT, a row apart; staging it depth by rows, as #189 stages a
+    transposed `b`, turns its fill's 16-byte copies into 4-byte ones, and
+    that made NN 5 to 7% slower and NT up to 15%.
+- **Result:** on an RTX 4060 Ti at 2295 MHz, over f32 squares of 1000 to
+  4096 and BERT's 1024 by 3072 by 768, NN ran 0 to 2% slower, NT 0 to 1%
+  slower, and TN from 2% slower to 4% faster. With 16 multiply-adds a
+  thread per pair of operand loads, the 64 by 64 tile is not bound by its
+  shared-memory reads; a thread tile of 8 by 8, as CUTLASS's SIMT kernels
+  use, does twice the work per load, and needs fragments loaded so.
+- **Reason:** the decision what to hold and where is the schedule's, as
+  TVM's and CUTLASS's are, and the search can tune it; code generation
+  needs only the vector copy it already makes, into registers.
+

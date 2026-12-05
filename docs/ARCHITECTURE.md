@@ -341,6 +341,7 @@ pub enum Primitive {                                    // compute-at and layout
     Bind { loop_: LoopId, axis: ThreadAxis },          // blockIdx/threadIdx.{x,y,z}; never an empty loop
     Unroll { loop_: LoopId }, Vectorize { loop_: LoopId },
     CacheRead { tensor: TensorParamId, at: LoopId },   // the input's tile in shared memory, filled at `at`
+    CacheLocal { tensor: TensorParamId, at: LoopId },  // a thread's part of that tile in registers (D97)
     Tensorize { m: LoopId, n: LoopId, k: LoopId, instruction: MmaInstruction }, // one mma per warp
     Pipeline { loop_: LoopId, stages: StageCount },     // the tiles staged at `loop_` filled `stages - 1` ahead
     Swizzle { tensor: TensorParamId, swizzle: Swizzle }, // the staged tile's bytes XOR-permuted
@@ -368,6 +369,14 @@ does not grow affinely, with non-negative coefficients, over those loops.
 MetaSchedule's `ReIndex` does: one coordinate per group of axes, fused
 row-major, so a convolution's input stages as the matrix of an implicit
 GEMM (D70).
+
+`CacheLocal` holds the elements of a staged input's tile that a thread
+reads in one iteration of `at`, a loop inside the tile's, in a local
+array, as TVM's `cache_read` to `"local"` with `compute_at` does: a box
+over the tile's coordinates spanning the loops inside `at` that no axis
+binds. Each iteration first copies the box from the shared tile, its rows
+in runs of 16 or 8 aligned bytes as vectorized loops where they allow, and
+the input's loads read the array (D97).
 
 `rfactor` splits a definition's reduction over one axis into equal
 slices, as TVM's `rfactor` does, into two definitions (D75). The partial
@@ -629,7 +638,9 @@ and the GPU tests check them.
   to which is at a constant index once unrolled, is held in registers by
   codegen itself, as LLVM's SROA does for NVVM: one 32-bit register per 4
   bytes, a narrower element shifted and masked out of its word, and merged
-  in. Other local arrays are `.local` arrays (D62).
+  in. Other local arrays are `.local` arrays (D62). A vectorized copy into
+  such an array, from a global or shared run, loads one vector into its
+  registers (D97).
 - Instruction selection uses the target's `PtxIsaVersion` and `SmVersion`
   to choose instructions:
   - `cp.async` requires sm_80 or later;
