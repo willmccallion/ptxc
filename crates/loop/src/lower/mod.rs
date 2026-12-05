@@ -6,6 +6,7 @@ mod context;
 mod cross_thread;
 mod elementwise;
 mod fill;
+mod guards;
 mod padding;
 mod pipeline;
 mod reduction;

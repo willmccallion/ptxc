@@ -424,7 +424,13 @@ pub enum Stmt {
 those indices and guards into `If`s. A reduction's update that reads only
 staged tiles runs under its reduction loops' guards alone: its tiles hold
 the overhang, and the store's spatial guards discard what it sums there,
-as CUTLASS predicates only a tile's global loads and stores (D76). A
+as CUTLASS predicates only a tile's global loads and stores (D76). Each
+of the update's guards sits just inside the innermost loop it reads, and
+inside every loop that fills a tile. A guard on a split's inner loops is
+checked once more, inside the outermost loop it reads, at their last
+iterations: where it holds there, those loops run unguarded, as TVM's
+`LoopPartition` gives a loop's full iterations a body with no condition
+(D95). A
 reduction keeps an accumulator per spatial point inside its first
 reduction loop, as TVM's `decompose_reduction` does, and an f32 sum of a
 product accumulates through a fused multiply-add (D57). A reduction bound

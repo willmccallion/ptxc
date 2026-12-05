@@ -43,8 +43,7 @@ impl Lowerer<'_> {
         let init = self.wrap_loops(&inner_spatial, init);
         let update = self.update(reduction, &accumulator);
         let guards = self.update_guards(&update);
-        let update = self.wrap_guards(&guards, update);
-        let update = self.wrap_loops(inner, update);
+        let update = self.wrap_guarded_loops(inner, &guards, &update);
         let write_back = self.write_back(&accumulator);
         let write_back = self.wrap_loops(&inner_spatial, write_back);
         let body = Self::allocate(&accumulator, Stmt::Seq(vec![init, update, write_back]));

@@ -17,9 +17,15 @@ kernel matmul(%a: i32[2590] read, %b: i32[3150] read, %out: i32[1665] write)
           async commit
           async wait 0
           barrier
-          for %k.1 in 16 {
-            if %k.1 + %k.0 * 16 < 70 {
+          if %k.0 * 16 + 15 < 70 {
+            for %k.1 in 16 {
               %acc[0] = add(%acc[0], mul(%a_tile[%i.1 * 16 + %k.1], %b_tile[%j.1 + %k.1 * 8]))
+            }
+          } else {
+            for %k.1 in 16 {
+              if %k.1 + %k.0 * 16 < 70 {
+                %acc[0] = add(%acc[0], mul(%a_tile[%i.1 * 16 + %k.1], %b_tile[%j.1 + %k.1 * 8]))
+              }
             }
           }
         }

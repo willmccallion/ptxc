@@ -2348,3 +2348,42 @@ the old one.
   search can weigh it later.
 - **Supersedes:** D82's rule that a product takes every transpose into its
   reads.
+
+## D95. A reduction's guard is checked once, outside the loops it does not read
+
+- **Context:** D76 left a reduction's guard on its update, and lowering put
+  every guard innermost. In the SIMT tile that is around each of a step's
+  128 multiply-adds, inside the thread's unrolled rows and columns. An f32
+  product whose depth is not a multiple of the tile's 8 ran about 4 times
+  slower than the next whole depth (#244).
+- **Options:**
+  - hoist each guard to just inside the innermost loop it reads, one check
+    per row of the step;
+  - also unswitch it: check once per step, at the last iteration of the
+    loops inside, and run a step the guard holds throughout with no
+    guard, as TVM's `LoopPartition` gives a loop's full iterations a body
+    with no condition;
+  - peel the partial step out of the pipelined loop, or take the remainder
+    first as CUTLASS's mainloop does, so the loop checks no depth at all.
+- **Choice:** the first two.
+  - A guard sits just inside the innermost loop it reads, and inside every
+    loop that fills a tile, whose barriers the whole block reaches.
+  - A guard on loops inside the outermost one it reads is checked once
+    more there, at their last iterations, where that is their largest
+    value: each enters its index alone, with a positive coefficient. Where
+    it holds, the loops run without it; elsewhere, hoisted.
+  - Loop IR's `If` takes an `otherwise` branch for the second body, as
+    TVM's `IfThenElse` does.
+- **Result:** on an RTX 4060 Ti at 2295 MHz, f32 1000 by 1000 by 1004 NN
+  fell from 1063 µs to 322, and 3000 by 3000 by 3004 from 25.1 ms to
+  6.99, against 271 µs and 6.61 ms at depths of 1000 and 3000. Hoisting
+  alone reached 359 µs and 8.53 ms. Products whose depth the tile divides
+  are unchanged.
+- **Reason:** the guarded rows share their operand loads again, and a
+  whole step runs the same instructions as a product with no partial
+  step. What remains is the pipelined loop's: every fill bounds-checks
+  the depth, and the branches cost ptxas's tighter loop, 227 instructions
+  a step against 188. The third option removes both, at the cost of
+  restructuring pipeline lowering, and is left for #251.
+- **Supersedes:** D76's placement of the update's guards around the update
+  itself.

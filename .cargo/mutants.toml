@@ -106,4 +106,7 @@ exclude_re = [
     "replace > with >= in bypassed",
     # The input removed is one nothing reads, so no operand equals it.
     "replace > with >= in without_input",
+    # An affine sum keeps only nonzero coefficients, so `> 0` and `>= 0`
+    # admit the same terms.
+    "replace > with >= in largest_at",
 ]
