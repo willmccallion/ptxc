@@ -2387,3 +2387,41 @@ the old one.
   restructuring pipeline lowering, and is left for #251.
 - **Supersedes:** D76's placement of the update's guards around the update
   itself.
+
+## D96. A loop whose guard fails only in its last iteration runs that one apart
+
+- **Context:** D95 checks a split depth's guard once a step and runs a
+  whole step unguarded, but a product whose depth leaves a partial last
+  step still trailed the next whole depth by up to 19%. In the pipelined
+  SIMT loop every refill bounds-checked the depth, since one refill fills
+  the partial step, and the step's branch cost ptxas's tighter loop: 227
+  instructions an iteration against 188 (#251).
+- **Options:**
+  - peel the last iteration out of the loop, as TVM's `LoopPartition`
+    splits off the iterations a condition fails in;
+  - take the remainder first, as CUTLASS's mainloop does: the first tile
+    holds the partial step and every later tile is whole. Its overhang
+    falls below the depth's start, which needs guards on lower bounds
+    that loop IR's guards do not have.
+- **Choice:** the first.
+  - Where the guard D95 checks once fails only in the last iteration of
+    the outermost loop it reads, lowering runs that loop to its last
+    iteration with the unguarded body and the last iteration after it,
+    under the guards.
+  - Loop IR gains `Let`, as TVM's `LetStmt`: the peeled iteration binds
+    the loop's variable to its last value. Unrolling substitutes it.
+  - A pipelined loop's refills stop before the last iteration's tiles, so
+    none checks the depth; the peeled iteration fills them into the slot
+    it reads, which no iteration still reads, and waits for every copy.
+    A loop whose prologue fills its last iteration keeps D95's check.
+- **Result:** on an RTX 4060 Ti at 2295 MHz, f32 NN 1000 by 1000 by 1004
+  ran in 294 µs, where D95 took 322 and whole depths 1008 and 996 take 294
+  and 291; 3000 by 3000 by 3004 in 6.55 ms against 6.61 at 3000, and NT
+  1000 by 1000 by 1004 in 331 µs against 328 at 1000. Depth 1000 itself
+  runs in 271 µs, which its neighbours do not match with or without a
+  partial step.
+- **Reason:** the loop's iterations become those of a product with no
+  partial step, and only the last one checks the depth. It waits for its
+  own copies rather than overlapping them, once per product.
+- **Supersedes:** D95's per-step check, where the guard fails only in the
+  loop's last iteration.

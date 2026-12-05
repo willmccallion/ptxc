@@ -8,7 +8,7 @@ use super::context::Lowerer;
 use crate::expr::{Expr, ExprArena, ExprId, Interval, LinearSum, VarId};
 use crate::schedule::{Guard, LoopId};
 use crate::stmt::{Condition, Stmt};
-use ptxc_core::Idx;
+use ptxc_core::{Dim, Idx};
 
 /// A guard, and how many of the nest's loops enclose it.
 #[derive(Clone, Copy)]
@@ -61,6 +61,16 @@ impl Lowerer<'_> {
             inside.iter().copied().filter(|placed| placed.guard != split.guard).collect();
         let whole = self.unswitched_nest(inner, &unguarded, body);
         let partial = self.wrap_placed(inner, &inside, body.clone());
+        let step = loops[split.depth - 1];
+        if self.only_last_iteration_fails(step, split) {
+            let (around, rest): (Vec<Placed>, Vec<Placed>) =
+                outside.iter().partition(|placed| placed.depth == split.depth);
+            let around: Vec<Guard> = around.iter().map(|placed| placed.guard).collect();
+            let whole = self.wrap_guards(&around, whole);
+            let partial = self.wrap_guards(&around, partial);
+            let peeled = self.peeled(step, whole, partial);
+            return self.wrap_placed(&loops[..split.depth - 1], &rest, peeled);
+        }
         let bound = self.extent(split.guard.extent);
         let unswitched = Stmt::If {
             condition: Condition { index: split.whole, bound },
@@ -68,6 +78,23 @@ impl Lowerer<'_> {
             otherwise: Some(Box::new(partial)),
         };
         self.wrap_placed(outer, &outside, unswitched)
+    }
+
+    /// Whether `split`'s guard holds throughout every iteration of `step`,
+    /// the outermost loop it reads, but the last, so that one alone can run
+    /// under it, apart from the loop.
+    fn only_last_iteration_fails(&mut self, step: LoopId, split: Unswitch) -> bool {
+        if !self.reads_loop(split.guard, step) || !self.peelable(step) {
+            return false;
+        }
+        let before = self.tree.loops()[step].extent.get() - 1;
+        // A loop of one iteration has none before its last to run apart.
+        let Some(earlier) = Interval::of_loop(Dim::new(before)) else { return false };
+        let var = VarId::new(step.index());
+        let largest = self.with_range(var, earlier, |this| this.bounds(split.whole));
+        largest.is_some_and(|largest| {
+            u64::try_from(largest.max()).is_ok_and(|max| max < split.guard.extent.get())
+        })
     }
 
     /// `body` inside `loops`, each guard enclosed by its depth's loops.

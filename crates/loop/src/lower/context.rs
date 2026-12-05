@@ -337,13 +337,7 @@ impl<'s> Lowerer<'s> {
         loops.iter().rev().fold(body, |body, &id| {
             let found = &self.tree.loops()[id];
             let (var, extent) = (VarId::new(id.index()), found.extent);
-            let kind = match found.annotation {
-                LoopAnnotation::Unrolled => ForKind::Unrolled,
-                LoopAnnotation::Vectorized => ForKind::Vectorized,
-                LoopAnnotation::Serial
-                | LoopAnnotation::Bound(_)
-                | LoopAnnotation::Pipelined(_) => ForKind::Serial,
-            };
+            let kind = for_kind(found.annotation);
             let tiles = self.tiles_read_in(id, &body);
             let looped = match found.annotation {
                 LoopAnnotation::Pipelined(stages) if !tiles.is_empty() => {
@@ -470,5 +464,16 @@ impl<'s> Lowerer<'s> {
             .vars(guard.index)
             .iter()
             .any(|var| self.tree.loops()[LoopId::new(var.index())].kind == LoopKind::Reduce)
+    }
+}
+
+/// How a loop with `annotation` runs once lowered.
+pub(super) const fn for_kind(annotation: LoopAnnotation) -> ForKind {
+    match annotation {
+        LoopAnnotation::Unrolled => ForKind::Unrolled,
+        LoopAnnotation::Vectorized => ForKind::Vectorized,
+        LoopAnnotation::Serial | LoopAnnotation::Bound(_) | LoopAnnotation::Pipelined(_) => {
+            ForKind::Serial
+        }
     }
 }

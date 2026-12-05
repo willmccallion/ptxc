@@ -8,7 +8,20 @@ kernel matmul(%a: i32[2590] read, %b: i32[3150] read, %out: i32[1665] write)
     %acc[0] = 0:i32
     alloc %a_tile: i32[128] shared {
       alloc %b_tile: i32[128] shared {
-        for %k.0 in 5 {
+        for %k.0 in 4 {
+          barrier
+          %a_tile[(%i.1 * 8 + %j.1) * 2] <- async %a[%i.1 * 70 + %i.0 * 560 + %j.1 * 2 + %k.0 * 16] run 2 if %i.1 + %i.0 * 8 < 37
+          for %b_fill in 2 {
+            %b_tile[%i.1 * 8 + %j.1 + %b_fill * 64] <- async %b[%i.1 * 45 + %j.1 + %j.0 * 8 + %k.0 * 720 + %b_fill * 360] run 1 if %j.1 + %j.0 * 8 < 45
+          }
+          async commit
+          async wait 0
+          barrier
+          for %k.1 in 16 {
+            %acc[0] = add(%acc[0], mul(%a_tile[%i.1 * 16 + %k.1], %b_tile[%j.1 + %k.1 * 8]))
+          }
+        }
+        let %k.0 = 4 {
           barrier
           %a_tile[(%i.1 * 8 + %j.1) * 2] <- async %a[%i.1 * 70 + %i.0 * 560 + %j.1 * 2 + %k.0 * 16] run 2 if %j.1 * 2 + %k.0 * 16 < 70, %i.1 + %i.0 * 8 < 37
           for %b_fill in 2 {
@@ -17,15 +30,9 @@ kernel matmul(%a: i32[2590] read, %b: i32[3150] read, %out: i32[1665] write)
           async commit
           async wait 0
           barrier
-          if %k.0 * 16 + 15 < 70 {
-            for %k.1 in 16 {
+          for %k.1 in 16 {
+            if %k.1 + %k.0 * 16 < 70 {
               %acc[0] = add(%acc[0], mul(%a_tile[%i.1 * 16 + %k.1], %b_tile[%j.1 + %k.1 * 8]))
-            }
-          } else {
-            for %k.1 in 16 {
-              if %k.1 + %k.0 * 16 < 70 {
-                %acc[0] = add(%acc[0], mul(%a_tile[%i.1 * 16 + %k.1], %b_tile[%j.1 + %k.1 * 8]))
-              }
             }
           }
         }

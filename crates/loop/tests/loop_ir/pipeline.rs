@@ -42,6 +42,33 @@ fn a_pipelined_loop_starts_its_first_fills_ahead_and_refills_the_slot_just_read(
 }
 
 #[test]
+fn a_pipelined_loop_runs_its_overhanging_last_step_after_the_others() {
+    // Depth 18 in steps of 4: steps 0 to 3 are whole, and step 4 holds 2.
+    let schedule = pipelined([8, 8, 18], [4, 4], 3);
+
+    let text = print_kernel(&lower(schedule));
+
+    golden::check("lower/pipelined_peeled_matmul.txt", &text).unwrap();
+    let (whole, last) = text.split_once("let %k.0 = 4 {").unwrap();
+    assert!(whole.contains("for %k.0 in 4 {") && !whole.contains(" < 18"), "{text}");
+    assert!(last.contains("async wait 0") && last.contains(" < 18"), "{text}");
+}
+
+#[test]
+fn a_pipelined_loop_runs_its_last_step_apart_unless_its_prologue_fills_it() {
+    // Five steps, the last partial: a prologue of up to 4 fills misses it.
+    let extents = [8, 8, 18];
+    for (count, peeled) in [(2, true), (5, true), (6, false)] {
+        let schedule = pipelined(extents, [4, 4], count);
+
+        let text = print_kernel(&lower(schedule.clone()));
+
+        assert_eq!(text.contains("let %k.0 = 4 {"), peeled, "{count} stages: {text}");
+        agrees_with_default(&matmul(extents), schedule, &operands(extents));
+    }
+}
+
+#[test]
 fn pipelining_two_to_four_stages_never_changes_a_result() {
     let cases = [([8, 8, 16], [4, 4]), ([37, 45, 70], [8, 16]), ([5, 7, 3], [4, 8])];
     for (extents, tiling) in cases {

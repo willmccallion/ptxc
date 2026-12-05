@@ -109,6 +109,9 @@ exclude_re = [
     # An affine sum keeps only nonzero coefficients, so `> 0` and `>= 0`
     # admit the same terms.
     "replace > with >= in largest_at",
+    # A split's guard at its outer loop's second-to-last iteration reaches
+    # at most (n - 1) * factor - 1, below the extent, so `<` and `<=` agree.
+    "replace < with <= in Lowerer<'_>::only_last_iteration_fails",
     # `generate` unrolls before selecting, and unrolling substitutes every
     # `Let`, so no kernel reaches the selector's binding of one.
     "replace Selector<'_>::bound -> Result<\\(\\), CodegenError> with Ok\\(\\(\\)\\)",
