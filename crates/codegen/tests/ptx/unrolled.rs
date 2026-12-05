@@ -12,12 +12,24 @@ use ptxc_loop::{
 };
 use std::sync::Arc;
 
+/// How a step's loops run.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Step {
+    /// Serially.
+    Rolled,
+    /// Unrolled.
+    Unrolled,
+    /// Unrolled, each element of the depth first copying the thread's
+    /// operands into registers.
+    Held,
+}
+
 /// The PTX of a 256 by 256 by 256 f32 matmul scheduled as the SIMT
 /// rule schedules one: the block rows and columns fused onto `blockIdx.x`,
 /// blocks of 16 by 16 threads each accumulating a 4 by 4 tile, and the
 /// reduction in steps of 8 with both operands staged in shared memory; the
-/// step's depth and the tile unrolled if `unrolled`.
-fn module(unrolled: bool) -> String {
+/// step's loops run as `step` says.
+fn module(step: Step) -> String {
     let shape = |dims: [u64; 2]| Shape::new(dims.map(Dim::new).to_vec()).unwrap();
     let mut compute = ComputeBuilder::new(ComputeName::new("matmul"));
     let lhs = compute.input(TensorName::new("a"), DType::F32, shape([256, 256]));
@@ -51,7 +63,12 @@ fn module(unrolled: bool) -> String {
     for tensor in [lhs, rhs] {
         schedule.apply(Primitive::CacheRead { tensor, at: steps[0] }).unwrap();
     }
-    if unrolled {
+    if step == Step::Held {
+        for tensor in [lhs, rhs] {
+            schedule.apply(Primitive::CacheLocal { tensor, at: steps[1] }).unwrap();
+        }
+    }
+    if step != Step::Rolled {
         for loop_ in [steps[1], rows[2], columns[2]] {
             schedule.apply(Primitive::Unroll { loop_ }).unwrap();
         }
@@ -70,11 +87,25 @@ fn local_offsets_are_constant(module: &str) -> bool {
 
 #[test]
 fn an_accumulator_indexed_by_an_unrolled_loop_needs_no_stack_frame() {
-    let (unrolled, rolled) = (module(true), module(false));
+    let (unrolled, rolled) = (module(Step::Unrolled), module(Step::Rolled));
 
     let frame = ptxc_testkit::ptxas::stack_frame(&unrolled, &target().sm().to_string()).unwrap();
 
     assert!(local_offsets_are_constant(&unrolled));
     assert!(!local_offsets_are_constant(&rolled));
+    assert_eq!(frame, ByteSize::new(0));
+}
+
+/// A thread's 4 adjacent columns of `b`, 16 aligned bytes, load as one
+/// vector straight into the registers holding them; its rows of `a`, a
+/// row of the tile apart, load one at a time.
+#[test]
+fn operands_held_in_registers_load_into_them_without_a_stack_frame() {
+    let held = module(Step::Held);
+
+    let frame = ptxc_testkit::ptxas::stack_frame(&held, &target().sm().to_string()).unwrap();
+
+    assert_eq!(held.matches("ld.shared.v4.b32").count(), 8, "{held}");
+    assert!(!held.contains(".local"), "{held}");
     assert_eq!(frame, ByteSize::new(0));
 }

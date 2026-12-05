@@ -7,9 +7,10 @@
 //! element is its bytes of one.
 
 use super::memory::Place;
+use super::vector::{first_element, vector_run};
 use super::{CodegenError, Selector};
 use crate::ast::{B32, BinaryOp, Class, CvtMode, PtxType, Reg, RegClass, Signedness, Value, Var};
-use ptxc_loop::{BufferId, Expr, ExprArena, ExprId, FragmentTile, LoweredKernel, MemScope, Stmt};
+use ptxc_loop::{BufferId, Expr, ExprId, ForKind, FragmentTile, LoweredKernel, MemScope, Stmt};
 use std::collections::HashSet;
 
 /// The bytes one register of an array holds, and of a vector access.
@@ -51,7 +52,7 @@ impl WordByte {
 /// The local and fragment arrays of `kernel`, unrolled, to keep in
 /// registers.
 pub(super) fn register_arrays(kernel: &LoweredKernel) -> HashSet<BufferId> {
-    let mut computed = Computed { exprs: kernel.exprs(), buffers: HashSet::new() };
+    let mut computed = Computed { kernel, buffers: HashSet::new() };
     computed.statement(kernel.body());
     kernel
         .buffers()
@@ -65,9 +66,13 @@ pub(super) fn register_arrays(kernel: &LoweredKernel) -> HashSet<BufferId> {
         .collect()
 }
 
-/// The buffers some access reaches at an index that is not a constant.
+/// The buffers some access reaches at an index that is not a constant. A
+/// vectorized loop selected as one vector access reaches its target's
+/// run from the constant element its first iteration stores to, and its
+/// source's at the loop's variable, so a local source stays in memory,
+/// where a vector load reads it.
 struct Computed<'k> {
-    exprs: &'k ExprArena,
+    kernel: &'k LoweredKernel,
     buffers: HashSet<BufferId>,
 }
 
@@ -75,6 +80,17 @@ impl Computed<'_> {
     fn statement(&mut self, stmt: &Stmt) {
         match stmt {
             Stmt::Seq(stmts) => stmts.iter().for_each(|stmt| self.statement(stmt)),
+            Stmt::For { var, extent, kind: ForKind::Vectorized, body }
+                if let Some(run) = vector_run(self.kernel, (*var, *extent), body) =>
+            {
+                let (target, index) = run.target;
+                if first_element(self.kernel, *var, index).is_none() {
+                    let _new = self.buffers.insert(target);
+                }
+                if let Some((source, at)) = run.source {
+                    self.access(source, at);
+                }
+            }
             Stmt::For { body, .. } | Stmt::Let { body, .. } | Stmt::Alloc { body, .. } => {
                 self.statement(body);
             }
@@ -112,7 +128,7 @@ impl Computed<'_> {
     }
 
     fn access(&mut self, buffer: BufferId, index: ExprId) {
-        if !matches!(self.exprs.get(index), Expr::Const(_)) {
+        if !matches!(self.kernel.exprs().get(index), Expr::Const(_)) {
             let _new = self.buffers.insert(buffer);
         }
     }
