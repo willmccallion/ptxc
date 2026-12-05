@@ -55,7 +55,7 @@ See [the roadmap](docs/ROADMAP.md).
 
 ## Results
 
-M3's sweeps on an RTX 4060 Ti with its SM locked at 2355 MHz, timed as
+M4's sweeps on an RTX 4060 Ti with its SM locked at 2295 MHz, timed as
 [docs/BENCHMARKING.md](docs/BENCHMARKING.md) describes and rendered from
 the committed results by `ptxc-baselines render`. Percentages are of the
 baseline's throughput, as a geometric mean over the problems.
@@ -70,50 +70,69 @@ NT ones, so ptxc's int8 percentages are highest where cuBLAS is slowest.
 | Type | Layout | Problems | % of cuBLAS | % of best of 8 | Faster than cuBLAS | Slowest against cuBLAS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | f16 | NN | 32 | 80% | 77% | 3 of 32 | 1x768x768 (53%) |
-| f16 | NT | 32 | 77% | 73% | 2 of 32 | 4x2304x768 (50%) |
-| f16 | TN | 32 | 78% | 75% | 4 of 32 | 1x2304x768 (38%) |
+| f16 | NT | 32 | 76% | 73% | 2 of 32 | 4x2304x768 (49%) |
+| f16 | TN | 32 | 78% | 74% | 4 of 32 | 1x2304x768 (37%) |
 | bf16 | NN | 32 | 80% | 77% | 3 of 32 | 1x768x768 (53%) |
-| bf16 | NT | 32 | 76% | 73% | 2 of 32 | 4x2304x768 (50%) |
-| bf16 | TN | 32 | 78% | 75% | 5 of 32 | 1x2304x768 (39%) |
+| bf16 | NT | 32 | 76% | 73% | 2 of 32 | 4x2304x768 (49%) |
+| bf16 | TN | 32 | 78% | 75% | 4 of 32 | 1x2304x768 (37%) |
 | e4m3 | NN | 32 | – | – | 0 of 0 | – |
-| e4m3 | NT | 32 | 22% | 22% | 0 of 30 | 1x3072x768 (6%) |
+| e4m3 | NT | 32 | 77% | 76% | 0 of 30 | 16x768x768 (64%) |
 | e4m3 | TN | 32 | – | – | 0 of 0 | – |
-| i8 | NN | 32 | 126% | 121% | 26 of 32 | 1x2304x768 (48%) |
-| i8 | NT | 32 | 25% | 22% | 0 of 32 | 1x3072x768 (8%) |
-| i8 | TN | 32 | 113% | 106% | 17 of 32 | 1x2304x768 (43%) |
+| i8 | NN | 32 | 129% | 123% | 26 of 32 | 1x3072x768 (52%) |
+| i8 | NT | 32 | 98% | 85% | 12 of 32 | 4096x768x768 (61%) |
+| i8 | TN | 32 | 115% | 108% | 17 of 32 | 1x3072x768 (45%) |
 | f32 | NN | 32 | 56% | 53% | 1 of 32 | 4x2304x768 (18%) |
-| f32 | NT | 32 | 16% | 14% | 0 of 32 | 1x3072x768 (5%) |
+| f32 | NT | 32 | 55% | 49% | 0 of 32 | 4x2304x768 (19%) |
 | f32 | TN | 32 | 55% | 51% | 0 of 32 | 1x2304x768 (18%) |
 
-f16 GEMMs with M, N and K at least 1024, geometric mean of cuBLAS's throughput: 90% (NN 89%, NT 89%, TN 91%).
+f16 GEMMs with M, N and K at least 1024, geometric mean of cuBLAS's throughput: 90% (NN 90%, NT 89%, TN 90%).
 
-† The GPU reported a power or thermal cap during the series; its clocks held.
-
-Every case: [bench/results/2026-11-25-8ef7be1/gemm.md](bench/results/2026-11-25-8ef7be1/gemm.md).
+Every case: [bench/results/2026-12-04-fac175f/gemm.md](bench/results/2026-12-04-fac175f/gemm.md).
 <!-- bench:gemm:end -->
 
 ### ResNet-50's convolutions against cuDNN
 
-ptxc takes each layer NCHW, as ONNX gives it, so its input tiles copy
-element by element; channels-last comes with M4's layout pass.
+ptxc compiles each layer NCHW, as ONNX gives it, and channels-last, the
+layout its layout pass picks for convolution chains (D92). In NCHW its
+input tiles copy element by element. The speed-up is ptxc channels-last
+over ptxc NCHW.
 
 <!-- bench:conv:begin -->
-| Batch | Layers | % of cuDNN NCHW | % of cuDNN channels-last | Faster than NCHW | Slowest against NCHW |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| 1 | 23 | 26% | 19% | 0 of 23 | layer4-reduce (11%) |
-| 8 | 23 | 27% | 21% | 0 of 23 | layer3-3x3 (14%) |
-| 32 | 23 | 32% | 23% | 0 of 23 | layer1-reduce (15%) |
+| Batch | Layers | % of cuDNN NCHW | Channels-last: % of cuDNN channels-last | Channels-last speed-up | Faster than NCHW | Slowest against NCHW |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 23 | 26% | 54% | 2.89x | 0 of 23 | layer4-reduce (9%) |
+| 8 | 23 | 28% | 59% | 2.76x | 0 of 23 | layer3-3x3 (14%) |
+| 32 | 23 | 32% | 64% | 2.75x | 0 of 23 | layer1-reduce (20%) |
 
-Every case: [bench/results/2026-11-25-8ef7be1/conv.md](bench/results/2026-11-25-8ef7be1/conv.md).
+Every case: [bench/results/2026-12-04-fac175f/conv.md](bench/results/2026-12-04-fac175f/conv.md).
 <!-- bench:conv:end -->
 
 ### Whole models against PyTorch eager and ONNX Runtime
 
 ptxc replays each model as one CUDA graph. PyTorch runs eager, and ONNX
 Runtime runs the same file on its CUDA execution provider with CUDA graphs.
-Times are per batch, with the inputs and outputs already on the device.
+Times are per batch, with the inputs and outputs on the device; ptxc's
+copies to and from the host are timed apart.
 
 <!-- bench:models:begin -->
+| Model | Type | Batch | ptxc ms | PyTorch ms | ORT ms | vs PyTorch | vs ORT | ptxc samples/s | Copies ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| resnet50 | f32 | 1 | 9.36 | 2.91 | 2.65 | 0.31x | 0.28x | 107 | 0.07 |
+| resnet50 | f32 | 8 | 37.28 | 11.04 | 11.08 | 0.30x | 0.30x | 215 | 0.42 |
+| resnet50 | f32 | 32 | 139.81 | 49.65 | 51.70 | 0.36x | 0.37x | 229 | 1.60 |
+| resnet50 | f32 | 64 | 276.86 | 104.51 | 102.22 | 0.38x | 0.37x | 231 | 3.21 |
+| resnet50 | f16 | 1 | 1.28 | 1.63 | 4.49 | 1.27x | 3.49x | 778 | 0.04 |
+| resnet50 | f16 | 8 | 4.87 | 5.16 | 10.86 | 1.06x | 2.23x | 1,641 | 0.22 |
+| resnet50 | f16 | 32 | 17.54 | 23.33 | 35.05 | 1.33x | 2.00x | 1,824 | 0.81 |
+| resnet50 | f16 | 64 | 33.13 | 51.49 | 69.45 | 1.55x | 2.10x | 1,932 | 1.60 |
+| bert-base, 128 tokens | f32 | 1 | 4.12 | 4.17 | 3.49 | 1.01x | 0.85x | 243 | 0.06 |
+| bert-base, 128 tokens | f32 | 8 | 25.56 | 19.19 | 18.74 | 0.75x | 0.73x | 313 | 0.31 |
+| bert-base, 128 tokens | f32 | 32 | 100.45 | 81.71 | 79.52 | 0.81x | 0.79x | 319 | 1.04 |
+| bert-base, 128 tokens | f16 | 1 | 1.66 | 2.27 | 1.41 | 1.37x | 0.85x | 603 | 0.03 |
+| bert-base, 128 tokens | f16 | 8 | 10.51 | 7.17 | 6.79 | 0.68x | 0.65x | 761 | 0.18 |
+| bert-base, 128 tokens | f16 | 32 | 34.01 | 28.69 | 27.33 | 0.84x | 0.80x | 941 | 0.56 |
+
+Every case: [bench/results/2026-12-04-fac175f/models.md](bench/results/2026-12-04-fac175f/models.md).
 <!-- bench:models:end -->
 
 ## Pipeline
