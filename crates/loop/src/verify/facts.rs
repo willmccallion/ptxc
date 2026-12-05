@@ -45,4 +45,12 @@ impl Facts {
     pub(super) fn bounds(&self, exprs: &ExprArena, index: ExprId) -> Option<Interval> {
         exprs.capped_bounds(index, &self.ranges, &|id| self.caps.get(&id).copied())
     }
+
+    /// Whether the conditions known to hold contradict `index`'s range, so
+    /// no statement reading it runs. Caps only shrink intervals, so bounds
+    /// that vanish under them, and not without, mean a cap fell below a
+    /// minimum: a condition that never holds here.
+    pub(super) fn unreachable(&self, exprs: &ExprArena, index: ExprId) -> bool {
+        self.bounds(exprs, index).is_none() && exprs.bounds(index, &self.ranges).is_some()
+    }
 }

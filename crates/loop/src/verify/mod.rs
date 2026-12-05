@@ -198,6 +198,7 @@ impl Scope<'_> {
         let bounds = self.facts.bounds(self.kernel.exprs(), index);
         match bounds.zip(last) {
             Some((bounds, last)) if bounds.min() >= 0 && bounds.max() <= last => Ok(()),
+            _ if self.facts.unreachable(self.kernel.exprs(), index) => Ok(()),
             _ => Err(VerifyError::OutOfBounds(found.name.clone())),
         }
     }
