@@ -134,6 +134,11 @@ impl Framework {
         Ok(Self::ptxc_at(&commit, &git(repository, &["status", "--porcelain"])?))
     }
 
+    /// The same ptxc, its kernels scheduled from tuning records.
+    pub(crate) fn tuned(self) -> Self {
+        Self { name: "ptxc-tuned".to_owned(), ..self }
+    }
+
     /// ptxc at the commit `git rev-parse` printed, its working tree as
     /// `git status --porcelain` printed it.
     fn ptxc_at(commit: &str, status: &str) -> Self {
@@ -308,6 +313,13 @@ mod tests {
         let outcome = Framework::ptxc(dir.path());
 
         assert!(matches!(outcome, Err(ResultsError::Git(_))), "{outcome:?}");
+    }
+
+    #[test]
+    fn tuned_ptxc_is_named_apart_at_the_same_commit() {
+        let tuned = Framework::ptxc_at("abc123def456\n", "").tuned();
+
+        assert_eq!((tuned.name.as_str(), tuned.commit.as_str()), ("ptxc-tuned", "abc123def456"));
     }
 
     #[test]

@@ -10,7 +10,7 @@ use super::Timing;
 use crate::clocks::{ClockError, GpuIdentity, ensure_idle};
 use crate::results::{Case, Framework, Results, ResultsError};
 use cases::{ModelCase, ModelParams, cases, inputs};
-use ptxc_compiler::Compilation;
+use ptxc_compiler::{Compilation, RecordError, StaleRecord, TuningRecords};
 use ptxc_core::{ByteSize, HostTensor};
 use ptxc_cuda::{Context, CudaError, Device, DeviceBuffer, DeviceOrdinal, Driver, Stream};
 use ptxc_program::Program;
@@ -48,6 +48,12 @@ pub(crate) enum ModelsError {
     TooLarge,
     #[error("{} results failed their checks:\n{}", .0.len(), .0.join("\n"))]
     Failed(Vec<String>),
+    #[error("reading {path}: {source}")]
+    TuningDb { path: String, source: std::io::Error },
+    #[error(transparent)]
+    Records(#[from] RecordError),
+    #[error(transparent)]
+    Stale(#[from] StaleRecord),
 }
 
 /// The suite's arguments.
@@ -59,6 +65,10 @@ pub(crate) struct ModelsArgs {
     /// Only the cases whose ids contain this, such as `resnet50` or `f16/b8`.
     #[arg(long)]
     pub(crate) only: Option<String>,
+    /// Tuning records whose schedules replace the defaults, the results
+    /// written as `ptxc-tuned`'s.
+    #[arg(long, value_name = "FILE.jsonl")]
+    pub(crate) tuning_db: Option<PathBuf>,
 }
 
 /// Runs the suite and writes ptxc's results under `args.out`, recording
@@ -70,28 +80,39 @@ pub(crate) fn run(args: &ModelsArgs, repository: &Path) -> Result<(), ModelsErro
         .into_iter()
         .filter(|case| args.only.as_ref().is_none_or(|only| case.id().contains(only.as_str())))
         .collect();
+    let records = args.tuning_db.as_deref().map(read_records).transpose()?;
     let (mut timed, mut failed) = (Vec::new(), Vec::new());
     for (index, case) in selected.iter().enumerate() {
         eprintln!("[{}/{}] {}", index + 1, selected.len(), case.id());
-        match run_case(case, &device)? {
+        match run_case(case, records.as_ref(), &device)? {
             Ok(cases) => timed.extend(cases),
             Err(message) => failed.push(format!("{}: {message}", case.id())),
         }
     }
     let framework = Framework::ptxc(repository)?;
+    let framework = if records.is_some() { framework.tuned() } else { framework };
+    let file = format!("models-{}.json", framework.name);
     let results = Results::new("models", framework, GpuIdentity::read()?, timed);
-    results.write(&args.out.join("models-ptxc.json"))?;
+    results.write(&args.out.join(file))?;
     if failed.is_empty() { Ok(()) } else { Err(ModelsError::Failed(failed)) }
 }
 
-/// `case` compiled, checked and timed: the replay, and the inputs' and
-/// outputs' host copies; or how the graphed outputs differ from the eager
-/// ones.
+/// The tuning records in the file at `path`.
+fn read_records(path: &Path) -> Result<TuningRecords, ModelsError> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|source| ModelsError::TuningDb { path: path.display().to_string(), source })?;
+    Ok(TuningRecords::parse(&text)?)
+}
+
+/// `case` compiled, its stages taking `records`' schedules where given,
+/// checked and timed: the replay, and the inputs' and outputs' host
+/// copies; or how the graphed outputs differ from the eager ones.
 fn run_case(
     case: &ModelCase,
+    records: Option<&TuningRecords>,
     device: &Device,
 ) -> Result<Result<[Case<ModelParams>; 3], String>, ModelsError> {
-    let program = compile(case)?;
+    let program = compile(case, records)?;
     let inputs = inputs(&program).ok_or(ModelsError::Inputs)?;
     let eager = Executor::eager(load(program, device)?);
     let expected = eager.run(&inputs)?;
@@ -115,18 +136,26 @@ fn run_case(
     Ok(Ok([run, upload, download]))
 }
 
-/// `case`'s model compiled for its batch, for `sm_89`.
-fn compile(case: &ModelCase) -> Result<Program, ModelsError> {
+/// `case`'s model compiled for its batch, for `sm_89`, its stages taking
+/// `records`' schedules where given; a record that no longer applies is an
+/// error, as the run would not time what was tuned.
+fn compile(case: &ModelCase, records: Option<&TuningRecords>) -> Result<Program, ModelsError> {
     let path = model(case.export)?;
     let onnx = std::fs::read(&path)
         .map_err(|source| ModelsError::Model { path: path.display().to_string(), source })?;
     let target = preset(SmVersion::SM_89)?;
-    Ok(Compilation::import(&onnx, &case.import_options(), target)?
+    let lowered = Compilation::import(&onnx, &case.import_options(), target)?
         .optimize()?
         .partition()?
-        .lower()?
-        .schedule()?
-        .emit()?)
+        .lower()?;
+    let scheduled = match records {
+        Some(records) => lowered.schedule_with(records)?,
+        None => lowered.schedule()?,
+    };
+    if let Some(stale) = scheduled.stale_records().first() {
+        return Err(stale.clone().into());
+    }
+    Ok(scheduled.emit()?)
 }
 
 /// The tensors' bytes, as one host buffer: what a run copies in or out.
