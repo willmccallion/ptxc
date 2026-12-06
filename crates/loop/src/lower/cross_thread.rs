@@ -22,7 +22,7 @@ impl Lowerer<'_> {
     /// bound to a thread axis (schedule validation leaves no serial spatial
     /// loop inside the serial reduction loops).
     pub(super) fn cross_thread(&mut self, reduction: &TensorExpr, shared: LoopId) -> Stmt {
-        if self.is_warp(shared) {
+        if self.tree.loops()[shared].is_warp_lanes() {
             return self.warp_reduce(reduction, shared);
         }
         let (outer, inner) = self.outer_and_inner_loops();

@@ -4,7 +4,7 @@ use super::error::ScheduleError;
 use super::primitive::{RowPadding, StageCount, ThreadAxis};
 use crate::compute::{ComputeDef, IterKind, IterVarId, Scalar, TensorParamId, VarName};
 use crate::expr::{Expr, ExprArena, ExprId, Interval, Simplifier, VarId, VarRanges};
-use crate::stmt::Swizzle;
+use crate::stmt::{Swizzle, WARP_LANES};
 use ptxc_core::{Dim, Idx, IndexVec};
 use ptxc_target::MmaInstruction;
 
@@ -64,6 +64,15 @@ pub struct Loop {
     pub kind: LoopKind,
     /// How the iterations run.
     pub annotation: LoopAnnotation,
+}
+
+impl Loop {
+    /// Whether the loop is a warp's lanes: bound to `threadIdx.x`, which
+    /// varies fastest within a warp, over exactly 32.
+    pub(crate) fn is_warp_lanes(&self) -> bool {
+        self.annotation == LoopAnnotation::Bound(ThreadAxis::ThreadX)
+            && self.extent.get() == u64::from(WARP_LANES)
+    }
 }
 
 /// A condition the loop nest must check: iterations where `index` reaches

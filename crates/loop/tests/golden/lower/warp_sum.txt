@@ -3,26 +3,26 @@ kernel reduction(%x: f32[1200] read, %out: f32[12] write)
   %i = blockIdx.x
   %k.1 = threadIdx.x
   for %j in 3 {
-    alloc %partial: f32[1] local {
+    alloc %acc: f32[1] local {
       alloc %theirs: f32[1] local {
-        %partial[0] = 0.0:f32
+        %acc[0] = 0.0:f32
         for %k.0 in 4 {
           if %k.1 + %k.0 * 32 < 100 {
-            %partial[0] = add(%partial[0], %x[%i * 300 + %j * 100 + %k.1 + %k.0 * 32])
+            %acc[0] = add(%acc[0], %x[%i * 300 + %j * 100 + %k.1 + %k.0 * 32])
           }
         }
-        %theirs[0] <- shuffle_down %partial[0] by 16
-        %partial[0] = add(%partial[0], %theirs[0])
-        %theirs[0] <- shuffle_down %partial[0] by 8
-        %partial[0] = add(%partial[0], %theirs[0])
-        %theirs[0] <- shuffle_down %partial[0] by 4
-        %partial[0] = add(%partial[0], %theirs[0])
-        %theirs[0] <- shuffle_down %partial[0] by 2
-        %partial[0] = add(%partial[0], %theirs[0])
-        %theirs[0] <- shuffle_down %partial[0] by 1
-        %partial[0] = add(%partial[0], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[0] by 16
+        %acc[0] = add(%acc[0], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[0] by 8
+        %acc[0] = add(%acc[0], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[0] by 4
+        %acc[0] = add(%acc[0], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[0] by 2
+        %acc[0] = add(%acc[0], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[0] by 1
+        %acc[0] = add(%acc[0], %theirs[0])
         if %k.1 < 1 {
-          %out[%i * 3 + %j] = %partial[0]
+          %out[%i * 3 + %j] = %acc[0]
         }
       }
     }

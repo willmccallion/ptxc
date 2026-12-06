@@ -63,7 +63,11 @@ impl Lowerer<'_> {
     }
 
     /// Local buffers with one element per point of `inner_spatial`.
-    fn accumulator(&mut self, reduction: &TensorExpr, inner_spatial: &[LoopId]) -> Accumulator {
+    pub(super) fn accumulator(
+        &mut self,
+        reduction: &TensorExpr,
+        inner_spatial: &[LoopId],
+    ) -> Accumulator {
         let extents: Vec<Dim> =
             inner_spatial.iter().map(|&id| self.tree.loops()[id].extent).collect();
         let size = extents.iter().map(|dim| dim.get()).product::<u64>().max(1);

@@ -103,7 +103,7 @@ fn a_vectorized_loop_is_innermost_unguarded_and_two_or_four_wide() {
 }
 
 #[test]
-fn a_reduction_shared_between_threads_has_one_axis_and_no_spatial_loop_inside() {
+fn a_reduction_shared_between_threads_has_one_axis_and_a_spatial_loop_inside_only_on_a_warp() {
     let compute = reduction([4, 4, 64]);
 
     let (mut schedule, nest) = open(&compute);
@@ -117,9 +117,15 @@ fn a_reduction_shared_between_threads_has_one_axis_and_no_spatial_loop_inside() 
     bind(&mut schedule, parts[1], ThreadAxis::ThreadY);
     assert_eq!(validate(schedule), Err(ScheduleError::CrossThreadAxes));
 
-    let (mut schedule, nest) = open(&compute);
-    let parts = split(&mut schedule, nest[2], 32);
-    bind(&mut schedule, parts[1], ThreadAxis::ThreadX);
-    schedule.apply(Primitive::Reorder { order: vec![parts[0], nest[1]] }).unwrap();
-    assert_eq!(validate(schedule), Err(ScheduleError::SpatialInsideCrossThread(VarName::new("j"))));
+    // A warp's lanes keep a partial per point of `j` in registers; 16
+    // lanes would need one per point per thread in shared memory.
+    let inside = |lanes| {
+        let (mut schedule, nest) = open(&compute);
+        let parts = split(&mut schedule, nest[2], lanes);
+        bind(&mut schedule, parts[1], ThreadAxis::ThreadX);
+        schedule.apply(Primitive::Reorder { order: vec![parts[0], nest[1]] }).unwrap();
+        validate(schedule)
+    };
+    assert_eq!(inside(32), Ok(()));
+    assert_eq!(inside(16), Err(ScheduleError::SpatialInsideCrossThread(VarName::new("j"))));
 }

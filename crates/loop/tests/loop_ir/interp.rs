@@ -425,15 +425,38 @@ proptest::proptest! {
     }
 }
 
+/// Where a warp-shared reduction's other spatial loops run.
+#[derive(Clone, Copy, Debug)]
+enum Rows {
+    /// Over blocks.
+    OverBlocks,
+    /// Inside the reduction's serial loop, a partial for each in every lane.
+    InsideReduction,
+}
+
 /// `compute`'s last loop split into 32 lanes on `threadIdx.x`, a warp's,
-/// and its first loop over blocks.
-fn warp_reduced(compute: &Arc<ComputeDef>) -> Schedule<ptxc_loop::Validated> {
+/// and its first loop placed as `rows` says.
+fn warp_reduced(compute: &Arc<ComputeDef>, rows: Rows) -> Schedule<ptxc_loop::Validated> {
     let (mut schedule, nest) = open(compute);
     let lanes = vec![SplitFactor::new(32).unwrap()];
     let parts = schedule.split(*nest.last().unwrap(), lanes).unwrap();
     schedule.apply(Primitive::Bind { loop_: parts[1], axis: ThreadAxis::ThreadX }).unwrap();
-    schedule.apply(Primitive::Bind { loop_: nest[0], axis: ThreadAxis::BlockX }).unwrap();
+    match rows {
+        Rows::OverBlocks => {
+            schedule.apply(Primitive::Bind { loop_: nest[0], axis: ThreadAxis::BlockX }).unwrap();
+        }
+        Rows::InsideReduction => {
+            schedule.apply(Primitive::Reorder { order: vec![parts[0], nest[0]] }).unwrap();
+        }
+    }
     schedule.validate(&target()).unwrap()
+}
+
+fn rows() -> impl Strategy<Value = Rows> {
+    proptest::prelude::prop_oneof![
+        proptest::prelude::Just(Rows::OverBlocks),
+        proptest::prelude::Just(Rows::InsideReduction),
+    ]
 }
 
 proptest::proptest! {
@@ -441,10 +464,12 @@ proptest::proptest! {
 
     /// A sum shared by a warp's lanes through shuffles gives the default
     /// schedule's result exactly, whether the lanes have one element or
-    /// several each, or some none.
+    /// several each, or some none, and whether each lane holds one row's
+    /// partial or every row's.
     #[test]
     fn a_warp_s_shuffled_integer_sum_agrees(
         depth in 1_u64..=150,
+        rows in rows(),
         data in proptest::collection::vec(-1000_i32..=1000, 2 * 3 * 150),
     ) {
         let compute = int_reduction([2, 3, depth]);
@@ -452,7 +477,7 @@ proptest::proptest! {
         let input = tensor(&[2, 3, depth], data[..count].to_vec());
         let expected = run_default(&compute, std::slice::from_ref(&input)).unwrap();
 
-        let actual = run(&warp_reduced(&compute).lower(), &[input]).unwrap();
+        let actual = run(&warp_reduced(&compute, rows).lower(), &[input]).unwrap();
 
         proptest::prop_assert_eq!(ints(&actual[0]), ints(&expected[0]));
     }
@@ -462,6 +487,7 @@ proptest::proptest! {
     #[test]
     fn a_warp_s_shuffled_argmax_agrees(
         columns in 1_u64..=100,
+        rows in rows(),
         values in proptest::collection::vec(proptest::prelude::prop_oneof![
             (-3_i16..=3).prop_map(f32::from),
             proptest::prelude::Just(f32::NAN),
@@ -475,7 +501,7 @@ proptest::proptest! {
         let input = tensor(&[3, columns], values[..count].to_vec());
         let expected = run_default(&compute, std::slice::from_ref(&input)).unwrap();
 
-        let actual = run(&warp_reduced(&compute).lower(), &[input]).unwrap();
+        let actual = run(&warp_reduced(&compute, rows).lower(), &[input]).unwrap();
 
         proptest::prop_assert_eq!(ints(&actual[0]), ints(&expected[0]));
     }

@@ -8,37 +8,46 @@ use super::context::Lowerer;
 use super::reduction::Accumulator;
 use crate::compute::TensorExpr;
 use crate::expr::{ExprId, VarId};
-use crate::schedule::{LoopAnnotation, LoopId, ThreadAxis};
+use crate::schedule::{LoopId, LoopKind};
 use crate::stmt::{Condition, LaneOffset, MemScope, Stmt, ValueExpr, WARP_LANES};
 use ptxc_core::Idx;
 
 impl Lowerer<'_> {
-    /// Whether reduction loop `shared` is the lanes of whole warps: bound
-    /// to `threadIdx.x`, which it then makes run over exactly a warp's
-    /// lanes, as `threadIdx.x` varies fastest within a warp.
-    pub(super) fn is_warp(&self, shared: LoopId) -> bool {
-        let shared = &self.tree.loops()[shared];
-        shared.annotation == LoopAnnotation::Bound(ThreadAxis::ThreadX)
-            && shared.extent.get() == u64::from(WARP_LANES)
-    }
-
-    /// The loops computing the one output when reduction loop `shared` is
-    /// a warp's lanes, as `is_warp` says.
+    /// The loops computing the outputs when reduction loop `shared` is a
+    /// warp's lanes, as `is_warp` says: each lane keeps a partial for each
+    /// point of the spatial loops inside the reduction's, folds its share
+    /// into each, and the lanes then combine each point's partials.
     pub(super) fn warp_reduce(&mut self, reduction: &TensorExpr, shared: LoopId) -> Stmt {
         let (outer, inner) = self.outer_and_inner_loops();
-        let flag = matches!(reduction, TensorExpr::ArgReduce { .. })
-            .then(|| self.scratch("replace", ptxc_core::DType::Bool, MemScope::Local, 1));
-        let partial = self.partial_accumulator(reduction, flag);
+        let inner_spatial = self.spatial_among(&inner);
+        let partial = self.accumulator(reduction, &inner_spatial);
         let theirs = self.theirs(reduction);
-        let mut steps = vec![self.initialise(reduction, &partial)];
+        let init = self.initialise(reduction, &partial);
+        let init = self.wrap_loops(&inner_spatial, init);
         let update = self.partial_update(reduction, &partial);
         let guards = self.tree.guards().to_vec();
         let update = self.wrap_guards(&guards, update);
-        steps.push(self.wrap_loops(&inner, update));
+        let update = self.wrap_loops(&inner, update);
+        let combine = self.combine_lanes(reduction, (&partial, &theirs), shared);
+        let combine = self.wrap_loops(&inner_spatial, combine);
+        let steps = Stmt::Seq(vec![init, update, combine]);
+        let body = Self::allocate(&partial, Self::allocate(&theirs, steps));
+        self.wrap_loops(&outer, body)
+    }
+
+    /// The lanes' partials of the current point combined by five shuffles,
+    /// and the result stored by the first lane, `shared`'s 0.
+    fn combine_lanes(
+        &mut self,
+        reduction: &TensorExpr,
+        (partial, theirs): (&Accumulator, &Accumulator),
+        shared: LoopId,
+    ) -> Stmt {
+        let mut steps = Vec::new();
         let mut half = WARP_LANES / 2;
         while let Some(offset) = LaneOffset::new(half) {
-            steps.extend(Self::shuffle(&partial, &theirs, offset));
-            steps.extend(self.fold(reduction, &partial, &theirs));
+            steps.extend(Self::shuffle(partial, theirs, offset));
+            steps.extend(self.fold(reduction, partial, theirs));
             half /= 2;
         }
         let lane = self.exprs.var(VarId::new(shared.index()));
@@ -53,8 +62,13 @@ impl Lowerer<'_> {
             then: Box::new(store),
             otherwise: None,
         });
-        let body = Self::allocate(&partial, Self::allocate(&theirs, Stmt::Seq(steps)));
-        self.wrap_loops(&outer, body)
+        Stmt::Seq(steps)
+    }
+
+    /// The spatial loops among `loops`, in order.
+    fn spatial_among(&self, loops: &[LoopId]) -> Vec<LoopId> {
+        let loops_ = self.tree.loops();
+        loops.iter().copied().filter(|&id| loops_[id].kind == LoopKind::Spatial).collect()
     }
 
     /// Where a lane holds the partial a shuffle brings it: its value and,

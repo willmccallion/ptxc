@@ -2719,6 +2719,11 @@ the old one.
   a divergent fragment statement. Code generation moves 32 bits at a
   time: an f32 as its bits, a 64-bit integer as two halves, a predicate
   as 0 or 1.
+  Spatial loops may then sit inside the reduction's serial loops: each
+  lane keeps a partial per point of them, as a serial reduction does, and
+  the lanes combine each point's in turn; the shared tree, which would need
+  a partial per point per thread in shared memory, still refuses them.
 - **Reason:** no shared memory, no barrier, and five instructions where
   the tree takes five rounds through memory; other lane counts keep the
-  tree.
+  tree. Partials per point let a lane read one element of an operand for
+  several outputs, as a product of few rows needs.

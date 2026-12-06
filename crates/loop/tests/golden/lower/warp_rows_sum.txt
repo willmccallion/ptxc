@@ -1,0 +1,33 @@
+kernel reduction(%x: f32[1200] read, %out: f32[12] write)
+  grid(4, 1, 1) block(32, 1, 1) smem 0
+  %i = blockIdx.x
+  %k.1 = threadIdx.x
+  alloc %acc: f32[3] local {
+    alloc %theirs: f32[1] local {
+      for %j in 3 unroll {
+        %acc[%j] = 0.0:f32
+      }
+      for %k.0 in 4 {
+        for %j in 3 unroll {
+          if %k.1 + %k.0 * 32 < 100 {
+            %acc[%j] = add(%acc[%j], %x[%i * 300 + %j * 100 + %k.1 + %k.0 * 32])
+          }
+        }
+      }
+      for %j in 3 unroll {
+        %theirs[0] <- shuffle_down %acc[%j] by 16
+        %acc[%j] = add(%acc[%j], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[%j] by 8
+        %acc[%j] = add(%acc[%j], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[%j] by 4
+        %acc[%j] = add(%acc[%j], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[%j] by 2
+        %acc[%j] = add(%acc[%j], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[%j] by 1
+        %acc[%j] = add(%acc[%j], %theirs[0])
+        if %k.1 < 1 {
+          %out[%i * 3 + %j] = %acc[%j]
+        }
+      }
+    }
+  }
