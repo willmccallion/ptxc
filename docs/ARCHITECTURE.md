@@ -871,7 +871,12 @@ kernel.launch()
   gradient-based scheduler (D104). A task's sketches take its rounds in
   turn; its first round measures its default point. Each round's correct
   measurements train the `LearnedModel` and come back as `TuningRecord`s
-  in a `RoundReport`, with why each other point failed.
+  in a `RoundReport`, with why each other point failed. `Tuner::resume`
+  takes an earlier run's records: each task's best, the cost model's
+  training, and the traces not to measure again.
+- `ptxc tune <model> --trials <n> --tuning-db <file>` tunes on GPU 0,
+  appending every round's records to the file as it goes, and ends with
+  each task's default and best latency.
 - The `Measurer` implementations:
   - `gpu.rs` runs each candidate on its workload's inputs, fixed values of
     each input's type, and checks its outputs against the workload's

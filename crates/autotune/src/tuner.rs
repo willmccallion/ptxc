@@ -10,8 +10,11 @@ use crate::task::Task;
 use ptxc_core::Microseconds;
 use ptxc_cost_model::{CostModel, LearnedModel, MeasuredRecord};
 use ptxc_loop::{WorkloadKey, print_trace};
-use ptxc_schedule::{Point, RuleError, Sketch, TuningRecord, default_sketch, sketches};
+use ptxc_schedule::{
+    Point, RuleError, Sketch, StaleRecord, TuningRecord, default_sketch, sketches,
+};
 use ptxc_target::Target;
+use std::collections::HashMap;
 use std::fmt;
 use thiserror::Error;
 
@@ -50,10 +53,12 @@ pub enum TuneError {
     Measure(#[from] MeasureError),
 }
 
-/// A task, its sketches with the points measured of each, and its best.
+/// A task, its sketches with the points measured of each, the traces
+/// measured, and its best.
 struct TaskState {
     task: Task,
     sketches: Vec<(Sketch, Vec<Measured>)>,
+    known: HashMap<String, Microseconds>,
     rounds: usize,
     best: Option<Microseconds>,
 }
@@ -92,13 +97,42 @@ impl<M: Measurer> Tuner<M> {
         Self { target, measurer, model, tuning, tasks, scheduler, spent: 0, rounds: 0 }
     }
 
-    /// Runs rounds until the trials are spent or every task's space is,
-    /// passing each round's report to `on_round`.
-    pub fn tune(&mut self, mut on_round: impl FnMut(RoundReport)) {
-        while self.spent < self.tuning.trials {
-            let Some(report) = self.round() else { return };
-            on_round(report);
+    /// Takes `records` of an earlier run on the tuner's target as measured:
+    /// each task's best, the traces not measured again, and the model's
+    /// training. Returns the records of its tasks that no longer replay.
+    pub fn resume(&mut self, records: &[TuningRecord]) -> Vec<StaleRecord> {
+        let mut stale = Vec::new();
+        let mut trained = Vec::new();
+        for record in records.iter().filter(|record| record.target == self.target.sm()) {
+            let Some(state) = self.tasks.iter_mut().find(|state| state.task.key == record.key)
+            else {
+                continue;
+            };
+            match record.replay(&state.task.workload, &self.target) {
+                Ok(schedule) => {
+                    let (workload, latency) = (record.key, record.latency);
+                    trained.push(MeasuredRecord { workload, kernel: schedule.lower(), latency });
+                    state.remember(record.trace.clone(), latency);
+                }
+                Err(error) => stale.push(error),
+            }
         }
+        self.model.update(&trained);
+        stale
+    }
+
+    /// Runs rounds until the trials are spent or every task's space is,
+    /// passing each round's report to `on_round`, and stops at the first
+    /// error it returns.
+    pub fn tune<E>(
+        &mut self,
+        mut on_round: impl FnMut(RoundReport) -> Result<(), E>,
+    ) -> Result<(), E> {
+        while self.spent < self.tuning.trials {
+            let Some(report) = self.round() else { break };
+            on_round(report)?;
+        }
+        Ok(())
     }
 
     /// One round of the task the scheduler picks, or none once every
@@ -112,7 +146,6 @@ impl<M: Measurer> Tuner<M> {
                 self.scheduler.retire(at);
                 continue;
             }
-            self.spent += points.len();
             self.rounds += 1;
             return Some(self.measured(at, points));
         }
@@ -146,8 +179,9 @@ impl<M: Measurer> Tuner<M> {
         self.model.predict(&[kernel]).first().map(|latency| latency.get().get())
     }
 
-    /// Measures `points` of task `at`'s sketch whose turn it is, trains the
-    /// model on the results and reports them.
+    /// Measures `points` of task `at`'s sketch whose turn it is, but those
+    /// whose trace was measured before, trains the model on the results
+    /// and reports them.
     fn measured(&mut self, at: usize, points: Vec<Point>) -> RoundReport {
         let state = &self.tasks[at];
         let sketch = state.turn().0.clone();
@@ -155,10 +189,17 @@ impl<M: Measurer> Tuner<M> {
         let mut scheduled = Vec::new();
         for point in points {
             match sketch.schedule(&point, &self.target) {
-                Ok(schedule) => scheduled.push((point, print_trace(&schedule), schedule.lower())),
+                Ok(schedule) => {
+                    let trace = print_trace(&schedule);
+                    match state.known.get(&trace) {
+                        Some(&latency) => outcome.recalled(point, latency),
+                        None => scheduled.push((point, trace, schedule.lower())),
+                    }
+                }
                 Err(error) => outcome.failed(point, error.into()),
             }
         }
+        self.spent += scheduled.len() + outcome.report.failures.len();
         let candidates: Vec<Candidate> = scheduled
             .iter()
             .map(|(_, _, kernel)| Candidate {
@@ -181,9 +222,9 @@ impl<M: Measurer> Tuner<M> {
     fn finish(&mut self, at: usize, outcome: Outcome) -> RoundReport {
         self.model.update(&outcome.trained);
         let state = &mut self.tasks[at];
-        let fastest = outcome.report.records.iter().map(|record| record.latency);
-        state.best =
-            state.best.into_iter().chain(fastest).min_by(|a, b| a.get().total_cmp(&b.get()));
+        for record in &outcome.report.records {
+            state.remember(record.trace.clone(), record.latency);
+        }
         let turn = state.rounds % state.sketches.len();
         state.sketches[turn].1.extend(outcome.measured);
         state.rounds += 1;
@@ -201,7 +242,15 @@ impl TaskState {
             .into_iter()
             .filter(|sketch| sketch.rule() != default_rule);
         let sketches = std::iter::once(default).chain(others).map(|sketch| (sketch, Vec::new()));
-        Self { sketches: sketches.collect(), task, rounds: 0, best: None }
+        Self { sketches: sketches.collect(), task, known: HashMap::new(), rounds: 0, best: None }
+    }
+
+    /// Notes `trace` measured at `latency`, the task's best if fastest.
+    fn remember(&mut self, trace: String, latency: Microseconds) {
+        let _earlier = self.known.insert(trace, latency);
+        if self.best.is_none_or(|best| latency < best) {
+            self.best = Some(latency);
+        }
     }
 
     /// The sketch whose turn it is, the sketches taking rounds in turn, and
@@ -228,6 +277,11 @@ impl Outcome {
         let task = self.report.task;
         self.report.records.push(TuningRecord { key: task, target: target.sm(), trace, latency });
         self.trained.push(MeasuredRecord { workload: task, kernel, latency });
+        self.measured.push(Measured { point, latency: Some(latency) });
+    }
+
+    /// Notes `point` as measured before, at `latency`.
+    fn recalled(&mut self, point: Point, latency: Microseconds) {
         self.measured.push(Measured { point, latency: Some(latency) });
     }
 

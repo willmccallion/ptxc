@@ -67,6 +67,30 @@ impl TuningRecord {
         }
         Ok(Self { key, target, trace: line.trace, latency: Microseconds::new(line.latency_us) })
     }
+
+    /// Every record of `text`, a file of JSON lines, in order; blank lines
+    /// are skipped.
+    pub fn parse_all(text: &str) -> Result<Vec<Self>, RecordError> {
+        let lines = text.lines().enumerate().filter(|(_, line)| !line.trim().is_empty());
+        lines
+            .map(|(at, line)| {
+                Self::from_line(line).map_err(|reason| RecordError { line: at + 1, reason })
+            })
+            .collect()
+    }
+
+    /// The schedule the record's trace replays to on `compute`, its
+    /// workload, validated for `target`; or why it does not apply.
+    pub fn replay(
+        &self,
+        compute: &Arc<ComputeDef>,
+        target: &Target,
+    ) -> Result<Schedule<Validated>, StaleRecord> {
+        parse_trace(Arc::clone(compute), &self.trace)
+            .map_err(StaleReason::from)
+            .and_then(|schedule| schedule.validate(target).map_err(StaleReason::from))
+            .map_err(|reason| StaleRecord { key: self.key, reason })
+    }
 }
 
 /// `sm_<major><minor>`, as `SmVersion` prints, the minor its last digit.
@@ -113,12 +137,7 @@ impl TuningRecords {
     /// each workload and target; blank lines are skipped.
     pub fn parse(text: &str) -> Result<Self, RecordError> {
         let mut records = Self::new();
-        for (at, line) in text.lines().enumerate() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            let record = TuningRecord::from_line(line)
-                .map_err(|reason| RecordError { line: at + 1, reason })?;
+        for record in TuningRecord::parse_all(text)? {
             records.insert(record);
         }
         Ok(records)
@@ -147,12 +166,8 @@ impl TuningRecords {
         compute: &Arc<ComputeDef>,
         target: &Target,
     ) -> Option<Result<Schedule<Validated>, StaleRecord>> {
-        let key = WorkloadKey::of(compute);
-        let record = self.best(key, target.sm())?;
-        let replayed = parse_trace(Arc::clone(compute), &record.trace)
-            .map_err(StaleReason::from)
-            .and_then(|schedule| schedule.validate(target).map_err(StaleReason::from));
-        Some(replayed.map_err(|reason| StaleRecord { key, reason }))
+        let record = self.best(WorkloadKey::of(compute), target.sm())?;
+        Some(record.replay(compute, target))
     }
 }
 
