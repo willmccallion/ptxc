@@ -5,12 +5,13 @@
 //! are checked against the eager executor's before a case is timed.
 
 mod cases;
+pub(crate) mod tune;
 
 use super::Timing;
 use crate::clocks::{ClockError, GpuIdentity, ensure_idle};
 use crate::results::{Case, Framework, Results, ResultsError};
 use cases::{ModelCase, ModelParams, cases, inputs};
-use ptxc_compiler::{Compilation, RecordError, StaleRecord, TuningRecords};
+use ptxc_compiler::{Compilation, Lowered, RecordError, StaleRecord, TuningRecords};
 use ptxc_core::{ByteSize, HostTensor};
 use ptxc_cuda::{Context, CudaError, Device, DeviceBuffer, DeviceOrdinal, Driver, Stream};
 use ptxc_program::Program;
@@ -54,6 +55,8 @@ pub(crate) enum ModelsError {
     Records(#[from] RecordError),
     #[error(transparent)]
     Stale(#[from] StaleRecord),
+    #[error("encoding the tuning results: {0}")]
+    TuneResults(serde_json::Error),
 }
 
 /// The suite's arguments.
@@ -140,14 +143,7 @@ fn run_case(
 /// `records`' schedules where given; a record that no longer applies is an
 /// error, as the run would not time what was tuned.
 fn compile(case: &ModelCase, records: Option<&TuningRecords>) -> Result<Program, ModelsError> {
-    let path = model(case.export)?;
-    let onnx = std::fs::read(&path)
-        .map_err(|source| ModelsError::Model { path: path.display().to_string(), source })?;
-    let target = preset(SmVersion::SM_89)?;
-    let lowered = Compilation::import(&onnx, &case.import_options(), target)?
-        .optimize()?
-        .partition()?
-        .lower()?;
+    let lowered = lowered(case)?;
     let scheduled = match records {
         Some(records) => lowered.schedule_with(records)?,
         None => lowered.schedule()?,
@@ -156,6 +152,19 @@ fn compile(case: &ModelCase, records: Option<&TuningRecords>) -> Result<Program,
         return Err(stale.clone().into());
     }
     Ok(scheduled.emit()?)
+}
+
+/// `case`'s model imported for its batch, for `sm_89`, and lowered up to
+/// scheduling.
+fn lowered(case: &ModelCase) -> Result<Compilation<Lowered>, ModelsError> {
+    let path = model(case.export)?;
+    let onnx = std::fs::read(&path)
+        .map_err(|source| ModelsError::Model { path: path.display().to_string(), source })?;
+    let target = preset(SmVersion::SM_89)?;
+    Ok(Compilation::import(&onnx, &case.import_options(), target)?
+        .optimize()?
+        .partition()?
+        .lower()?)
 }
 
 /// The tensors' bytes, as one host buffer: what a run copies in or out.

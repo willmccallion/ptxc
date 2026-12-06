@@ -3,15 +3,17 @@ results, `bench/results/<run>/`, as BENCHMARKING.md describes (D77).
 
 The README gets a summary per suite between its `<!-- bench:<suite>:begin
 -->` and `<!-- bench:<suite>:end -->` markers, which links to `<suite>.md`
-beside the results, where every case is. A suite with no ptxc results in
-the run is left as it was. Results from uncommitted code, a case that was
-not verified, and a series whose clocks moved are refused."""
+beside the results, where every case is; and where the run tuned the
+models, a table of the tuning against TVM's between the `tuning` markers.
+A suite with no ptxc results in the run is left as it was. Results from
+uncommitted code, a case that was not verified, and a series whose clocks
+moved are refused."""
 
 import os
 from collections.abc import Callable
 from pathlib import Path
 
-from . import conv_tables, gemm_tables, models_tables
+from . import conv_tables, gemm_tables, models_tables, tuning_tables
 from .tables import RenderError, Results, capped_note, load, replace_between, write_full
 
 __all__ = ["RenderError", "render"]
@@ -50,5 +52,10 @@ def render(directory: Path, readme: Path) -> list[str]:
         body = f"{summary(found)}{capped_note(loaded)}\n\nEvery case: [{link}]({link})."
         text = replace_between(text, suite, body)
         rendered.append(suite)
+    tuned = tuning_tables.tunings(directory)
+    if tuned is not None:
+        found = tuning_tables.rows(load(directory, "models"), tuned)
+        text = replace_between(text, "tuning", tuning_tables.summary(found))
+        rendered.append("tuning")
     readme.write_text(text)
     return rendered

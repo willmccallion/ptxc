@@ -143,6 +143,16 @@ copies to and from the host are timed apart.
 Every case: [bench/results/2026-12-04-fac175f/models.md](bench/results/2026-12-04-fac175f/models.md).
 <!-- bench:models:end -->
 
+### Tuning against TVM's MetaSchedule
+
+`ptxc tune` searches each model's workloads for a trial budget; TVM's
+MetaSchedule tunes the same file for as many trials. Times are as above;
+tuning times are wall-clock, from the first trial to the last.
+
+<!-- bench:tuning:begin -->
+Tuned results arrive with the M5 exit run.
+<!-- bench:tuning:end -->
+
 ## Pipeline
 
 ```
