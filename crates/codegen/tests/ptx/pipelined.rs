@@ -41,8 +41,9 @@ fn pipelined_over(compute: &Arc<ComputeDef>, stages: u32) -> String {
 
 #[test]
 fn a_pipelined_loop_divides_for_its_slots_once_an_iteration() {
-    // One row: every load of a thread's tile is under its own row guard.
-    let module = pipelined_over(&product([1, 64, 768]), 3);
+    // 17 rows, the fewest the 64-row tile takes (D99): every load of a
+    // thread's tile is under its own row guard.
+    let module = pipelined_over(&product([17, 64, 768]), 3);
 
     // One remainder by 3 for the slot an iteration reads, which every
     // guarded load reuses, and one for the slot it refills.

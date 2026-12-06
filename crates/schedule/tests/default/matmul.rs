@@ -131,6 +131,42 @@ fn on_cuda_cores_a_transposed_right_operand_is_staged_depth_by_columns_in_padded
     assert!(!plain.contains("reindex") && !plain.contains("pad_rows"), "{plain}");
 }
 
+/// An output of at most 16 rows takes a tile as tall as covers them, a
+/// thread summing up to 4 of them, 128 columns wide; one of 17 takes the
+/// 64 by 64 tile (#180).
+#[test]
+fn on_cuda_cores_an_output_of_few_rows_takes_a_tile_as_tall_as_they_are() {
+    let blocks_and_threads = |rows| {
+        let (_, launch) = scheduled(product(DType::F32, [1, rows, 256, 64], PLAIN));
+        launch_dims(launch)
+    };
+
+    let launches = [1, 3, 4, 12, 16, 17].map(blocks_and_threads);
+
+    let expected = [
+        ([2, 1, 1], [32, 1, 1]),
+        ([2, 1, 1], [32, 1, 1]),
+        ([2, 1, 1], [32, 1, 1]),
+        ([2, 1, 1], [32, 4, 1]),
+        ([2, 1, 1], [32, 4, 1]),
+        ([4, 1, 1], [16, 16, 1]),
+    ];
+    assert_eq!(launches, expected);
+}
+
+#[test]
+fn a_product_of_few_rows_matches_the_serial_schedule() {
+    for rows in [1, 3, 16] {
+        let compute =
+            product(DType::F32, [2, rows, 150, 70], Layout { b_transposed: true, ..PLAIN });
+        let values: Vec<f32> = (0..1000_u16).map(|n| (f32::from(n) * 0.37).sin()).collect();
+
+        let [tiled, serial] = tiled_and_serial(&compute, &inputs(&compute, &values));
+
+        assert_eq!(tiled, serial, "{rows} rows");
+    }
+}
+
 /// A transposed right operand's tile, its rows padded, takes more than a
 /// third of a block's shared memory with the left's, so the steps pipeline
 /// over two stages rather than three.
