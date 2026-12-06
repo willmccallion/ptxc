@@ -37,9 +37,23 @@ pub fn print_schedule<S>(schedule: &Schedule<S>) -> String {
         let _infallible = writeln!(out, " < {}", guard.extent.get());
     }
     out.push_str("trace\n");
+    for line in print_trace(schedule).lines() {
+        let _infallible = writeln!(out, "  {line}");
+    }
+    out
+}
+
+/// The text of `schedule`'s trace, one primitive a line, which
+/// `parse_trace` reads back:
+///
+/// ```text
+/// split %i [256]
+/// bind %i.0 blockIdx.x
+/// ```
+pub fn print_trace<S>(schedule: &Schedule<S>) -> String {
+    let mut out = String::new();
     for step in schedule.trace().steps() {
-        out.push_str("  ");
-        write_step(&mut out, (compute, loops), step);
+        write_step(&mut out, (schedule.compute(), schedule.loops()), step);
         out.push('\n');
     }
     out

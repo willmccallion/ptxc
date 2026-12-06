@@ -26,6 +26,7 @@ mod simplify_rules;
 mod swizzle;
 mod tensorize;
 mod tensorize_errors;
+mod trace_text;
 mod transposed;
 mod unroll;
 mod validate;
