@@ -6,13 +6,23 @@ pub(crate) mod matmul_loops;
 pub(crate) mod matmul_mma;
 pub(crate) mod matmul_shape;
 pub(crate) mod matmul_simt;
+pub(crate) mod products;
 pub(crate) mod reduction;
 
+use crate::rule::{RuleError, ScheduleRule, values};
+use crate::space::{Knob, Point, SearchSpace};
+use ptxc_loop::ComputeDef;
 use ptxc_loop::{LoopId, Open, Primitive, Schedule, ScheduleError, SplitFactor, ThreadAxis};
+use ptxc_target::Target;
+use std::sync::Arc;
 
 /// The threads a default block has: a multiple of the warp size that
 /// leaves room for several blocks on an SM.
 const BLOCK_THREADS: u64 = 256;
+
+/// The threads a block of the elementwise and reduction rules may have:
+/// whole warps, up to a block's limit.
+const THREADS: Knob = Knob { name: "threads", values: &[32, 64, 128, 256, 512, 1024] };
 
 /// The blocks a grid of large tiles needs to keep a GPU busy: about one per
 /// SM of a mid-range Ada part, hand-picked from the sweep until tuning
@@ -49,14 +59,75 @@ fn split_by(
     }
 }
 
-/// `id` split onto `blockIdx.x` and `threadIdx.x`, `BLOCK_THREADS` threads
-/// to a block. An empty loop stays serial, as it cannot be bound.
-fn spread_over_blocks(schedule: &mut Schedule<Open>, id: LoopId) -> Result<(), ScheduleError> {
-    let Some([blocks, threads]) = split_by(schedule, id, BLOCK_THREADS)? else { return Ok(()) };
+/// `id` split onto `blockIdx.x` and `threadIdx.x`, `threads` threads to a
+/// block. An empty loop stays serial, as it cannot be bound.
+fn spread_over_blocks(
+    schedule: &mut Schedule<Open>,
+    id: LoopId,
+    threads: u64,
+) -> Result<(), ScheduleError> {
+    let Some([blocks, threads]) = split_by(schedule, id, threads)? else { return Ok(()) };
     bind(schedule, blocks, ThreadAxis::BlockX)?;
     bind(schedule, threads, ThreadAxis::ThreadX)
 }
 
 fn bind(schedule: &mut Schedule<Open>, id: LoopId, axis: ThreadAxis) -> Result<(), ScheduleError> {
     schedule.apply(Primitive::Bind { loop_: id, axis })
+}
+
+/// A rule whose one knob is its blocks' threads: the elementwise and the
+/// reduction rules.
+pub(crate) struct ThreadsRule {
+    name: &'static str,
+    applies: fn(&ComputeDef) -> bool,
+    schedule: fn(&mut Schedule<Open>, u64) -> Result<(), ScheduleError>,
+}
+
+/// Every spatial loop fused and spread over blocks.
+pub(crate) const ELEMENTWISE: ThreadsRule = ThreadsRule {
+    name: "elementwise",
+    applies: elementwise::is_elementwise,
+    schedule: elementwise::flatten_over_blocks,
+};
+
+/// A thread per output, reducing it serially (D73).
+pub(crate) const THREAD_PER_OUTPUT: ThreadsRule = ThreadsRule {
+    name: "thread_per_output",
+    applies: reduction::reduces_untiled,
+    schedule: reduction::one_thread_per_output,
+};
+
+/// A block per output row, its threads combining through shared memory.
+pub(crate) const BLOCK_PER_ROW: ThreadsRule = ThreadsRule {
+    name: "block_per_row",
+    applies: reduction::reduces_untiled,
+    schedule: reduction::one_block_per_row,
+};
+
+impl ScheduleRule for ThreadsRule {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn applies(&self, compute: &ComputeDef, _target: &Target) -> bool {
+        (self.applies)(compute)
+    }
+
+    fn space(&self) -> SearchSpace {
+        SearchSpace::new(vec![THREADS])
+    }
+
+    fn default_point(&self, _compute: &Arc<ComputeDef>, _target: &Target) -> Point {
+        Point::new(vec![BLOCK_THREADS])
+    }
+
+    fn apply(
+        &self,
+        schedule: &mut Schedule<Open>,
+        point: &Point,
+        _target: &Target,
+    ) -> Result<(), RuleError> {
+        let [threads] = values(self.name, &self.space(), point)?;
+        Ok((self.schedule)(schedule, threads)?)
+    }
 }

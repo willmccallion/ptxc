@@ -9,6 +9,7 @@ use ptxc_loop::ScheduleError;
 use ptxc_lower::LowerError;
 use ptxc_onnx::ImportError;
 use ptxc_program::ProgramError;
+use ptxc_schedule::RuleError;
 use thiserror::Error;
 
 /// Why a model did not compile.
@@ -26,9 +27,12 @@ pub enum CompileError {
     /// A group did not lower.
     #[error(transparent)]
     Lower(#[from] LowerError),
-    /// A stage's default schedule did not apply.
+    /// A schedule did not apply.
     #[error(transparent)]
     Schedule(#[from] ScheduleError),
+    /// A stage's rule did not schedule it.
+    #[error(transparent)]
+    Rule(#[from] RuleError),
     /// A kernel did not generate.
     #[error(transparent)]
     Codegen(#[from] CodegenError),

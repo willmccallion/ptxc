@@ -2,24 +2,35 @@
 //! row and combining their partial results in shared memory, or, for a
 //! row no longer than a warp, one thread per output element.
 
-use super::{BLOCK_THREADS, bind, fused, split_by, spread_over_blocks};
-use ptxc_loop::{LoopId, LoopKind, Open, Schedule, ScheduleError, ThreadAxis};
+use super::conv_implicit_gemm::implicit_gemm;
+use super::matmul_shape::product;
+use super::{bind, fused, split_by, spread_over_blocks};
+use ptxc_loop::{
+    ComputeDef, IterKind, LoopId, LoopKind, Open, Schedule, ScheduleError, ThreadAxis,
+};
 
-/// Fuses the spatial loops into one spread over blocks of threads, each
-/// thread reducing its own output serially: as Ansor's cross-thread
-/// reduction rule leaves a reduction no longer than a warp to one thread,
-/// which sums it faster than a block can share it (D73).
-pub(crate) fn one_thread_per_output(schedule: &mut Schedule<Open>) -> Result<(), ScheduleError> {
+/// Fuses the spatial loops into one spread over blocks of `threads`
+/// threads, each thread reducing its own output serially: as Ansor's
+/// cross-thread reduction rule leaves a reduction no longer than a warp to
+/// one thread, which sums it faster than a block can share it (D73).
+pub(crate) fn one_thread_per_output(
+    schedule: &mut Schedule<Open>,
+    threads: u64,
+) -> Result<(), ScheduleError> {
     let (spatial, _) = by_kind(schedule);
     let Some(outputs) = fused(schedule, &spatial)? else { return Ok(()) };
-    spread_over_blocks(schedule, outputs)
+    spread_over_blocks(schedule, outputs, threads)
 }
 
 /// Fuses the spatial loops into rows, each bound to a block, and the
-/// reduction loops into one, split so `threadIdx.x` takes consecutive
-/// elements and a tree combines the threads' partial results. An empty
-/// output, or an empty row, stays serial, as an empty loop cannot be bound.
-pub(crate) fn one_block_per_row(schedule: &mut Schedule<Open>) -> Result<(), ScheduleError> {
+/// reduction loops into one, split so `threads` threads on `threadIdx.x`
+/// take consecutive elements and a tree combines their partial results.
+/// An empty output, or an empty row, stays serial, as an empty loop cannot
+/// be bound.
+pub(crate) fn one_block_per_row(
+    schedule: &mut Schedule<Open>,
+    threads: u64,
+) -> Result<(), ScheduleError> {
     let (spatial, reduced) = by_kind(schedule);
     if let Some(rows) = fused(schedule, &spatial)? {
         // No output rows, no work: the kernel stays serial.
@@ -29,7 +40,7 @@ pub(crate) fn one_block_per_row(schedule: &mut Schedule<Open>) -> Result<(), Sch
         bind(schedule, rows, ThreadAxis::BlockX)?;
     }
     let Some(row) = fused(schedule, &reduced)? else { return Ok(()) };
-    let Some([_, lanes]) = split_by(schedule, row, BLOCK_THREADS)? else { return Ok(()) };
+    let Some([_, lanes]) = split_by(schedule, row, threads)? else { return Ok(()) };
     bind(schedule, lanes, ThreadAxis::ThreadX)
 }
 
@@ -41,4 +52,11 @@ fn by_kind(schedule: &Schedule<Open>) -> (Vec<LoopId>, Vec<LoopId>) {
 
 fn extent(schedule: &Schedule<Open>, id: LoopId) -> u64 {
     schedule.loops().loops()[id].extent.get()
+}
+
+/// Whether `compute` reduces, and is no matrix product or convolution,
+/// which the tiled rules take.
+pub(crate) fn reduces_untiled(compute: &ComputeDef) -> bool {
+    let reduces = compute.iter_vars().iter().any(|axis| axis.kind == IterKind::Reduce);
+    reduces && product(compute).is_none() && implicit_gemm(compute).is_none()
 }

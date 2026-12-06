@@ -8,6 +8,7 @@ mod conv;
 mod matmul;
 mod matmul_mma;
 mod records;
+mod sketches;
 mod split_k;
 mod trace_text;
 
