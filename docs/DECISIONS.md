@@ -2512,3 +2512,33 @@ the old one.
   (#64); this is the default until it does.
 - **Supersedes:** D93's padding by a warp's lanes over the depth.
 
+## D99. A CUDA-core product of few rows takes a tile as tall as they are
+
+- **Context:** the SIMT rule's one tile is 64 rows tall, so a product of
+  1 to 16 rows, as decoding's projections are, kept 16 rows of threads
+  summing rows past the output, and its 64-column blocks numbered too few
+  to keep the GPU busy, with too little work each for split-K (D75) to
+  divide. Its time did not fall with its rows: 45 µs for 4 by 3072 by 768,
+  where cuBLAS takes 11 (#180).
+- **Options:**
+  - a GEMV kernel, a warp's lanes along the depth and a shuffle to sum
+    them, as cuBLAS's `gemv` and TVM's schedules for one row do: loop IR
+    combines a reduction across threads only through shared memory and
+    stages no tile in such a kernel (`CacheCrossThread`);
+  - the SIMT rule's own structure with a tile chosen by the output's
+    rows, as the tensor-core rule chooses its tile (D74).
+- **Choice:** the second. An output of at most 16 rows takes a tile as
+  tall as covers them, each thread summing up to 4 of them, and 128
+  columns wide, 32 threads of 4 each: 1 by 128 for one row, 4 by 128 for
+  up to 4, and up to 16 by 128 with 4 rows of threads. Its blocks number
+  few enough that split-K divides the sum among more.
+- **Result:** on an RTX 4060 Ti at 2295 MHz, f32 NN products of 1, 4 and
+  16 rows with BERT's and GPT-2's projections ran 1.8 to 3.5 times faster,
+  ahead of cuBLAS at 16 rows, and at 1 and 4 within 3 µs of it or ahead.
+  NT gained 1.6 to 2.8 times at 16 rows but only 1.0 to 2.0 at 1 and 4,
+  still 2 to 3 times cuBLAS: its transposed right operand, nearly all the
+  bytes such a product moves, is filled 4 bytes a copy.
+- **Reason:** the rule keeps one structure, which the search can tune
+  across row counts, and the kernel class it lacks, a warp summing one
+  output, is a separate change.
+

@@ -25,6 +25,28 @@ const TILE: BlockTile = BlockTile {
     stages: StageCount::new(3),
 };
 
+/// The most output rows the tile for few rows takes.
+const FEW_ROWS: u64 = 16;
+
+/// The most rows of its output one thread of the tile for few rows sums.
+const FEW_ROWS_PER_THREAD: u64 = 4;
+
+/// The tile for an output of `rows` rows: `TILE`, or for no more than
+/// `FEW_ROWS`, a tile as few rows tall as covers them, a thread summing up
+/// to 4, and 128 columns wide, 32 threads of 4 each, so no thread sums
+/// rows past the output's and the columns spread over more blocks (#180).
+fn tile_for(rows: u64) -> BlockTile {
+    if rows > FEW_ROWS {
+        return TILE;
+    }
+    let per_thread = rows.next_power_of_two().min(FEW_ROWS_PER_THREAD);
+    BlockTile {
+        threads: TileShape { rows: rows.div_ceil(per_thread).next_power_of_two(), columns: 32 },
+        per_thread: TileShape { rows: per_thread, columns: 4 },
+        ..TILE
+    }
+}
+
 /// The elements of the depth a thread's fragments hold: as many as one
 /// 16-byte load of f32 reads along a row of the depth.
 const FRAGMENT_DEPTH: u64 = 4;
@@ -53,12 +75,13 @@ pub(crate) fn tiled_on_cuda_cores(
         Some(product) => stage_rhs_by_depth(schedule, product)?,
         None => None,
     };
+    let tile = tile_for(schedule.loops().loops()[loops.row].extent.get());
     let [row_block, row_thread, row_own] =
-        parts(schedule, loops.row, &[TILE.threads.rows, TILE.per_thread.rows])?;
+        parts(schedule, loops.row, &[tile.threads.rows, tile.per_thread.rows])?;
     let [column_block, column_thread, column_own] =
-        parts(schedule, loops.column, &[TILE.threads.columns, TILE.per_thread.columns])?;
+        parts(schedule, loops.column, &[tile.threads.columns, tile.per_thread.columns])?;
     let [step, fragment, fragment_depth] =
-        parts(schedule, loops.depth, &[TILE.depth / FRAGMENT_DEPTH, FRAGMENT_DEPTH])?;
+        parts(schedule, loops.depth, &[tile.depth / FRAGMENT_DEPTH, FRAGMENT_DEPTH])?;
     let mut order = loops.batch.clone();
     order.extend([row_block, column_block, row_thread, column_thread]);
     order.extend([step, fragment, fragment_depth, row_own, column_own]);
@@ -70,7 +93,7 @@ pub(crate) fn tiled_on_cuda_cores(
     if let Some(tensor) = by_depth {
         pad_rows_by_depth(schedule, tensor)?;
     }
-    pipeline_step(schedule, (step, TILE.stages), target)?;
+    pipeline_step(schedule, (step, tile.stages), target)?;
     for tensor in loops.operands {
         schedule.apply(Primitive::CacheLocal { tensor, at: fragment })?;
     }

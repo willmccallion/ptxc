@@ -56,6 +56,14 @@ fn a_batched_f32_matmul_matches_bit_for_bit() {
     matches_interpreter(Op::MatMul, &[floats(&[2, 70, 21], 1), floats(&[2, 21, 75], 2)]);
 }
 
+/// Products of few rows take a tile as tall as they are (#180).
+#[test]
+fn f32_matmuls_of_few_rows_match_bit_for_bit() {
+    for rows in [1, 3, 16] {
+        matches_interpreter(Op::MatMul, &[floats(&[rows, 100], 10), floats(&[100, 300], 11)]);
+    }
+}
+
 #[test]
 fn an_f16_matmul_broadcasting_its_left_operand_matches_bit_for_bit() {
     matches_interpreter(Op::MatMul, &[halves(&[70, 21], 3), halves(&[3, 21, 45], 4)]);

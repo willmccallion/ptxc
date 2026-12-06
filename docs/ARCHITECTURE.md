@@ -589,7 +589,8 @@ and the GPU tests check them.
   copying its rows and columns of both operands into registers every 4
   elements of the depth with 16-byte loads (D97); a right operand stored
   depth innermost is staged depth by columns, as the threads read it, its
-  tile's rows padded (D93). Where the target has
+  tile's rows padded (D93). An output of at most 16 rows takes a tile as
+  tall as covers them, 128 columns wide (D99). Where the target has
   an `mma` for the product's operand and sum types (f16, bf16, FP8, 8-bit
   integers), it tiles it on tensor cores instead: a block's four warps each
   hold 4 by 8 `mma` tiles of a 128 by 128 block tile, or 2 by 4 of a 64 by
