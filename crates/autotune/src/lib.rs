@@ -8,3 +8,4 @@ mod task;
 mod tuner;
 
 pub use measure::{Candidate, GpuMeasurer, MeasureError, Measurer, ModelOnly, Timing};
+pub use search::{Evolution, EvolutionarySearch, Measured, RandomSearch, SearchStrategy};
