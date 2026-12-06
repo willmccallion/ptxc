@@ -14,6 +14,7 @@ mod pipeline;
 mod reduction;
 mod reindex;
 mod tensorize;
+mod warp_reduce;
 
 use crate::schedule::{LoopAnnotation, LoopKind, Schedule, Validated};
 use crate::stmt::{LaunchShape, LoweredKernel, MemScope};

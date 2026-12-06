@@ -104,6 +104,22 @@ pub enum Stmt {
     },
     /// Waits for every thread of the block, as `__syncthreads`.
     Barrier,
+    /// Sets `target[target_index]`, a local buffer's element, to the
+    /// `source[source_index]` of the lane `offset` above in the warp, or to
+    /// its own where that lane is past the warp's last, as
+    /// `shfl.sync.down` does; the whole warp executes it at once.
+    ShuffleDown {
+        /// The local buffer written.
+        target: BufferId,
+        /// The element written.
+        target_index: ExprId,
+        /// The local buffer read, in the other lane.
+        source: BufferId,
+        /// The element read.
+        source_index: ExprId,
+        /// How many lanes above the value comes from.
+        offset: LaneOffset,
+    },
     /// Starts copying `run` adjacent elements of `source`, a global buffer,
     /// from `source_index` into `target`, a shared buffer, from
     /// `target_index`, as `cp.async` does: zeros where any of `bounds`
@@ -183,6 +199,25 @@ pub enum Stmt {
     },
 }
 
+/// How many lanes apart two lanes of a warp are: 1 to 31.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct LaneOffset(u32);
+
+impl LaneOffset {
+    /// The offset `lanes`, if it is from 1 to 31.
+    pub const fn new(lanes: u32) -> Option<Self> {
+        if lanes >= 1 && lanes < WARP_LANES { Some(Self(lanes)) } else { None }
+    }
+
+    /// The lanes.
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+/// The lanes of a warp.
+pub const WARP_LANES: u32 = 32;
+
 impl Stmt {
     /// Whether `self` or any statement inside it is an `Mma`.
     pub(crate) fn has_mma(&self) -> bool {
@@ -198,6 +233,7 @@ impl Stmt {
             }
             Self::Mma { .. } => true,
             Self::Store { .. }
+            | Self::ShuffleDown { .. }
             | Self::Barrier
             | Self::FragmentFill { .. }
             | Self::FragmentLoad { .. }
@@ -224,7 +260,9 @@ impl Stmt {
             | Self::FragmentFill { .. }
             | Self::AsyncCommit
             | Self::AsyncWait { .. } => false,
-            Self::AsyncCopy { source, .. } | Self::FragmentLoad { source, .. } => *source == buffer,
+            Self::AsyncCopy { source, .. }
+            | Self::FragmentLoad { source, .. }
+            | Self::ShuffleDown { source, .. } => *source == buffer,
             Self::Mma { a, b, accumulator, .. } => {
                 [a, b, accumulator].iter().any(|operand| operand.buffer == buffer)
             }

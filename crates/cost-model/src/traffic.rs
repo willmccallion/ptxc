@@ -87,6 +87,10 @@ impl Counter<'_> {
                 self.access(*buffer, times);
                 self.value(value, times);
             }
+            Stmt::ShuffleDown { target, source, .. } => {
+                self.access(*target, times);
+                self.access(*source, times);
+            }
             Stmt::AsyncCopy { target, source, run, .. } => {
                 let elements = times * to_f64(run.get());
                 self.access(*target, elements);

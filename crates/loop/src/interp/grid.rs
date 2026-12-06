@@ -151,22 +151,17 @@ impl Block<'_, '_> {
                 self.exec(body, active)
             }
             Stmt::LoadIndex { var, buffer, index, body } => {
-                for &thread in active {
-                    let position = self.index(*index, thread)?;
-                    let loaded = self.load(*buffer, position, thread)?.int();
-                    let _previous = self.threads[thread].vars.insert(*var, loaded);
-                }
+                self.load_indices(*var, (*buffer, *index), active)?;
                 self.exec(body, active)
             }
             Stmt::Store { buffer, index, value } => {
-                for &thread in active {
-                    let position = self.index(*index, thread)?;
-                    let stored = self.value(value, thread)?;
-                    self.store(*buffer, position, stored, thread)?;
-                }
-                Ok(())
+                self.store_each((*buffer, *index), value, active)
             }
             Stmt::Barrier => self.barrier(active),
+            Stmt::ShuffleDown { target, target_index, source, source_index, offset } => {
+                let ends = ((*target, *target_index), (*source, *source_index));
+                self.shuffle_down(ends, *offset, active)
+            }
             Stmt::AsyncCopy { target, target_index, source, source_index, run, bounds } => {
                 let ends = [(*target, *target_index), (*source, *source_index)];
                 self.start_copies(ends, (*run, bounds), active)
@@ -187,6 +182,38 @@ impl Block<'_, '_> {
                 self.each_element(*fragment, [*row, *column], body, active)
             }
         }
+    }
+
+    /// Binds `var`, in each active thread, to the integer at `index` of
+    /// `buffer`.
+    fn load_indices(
+        &mut self,
+        var: VarId,
+        (buffer, index): (BufferId, ExprId),
+        active: &[usize],
+    ) -> Result<(), RunError> {
+        for &thread in active {
+            let position = self.index(index, thread)?;
+            let loaded = self.load(buffer, position, thread)?.int();
+            let _previous = self.threads[thread].vars.insert(var, loaded);
+        }
+        Ok(())
+    }
+
+    /// Stores `value`, as each active thread computes it, at `index` of
+    /// `buffer`.
+    fn store_each(
+        &mut self,
+        (buffer, index): (BufferId, ExprId),
+        value: &ValueExpr,
+        active: &[usize],
+    ) -> Result<(), RunError> {
+        for &thread in active {
+            let position = self.index(index, thread)?;
+            let stored = self.value(value, thread)?;
+            self.store(buffer, position, stored, thread)?;
+        }
+        Ok(())
     }
 
     /// Ends the phase, which every thread of the block must reach.

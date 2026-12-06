@@ -91,6 +91,9 @@ pub enum VerifyError {
     /// A fragment statement some lanes of a warp may not reach.
     #[error("a fragment statement is under a condition that depends on the thread")]
     DivergentWarp,
+    /// A shuffle between buffers that are not both local.
+    #[error("{0} is shuffled between lanes but is not local")]
+    ShuffleNotLocal(TensorName),
     /// A fragment statement in a block whose threads do not fill whole warps.
     #[error("a fragment statement runs in a block that is not a whole number of warps")]
     PartialWarp,

@@ -110,6 +110,10 @@ impl Computed<'_> {
                     self.access(read, at);
                 }
             }
+            Stmt::ShuffleDown { target, target_index, source, source_index, .. } => {
+                self.access(*target, *target_index);
+                self.access(*source, *source_index);
+            }
             Stmt::Barrier | Stmt::AsyncCopy { .. } | Stmt::AsyncCommit | Stmt::AsyncWait { .. } => {
             }
             Stmt::FragmentFill { fragment, .. } | Stmt::FragmentLoad { fragment, .. } => {

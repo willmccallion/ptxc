@@ -76,7 +76,8 @@ fn accesses(stmt: &Stmt, found: &mut Vec<Access>) {
             found.push(Access::Element(*buffer, *index));
             value_accesses(value, found);
         }
-        Stmt::AsyncCopy { target, target_index, source, source_index, .. } => {
+        Stmt::AsyncCopy { target, target_index, source, source_index, .. }
+        | Stmt::ShuffleDown { target, target_index, source, source_index, .. } => {
             found.extend([
                 Access::Element(*target, *target_index),
                 Access::Element(*source, *source_index),

@@ -225,6 +225,47 @@ fn a_row_sum_and_argmax_reduce_through_shared_memory() {
     check_against_interpreter(argmax, &[HostTensor::new(shape(&[3, 300]), halves.into()).unwrap()]);
 }
 
+/// `compute`, a row reduction, its rows over blocks and its reduction
+/// split into 32 lanes on `threadIdx.x`, which combine by shuffles.
+fn warp_rows(compute: ComputeDef) -> ptxc_loop::LoweredKernel {
+    let mut schedule = Schedule::new(Arc::new(compute));
+    let nest = schedule.loops().nest().to_vec();
+    let lanes = schedule.split(nest[1], vec![SplitFactor::new(32).unwrap()]).unwrap();
+    schedule.apply(Primitive::Bind { loop_: lanes[1], axis: ThreadAxis::ThreadX }).unwrap();
+    schedule.apply(Primitive::Bind { loop_: nest[0], axis: ThreadAxis::BlockX }).unwrap();
+    schedule.validate(&preset(SmVersion::SM_89).unwrap()).unwrap().lower()
+}
+
+#[test]
+fn row_reductions_shared_by_a_warp_combine_by_shuffles_bit_for_bit() {
+    let values: Vec<f32> = (0..900_u16).map(|n| (f32::from(n) * 0.731).sin()).collect();
+    let input = |data: TensorData| HostTensor::new(shape(&[3, 300]), data).unwrap();
+    let reduce =
+        |op| move |axis, body| TensorExpr::Reduce { op, axes: vec![axis], body: Box::new(body) };
+    let argmax = |axis, body| TensorExpr::ArgReduce {
+        kind: ArgKind::Max,
+        tie: TieBreak::Last,
+        axis,
+        body: Box::new(body),
+    };
+    let halves: Vec<F16> = values.iter().map(|&v| F16::from_f32(v)).collect();
+    let bytes: Vec<i8> =
+        (0..900_i32).map(|n| i8::try_from((n * 37) % 256 - 128).unwrap()).collect();
+    let wide: Vec<i64> = (0..900_i64).map(|n| (n * 7_919) << 33).collect();
+    let cases = [
+        (rows(DType::F32, reduce(ReduceOp::Sum)), input(values.into())),
+        (rows(DType::F16, argmax), input(halves.into())),
+        (rows(DType::I8, reduce(ReduceOp::Max)), input(bytes.into())),
+        (rows(DType::I64, reduce(ReduceOp::Sum)), input(wide.into())),
+    ];
+
+    for (compute, data) in cases {
+        let kernel = warp_rows(compute);
+        assert_eq!(kernel.smem().get(), 0);
+        let _outputs = match_interpreter(&kernel, std::slice::from_ref(&data), "").unwrap();
+    }
+}
+
 /// A row maximum of `i8`s, each thread's partial maximum held in a byte of
 /// a register, which must read back sign-extended for negatives to compare
 /// below positives.

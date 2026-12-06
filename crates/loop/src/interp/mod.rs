@@ -12,6 +12,7 @@ mod grid;
 mod memory;
 mod ops;
 mod race;
+mod shuffle;
 mod tensors;
 mod value;
 mod warp;

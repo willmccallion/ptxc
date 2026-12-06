@@ -229,6 +229,13 @@ pub(crate) enum Instr {
         guard: Option<(RegId, bool)>,
     },
     BarSync,
+    /// `shfl.sync.down.b32` over the whole warp: `dst` takes `src` from the
+    /// lane `offset` above, or its own past the warp's last lane.
+    ShflDown {
+        dst: RegId,
+        src: Operand,
+        offset: u32,
+    },
     /// A load of `dst.len()` adjacent 32-bit words, 2 or 4, as one vector.
     LdVector {
         space: Space,

@@ -85,6 +85,7 @@ fn collect_mmas(stmt: &Stmt, mmas: &mut Vec<(MmaInstruction, [FragmentTile; 3])>
         }
         Stmt::Store { .. }
         | Stmt::Barrier
+        | Stmt::ShuffleDown { .. }
         | Stmt::AsyncCopy { .. }
         | Stmt::AsyncCommit
         | Stmt::AsyncWait { .. }

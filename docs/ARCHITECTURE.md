@@ -422,6 +422,8 @@ pub enum Stmt {
     LoadIndex { var: VarId, buffer: BufferId, index: ExprId, body: Box<Stmt> },
     Store { buffer: BufferId, index: ExprId, value: ValueExpr },
     Barrier,
+    ShuffleDown { target: BufferId, target_index: ExprId, source: BufferId, source_index: ExprId,
+                  offset: LaneOffset },                                 // shfl.sync.down between local elements
     FragmentFill { fragment: FragmentTile, value: Scalar },              // the whole warp at once
     FragmentLoad { fragment: FragmentTile, source: BufferId, at: TileAccess }, // from shared memory
     Mma { instruction: MmaInstruction, a: FragmentTile, b: FragmentTile, accumulator: FragmentTile },
@@ -453,7 +455,9 @@ reduction loop, as TVM's `decompose_reduction` does, and an f32 sum of a
 product accumulates through a fused multiply-add (D57). A reduction bound
 to a thread axis combines the threads' partials in shared memory with a
 halving tree, with barriers only where every thread reaches them, as
-TVM's cross-thread allreduce does.
+TVM's cross-thread allreduce does. Where its lanes are exactly a warp's,
+`threadIdx.x` over 32, five `ShuffleDown`s halve them instead, with no
+shared memory or barrier, as TVM's warp allreduce does (D106).
 Arg-reductions combine (value, position) pairs by a rule that depends only
 on both, so any loop order or thread split gives the same position. A
 staged input's loop allocates its tile, and each iteration fills it between

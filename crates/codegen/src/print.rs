@@ -192,6 +192,12 @@ fn write_instr(f: &mut fmt::Formatter<'_>, instr: &Instr) -> fmt::Result {
 }
 
 /// `instr` as PTX, without the indent and semicolon an instruction takes.
+/// `shfl.sync.down.b32`: the clamp 31 keeps the whole warp one segment,
+/// and every lane takes part, so the member mask is all of them.
+fn shuffle_down(dst: RegId, src: Operand, offset: u32) -> String {
+    format!("shfl.sync.down.b32 {}, {}, {offset}, 31, -1", reg(dst), operand(src))
+}
+
 fn instr_text(instr: &Instr) -> String {
     match instr {
         Instr::Label(at) => format!("{}:", label(*at)),
@@ -242,6 +248,7 @@ fn instr_text(instr: &Instr) -> String {
         Instr::AddressOf { dst, name } => format!("mov.u64 {}, {name}", reg(*dst)),
         Instr::Increment { dst } => format!("add.s64 {0}, {0}, 1", reg(*dst)),
         Instr::BarSync => "bar.sync 0".to_owned(),
+        Instr::ShflDown { dst, src, offset } => shuffle_down(*dst, *src, *offset),
         Instr::LdVector { space: at, dst, addr } => vector_load(*at, dst, addr),
         Instr::StVector { space: at, src, addr } => vector_store(*at, src, addr),
         Instr::CpAsync { size, dst, src, copied } => copy_async(*size, [dst, src], *copied),

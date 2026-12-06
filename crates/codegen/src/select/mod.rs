@@ -18,6 +18,7 @@ mod mma;
 mod ops;
 mod position;
 mod registers;
+mod shuffle;
 mod swizzle;
 mod values;
 mod vector;
