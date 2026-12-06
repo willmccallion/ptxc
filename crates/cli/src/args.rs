@@ -114,6 +114,10 @@ pub(crate) struct CompileArgs {
     /// A size for a symbolic dimension, such as `batch=8`.
     #[arg(long = "dim", value_name = "NAME=SIZE", value_parser = parse_dim)]
     pub(crate) dims: Vec<(String, Dim)>,
+    /// A file of tuning records, whose schedules replace the defaults of
+    /// the stages they were tuned for.
+    #[arg(long, value_name = "FILE.jsonl")]
+    pub(crate) tuning_db: Option<PathBuf>,
 }
 
 /// `ptxc run`'s arguments.

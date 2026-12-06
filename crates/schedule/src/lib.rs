@@ -11,4 +11,5 @@ mod split_k;
 mod tiling;
 
 pub use default::default_schedule;
+pub use record::{RecordError, StaleReason, StaleRecord, TuningRecord, TuningRecords, WorkloadKey};
 pub use split_k::split_k;

@@ -4,6 +4,7 @@
 
 use crate::emit::emit;
 use crate::error::CompileError;
+use crate::tuning_db::stage_kernel;
 use ptxc_core::IndexVec;
 use ptxc_graph::{Graph, GroupId, Partitioned as PartitionedGraph};
 use ptxc_graph_opt::{GreedyPartitioner, Partitioner, PassManager};
@@ -11,6 +12,7 @@ use ptxc_loop::{ComputeDef, LoweredKernel};
 use ptxc_lower::LoweredGroup;
 use ptxc_onnx::{ImportOptions, import_model};
 use ptxc_program::Program;
+use ptxc_schedule::{StaleRecord, TuningRecords};
 use ptxc_target::Target;
 use std::sync::Arc;
 
@@ -53,6 +55,8 @@ pub struct Scheduled {
     pub(crate) partitioned: PartitionedGraph,
     pub(crate) groups: IndexVec<GroupId, LoweredGroup>,
     pub(crate) kernels: IndexVec<GroupId, Vec<LoweredKernel>>,
+    /// The records that did not apply, whose stages took their defaults.
+    stale: Vec<StaleRecord>,
 }
 
 impl Compilation<Imported> {
@@ -95,45 +99,65 @@ impl Compilation<Optimized> {
 }
 
 impl Compilation<Partitioned> {
-    /// Each group lowered to stages.
+    /// Each group lowered to stages, each product that leaves the GPU idle
+    /// split along its sum (D75).
     pub fn lower(self) -> Result<Compilation<Lowered>, CompileError> {
         let Partitioned { partitioned } = self.state;
-        let groups = ptxc_lower::lower(&partitioned)?;
-        Ok(Compilation { state: Lowered { partitioned, groups }, target: self.target })
+        let target = self.target;
+        let split = |compute: &Arc<ComputeDef>| ptxc_schedule::split_k(compute, &target);
+        let groups = ptxc_lower::lower(&partitioned)?
+            .into_iter()
+            .map(|group| group.with_split_reductions(split))
+            .collect::<Result<IndexVec<_, _>, _>>()?;
+        Ok(Compilation { state: Lowered { partitioned, groups }, target })
     }
 }
 
 impl Compilation<Lowered> {
-    /// Each stage under its default schedule, lowered to a kernel, after
-    /// each product that leaves the GPU idle is split along its sum (D75).
-    // NOTE: ARCHITECTURE.md's `schedule` takes a tuning database; M2 has
-    // only the default schedules, and the database comes with M5.
+    /// Every stage's compute definition, in group then stage order: the
+    /// workloads a schedule is chosen for, and a tuner tunes.
+    pub fn stages(&self) -> impl Iterator<Item = &Arc<ComputeDef>> {
+        self.state
+            .groups
+            .iter()
+            .flat_map(|group| group.stages().iter().map(ptxc_lower::Stage::compute))
+    }
+
+    /// Each stage under its default schedule, lowered to a kernel.
     pub fn schedule(self) -> Result<Compilation<Scheduled>, CompileError> {
+        self.schedule_with(&TuningRecords::new())
+    }
+
+    /// As `schedule`, but each stage whose workload has a record for the
+    /// target takes the record's schedule; a record that no longer applies
+    /// is kept, in `stale_records`, and its stage takes its default.
+    pub fn schedule_with(
+        self,
+        records: &TuningRecords,
+    ) -> Result<Compilation<Scheduled>, CompileError> {
         let Lowered { partitioned, groups } = self.state;
         let target = self.target;
-        let split = |compute: &Arc<ComputeDef>| ptxc_schedule::split_k(compute, &target);
-        let groups = groups
-            .into_iter()
-            .map(|group| group.with_split_reductions(split))
-            .collect::<Result<IndexVec<_, _>, _>>()?;
-        let kernels = groups
-            .iter()
-            .map(|group| {
-                group
-                    .stages()
-                    .iter()
-                    .map(|stage| {
-                        let compute = Arc::clone(stage.compute());
-                        Ok(ptxc_schedule::default_schedule(compute, &target)?.lower())
-                    })
-                    .collect::<Result<Vec<_>, CompileError>>()
-            })
-            .collect::<Result<_, _>>()?;
-        Ok(Compilation { state: Scheduled { partitioned, groups, kernels }, target })
+        let mut stale = Vec::new();
+        let mut kernels = IndexVec::new();
+        for group in &groups {
+            let mut group_kernels = Vec::new();
+            for stage in group.stages() {
+                let (kernel, unused) = stage_kernel(stage.compute(), records, &target)?;
+                group_kernels.push(kernel);
+                stale.extend(unused);
+            }
+            let _group: GroupId = kernels.push(group_kernels);
+        }
+        Ok(Compilation { state: Scheduled { partitioned, groups, kernels, stale }, target })
     }
 }
 
 impl Compilation<Scheduled> {
+    /// The tuning records whose traces no longer applied to their stages.
+    pub fn stale_records(&self) -> &[StaleRecord] {
+        &self.state.stale
+    }
+
     /// The program: every kernel emitted, every buffer placed.
     pub fn emit(self) -> Result<Program, CompileError> {
         emit(&self.state, &self.target)

@@ -623,8 +623,12 @@ and the GPU tests check them.
   pipelines, XOR-swizzled shared memory as in CUTLASS's layouts), and
   implicit-GEMM convolution. Fusing attention online (FlashAttention-2's
   schedule) is the M6 rule.
-- `TuningRecord { key: WorkloadKey, target: SmVersion, trace: Trace, latency: Microseconds }`.
-  `WorkloadKey` is a hash of the canonical text of the `ComputeDef`.
+- `TuningRecord { key: WorkloadKey, target: SmVersion, trace: String, latency: Microseconds }`,
+  the trace as `print_trace` writes it, read back against the workload's
+  definition. `WorkloadKey` is a 64-bit FNV-1a hash of the `ComputeDef`'s
+  text without its name, which carries the node it was lowered from.
+  `TuningRecords` reads a JSON-lines file, keeping the fastest record per
+  workload and target (D100).
 
 ### PTX code generation (`ptxc-codegen`)
 
@@ -834,7 +838,9 @@ kernel.launch()
     inputs before it is timed;
   - `model_only.rs` makes the whole tuner testable without a GPU.
 - Records are appended to a JSON-lines database, which `ptxc-compiler` reads
-  as data.
+  as data: `Compilation::schedule_with` gives each stage whose workload has
+  a record the record's schedule, and reports a record that no longer
+  replays or validates, its stage taking its default (D100).
 
 ## How information flows
 

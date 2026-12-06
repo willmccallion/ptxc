@@ -2542,3 +2542,29 @@ the old one.
   across row counts, and the kernel class it lacks, a warp summing one
   output, is a separate change.
 
+## D100. Tuning records are keyed by a definition's text and replayed as text
+
+- **Context:** the tuner needs a place to put the best schedule it finds
+  for each workload, and the compiler a way to use it (#258). The same
+  stage occurs many times in one model and across models, under compute
+  names that carry the node it was lowered from.
+- **Options:**
+  - key by the definition's structure, as Ansor keys a workload by its
+    compute function's name and arguments; ptxc has no named compute
+    functions, only definitions;
+  - key by a hash of the definition's printed text without its name.
+- **Choice:** the second.
+  - `WorkloadKey` is FNV-1a over that text: stable across builds, unlike
+    the standard library's hasher. A collision only shares a record, and
+    a schedule never changes what a definition computes.
+  - A record stores its trace as `print_trace` text (#257), parsed against
+    the definition when used, in a JSON-lines file, the fastest record per
+    workload and target kept, as Ansor's records log is.
+  - `Compilation::lower` now splits products along their sums (D75), so
+    its stages are the workloads; `schedule_with` gives each stage with a
+    record its schedule, and one whose trace no longer replays or
+    validates its default schedule, reporting the record.
+- **Reason:** the text already names everything a trace refers to: inputs,
+  axes and extents. A record that goes stale as the rules or the
+  definitions change costs speed, not a failed compile.
+

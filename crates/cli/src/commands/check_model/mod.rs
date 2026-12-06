@@ -10,6 +10,7 @@ mod tally;
 use crate::args::{CheckModelArgs, ModelPrecision, TargetModel};
 use crate::commands::compile::{compile_with, describe};
 use crate::ui;
+use ptxc_compiler::TuningRecords;
 use ptxc_cuda::{DeviceOrdinal, Driver};
 use ptxc_onnx::ImportOptions;
 use ptxc_runtime::{Eager, Executor, load};
@@ -38,7 +39,7 @@ pub(crate) fn run(args: &CheckModelArgs) -> anyhow::Result<ExitCode> {
 /// The ONNX model at `path`, imported with `options`, compiled and loaded
 /// onto GPU 0 to run eagerly.
 fn executor(path: &Path, options: ImportOptions) -> anyhow::Result<Executor<Eager>> {
-    let program = compile_with(path, options)?;
+    let program = compile_with(path, options, &TuningRecords::new())?;
     describe(&program)?;
     let device = Driver::load()?.device(DeviceOrdinal::new(0))?;
     Ok(Executor::eager(load(program, &device)?))

@@ -5,6 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code: a panic is a test failure")]
 
 use prost::Message;
+use ptxc_compiler::{Compilation, TuningRecord, WorkloadKey};
 use ptxc_onnx_proto::tensor_proto::DataType;
 use ptxc_onnx_proto::tensor_shape_proto::{Dimension, dimension};
 use ptxc_onnx_proto::type_proto::{Tensor, Value};
@@ -143,6 +144,55 @@ fn a_missing_model_or_malformed_dim_fails_with_a_message() {
     );
     assert_eq!(malformed.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&malformed.stderr).contains("NAME=SIZE"));
+}
+
+/// `ptxc compile` of the MLP in `dir` with the tuning records `records`.
+fn compile_tuned(dir: &Path, records: &str) -> Output {
+    let model = write_model(dir);
+    let database = dir.join("records.jsonl");
+    std::fs::write(&database, records).unwrap();
+    let out = dir.join("mlp.ptxc");
+    ptxc(&[
+        "compile".as_ref(),
+        model.as_os_str(),
+        "-o".as_ref(),
+        out.as_os_str(),
+        "--tuning-db".as_ref(),
+        database.as_os_str(),
+    ])
+}
+
+#[test]
+fn compile_rejects_a_tuning_database_it_cannot_read() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let output = compile_tuned(dir.path(), "not a record\n");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("tuning record line 1"), "{stderr}");
+}
+
+#[test]
+fn compile_warns_of_a_record_that_no_longer_applies_and_compiles_anyway() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = ptxc_target::preset(ptxc_target::SmVersion::SM_89).unwrap();
+    let options = ptxc_onnx::ImportOptions::default();
+    let imported = Compilation::import(&mlp().encode_to_vec(), &options, target).unwrap();
+    let lowered = imported.optimize().unwrap().partition().unwrap().lower().unwrap();
+    let stage = lowered.stages().next().unwrap();
+    let record = TuningRecord {
+        key: WorkloadKey::of(stage),
+        target: ptxc_target::SmVersion::SM_89,
+        trace: "unroll %nowhere\n".to_owned(),
+        latency: ptxc_core::Microseconds::new(1.0),
+    };
+
+    let output = compile_tuned(dir.path(), &record.to_line());
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("does not apply") && stderr.contains("nowhere"), "{stderr}");
 }
 
 #[test]

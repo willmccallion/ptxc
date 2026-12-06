@@ -5,6 +5,7 @@
 
 mod arena;
 mod emit;
+mod tuning;
 
 use ptxc_compiler::{Compilation, CompileError};
 use ptxc_core::{DType, Dim, HostTensor, Shape};
