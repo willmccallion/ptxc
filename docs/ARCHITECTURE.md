@@ -720,8 +720,18 @@ and the GPU tests check them.
   moved per memory scope, the reuse distance, vectorisation, the thread and
   block counts, and the occupancy implied by shared memory and an estimate of
   register use.
-- Implementations: `roofline.rs`, an analytical model that needs no data, and
-  `learned/`, trained on measured records. Whether that is gradient-boosted
+- `KernelFeatures::of(kernel, limits)` counts, over every thread a kernel
+  launches, its CUDA-core and tensor-core operations and the bytes it moves
+  per memory scope, the larger branch of each `If` taken; the share moved
+  by vector accesses, vectorized loops and `cp.async` copies of more than
+  one element; its launch and shared memory; an estimate of its
+  registers; and the blocks an SM holds at once. `kendall_tau` measures how
+  well a model ranks measured records.
+- Implementations: `roofline.rs`, an analytical model that needs no data:
+  the slowest of arithmetic, global and shared traffic at a device's
+  `DeviceRates`, over the share of SMs its grid keeps busy and of the
+  warps needed to hide latency, plus the launch; and `learned/`, trained
+  on measured records. Whether that is gradient-boosted
   trees (as in Ansor) or a small MLP (as in TLP) is decided at M5. Neither
   needs a GPU, so models are trained and evaluated in plain tests.
 
