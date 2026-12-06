@@ -11,6 +11,7 @@ mod records;
 mod sketches;
 mod split_k;
 mod trace_text;
+mod warp_gemv;
 
 /// Property tests run `default` cases, or `PROPTEST_CASES` when set, so a
 /// longer run needs no code change (`ProptestConfig::with_cases` alone

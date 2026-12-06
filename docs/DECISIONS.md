@@ -2727,3 +2727,29 @@ the old one.
   the tree takes five rounds through memory; other lane counts keep the
   tree. Partials per point let a lane read one element of an operand for
   several outputs, as a product of few rows needs.
+
+## D107. A transposed product of few rows takes a warp per column
+
+- **Context:** f32 NT products of 1 to 4 rows ran 2 to 3 times cuBLAS's
+  time on the CUDA-core tile for few rows (#256): staging B `[k][n]` writes
+  the tile's columns 4 bytes a copy, and nothing reuses B.
+- **Options:** keep the tile; one block per output, its lanes along the
+  depth combining in shared memory, which matched cuBLAS for one row but
+  read B again for every row; or a warp per column, its lanes along the
+  depth, each holding every row's partial (D106), as cuBLAS's `gemv` does.
+- **Choice:** the warp per column, a rule of its own, `warp_gemv`: blocks
+  of `warps` columns over `blockIdx.x` with any batch, a column's warp on
+  `threadIdx.y`, its lanes over the depth on `threadIdx.x`, the rows
+  unrolled inside. It applies where the right operand is stored depth
+  innermost, the rows are at most 16 and the depth at least a warp; it is
+  the default up to 4 rows, where it matched or beat cuBLAS's best of 8
+  algorithms on every f32 NT problem of the sweep, 0.84 to 1.00 times its
+  time, against the tile's 2.3 to 3.6. At 16 rows the tile, staging both
+  operands, was 1.2 to 2.6 times faster, so it stays the default there and
+  the tuner weighs the two.
+- **Reason:** B is read once, by consecutive lanes; a lane reads each of
+  its elements once for every row's partial; and the shuffles leave no
+  shared memory or barrier.
+- **Divergence:** cuBLAS's `gemv` reads B with 16-byte loads. Here each
+  lane reads one element a step: four elements a lane, unvectorized,
+  measured slower, as each load then strides the warp's accesses.
