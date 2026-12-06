@@ -9,14 +9,21 @@
 
 use crate::rule::{RuleError, ScheduleRule, Sketch};
 use crate::rules::products::{CudaCoreProduct, TensorCoreProduct};
+use crate::rules::warp_gemv::{self, WarpGemv};
 use crate::rules::{BLOCK_PER_ROW, ELEMENTWISE, THREAD_PER_OUTPUT};
 use ptxc_loop::{ComputeDef, IterKind, Schedule, Validated};
 use ptxc_target::Target;
 use std::sync::Arc;
 
 /// Every rule, in the order the defaults prefer them.
-const RULES: [&dyn ScheduleRule; 5] =
-    [&TensorCoreProduct, &CudaCoreProduct, &THREAD_PER_OUTPUT, &BLOCK_PER_ROW, &ELEMENTWISE];
+const RULES: [&dyn ScheduleRule; 6] = [
+    &WarpGemv,
+    &TensorCoreProduct,
+    &CudaCoreProduct,
+    &THREAD_PER_OUTPUT,
+    &BLOCK_PER_ROW,
+    &ELEMENTWISE,
+];
 
 /// The schedule `compute` gets with no tuning record, validated for
 /// `target`: its default rule at that rule's default point.
@@ -48,6 +55,9 @@ pub fn default_sketch(compute: &Arc<ComputeDef>, target: &Target) -> Sketch {
 /// it reduces no more values than a warp has (D73) and a block per row
 /// where it reduces more; and the elementwise rule for the rest.
 fn default_rule(compute: &ComputeDef, target: &Target) -> &'static dyn ScheduleRule {
+    if warp_gemv::is_default(compute) {
+        return &WarpGemv;
+    }
     let tiled = [&TensorCoreProduct as &dyn ScheduleRule, &CudaCoreProduct];
     if let Some(rule) = tiled.into_iter().find(|rule| rule.applies(compute, target)) {
         return rule;

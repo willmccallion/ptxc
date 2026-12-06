@@ -8,6 +8,7 @@ pub(crate) mod matmul_shape;
 pub(crate) mod matmul_simt;
 pub(crate) mod products;
 pub(crate) mod reduction;
+pub(crate) mod warp_gemv;
 
 use crate::rule::{RuleError, ScheduleRule, values};
 use crate::space::{Knob, Point, SearchSpace};

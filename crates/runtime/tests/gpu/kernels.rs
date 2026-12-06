@@ -2,7 +2,7 @@
 //! math program on awkward values, casts, integer edge cases, reductions
 //! through shared memory, and unrolled loops.
 
-use crate::device::{check_against_interpreter, match_interpreter, pipelined};
+use crate::device::{check_against_interpreter, lowered, match_interpreter, pipelined};
 use ptxc_core::float::{F16, Overflow};
 use ptxc_core::{DType, Dim, HostTensor, Shape, TensorData};
 use ptxc_loop::{
@@ -283,6 +283,46 @@ fn row_reductions_shared_by_a_warp_combine_by_shuffles_bit_for_bit() {
             assert_eq!(kernel.smem().get(), 0);
             let _outputs = match_interpreter(&kernel, std::slice::from_ref(&data), "").unwrap();
         }
+    }
+}
+
+/// `out[i, j] = sum over k of a[i, k] * b[j, k]`, f32: a product whose right
+/// operand is stored depth innermost.
+fn transposed_product([rows, columns, depth]: [u64; 3]) -> ComputeDef {
+    let mut compute = ComputeBuilder::new(ComputeName::new("nt"));
+    let lhs = compute.input(TensorName::new("a"), DType::F32, shape(&[rows, depth]));
+    let rhs = compute.input(TensorName::new("b"), DType::F32, shape(&[columns, depth]));
+    let (_, row) = compute.spatial(VarName::new("i"), Dim::new(rows));
+    let (_, column) = compute.spatial(VarName::new("j"), Dim::new(columns));
+    let (axis, k) = compute.reduce_axis(VarName::new("k"), Dim::new(depth));
+    let product = binary(
+        BinaryOp::Mul,
+        &TensorExpr::load(lhs, vec![row, k]),
+        &TensorExpr::load(rhs, vec![column, k]),
+    );
+    let sum = TensorExpr::Reduce { op: ReduceOp::Sum, axes: vec![axis], body: Box::new(product) };
+    compute.output(TensorName::new("out"), sum);
+    compute.finish().unwrap()
+}
+
+/// Transposed products of 1 and 4 rows take the warp rule by default, a
+/// warp per column; uneven columns and depth leave guards on both.
+#[test]
+fn transposed_products_of_few_rows_on_a_warp_per_column_match_bit_for_bit() {
+    for [rows, columns, depth] in [[1, 70, 300], [4, 13, 97]] {
+        let values = |count: u64, seed: f32| -> Vec<f32> {
+            (0..u16::try_from(count).unwrap())
+                .map(|n| f32::from(n).mul_add(0.731, seed).sin())
+                .collect()
+        };
+        let inputs = [
+            HostTensor::new(shape(&[rows, depth]), values(rows * depth, 1.0).into()).unwrap(),
+            HostTensor::new(shape(&[columns, depth]), values(columns * depth, 2.0).into()).unwrap(),
+        ];
+        let kernel = lowered(transposed_product([rows, columns, depth]));
+
+        assert_eq!(kernel.smem().get(), 0, "{rows} rows");
+        let _outputs = match_interpreter(&kernel, &inputs, &format!("{rows} rows")).unwrap();
     }
 }
 

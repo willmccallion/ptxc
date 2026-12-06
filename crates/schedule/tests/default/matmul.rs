@@ -13,6 +13,7 @@ use ptxc_loop::{
 use ptxc_schedule::default_schedule;
 use ptxc_target::{SmVersion, preset};
 use ptxc_testkit::golden;
+use ptxc_testkit::tensorized::exact_inputs;
 use std::sync::Arc;
 
 /// How a product's operands are stored and broadcast.
@@ -156,12 +157,13 @@ fn on_cuda_cores_an_output_of_few_rows_takes_a_tile_as_tall_as_they_are() {
 
 #[test]
 fn a_product_of_few_rows_matches_the_serial_schedule() {
+    // Small integers, whose sums are exact in any order: the warp rule
+    // these transposed products take sums its lanes' partials in a tree.
     for rows in [1, 3, 16] {
         let compute =
             product(DType::F32, [2, rows, 150, 70], Layout { b_transposed: true, ..PLAIN });
-        let values: Vec<f32> = (0..1000_u16).map(|n| (f32::from(n) * 0.37).sin()).collect();
 
-        let [tiled, serial] = tiled_and_serial(&compute, &inputs(&compute, &values));
+        let [tiled, serial] = tiled_and_serial(&compute, &exact_inputs(&compute));
 
         assert_eq!(tiled, serial, "{rows} rows");
     }

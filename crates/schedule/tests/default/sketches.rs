@@ -2,13 +2,14 @@
 //! sketch, and every point of every sketch either gives a schedule that
 //! computes what the serial schedule does, or is rejected with a reason.
 
-use crate::matmul::{Layout, PLAIN, inputs, product};
+use crate::matmul::{Layout, PLAIN, product};
 use crate::{argmax, stage, sum};
 use proptest::prelude::*;
 use ptxc_core::{DType, HostTensor};
 use ptxc_loop::{ComputeDef, Schedule, print_trace, run};
 use ptxc_schedule::{Point, RuleError, default_schedule, default_sketch, sketches};
 use ptxc_target::{SmVersion, Target, preset};
+use ptxc_testkit::tensorized::exact_inputs;
 use std::sync::Arc;
 
 fn target() -> Target {
@@ -88,8 +89,9 @@ proptest! {
     #![proptest_config(crate::cases(48))]
 
     /// Every point of every sketch of a small product gives a schedule
-    /// summing each output in the serial order, so exactly what the serial
-    /// schedule computes, or is rejected by validation.
+    /// computing exactly what the serial schedule does, on inputs whose sums
+    /// are exact in any order, as a warp's lanes sum in a tree, or is
+    /// rejected by validation.
     #[test]
     fn every_point_of_a_product_s_sketches_computes_the_serial_result_or_is_rejected(
         extents in [1_u64..=2, 1_u64..=40, 1_u64..=40, 1_u64..=40],
@@ -98,8 +100,7 @@ proptest! {
     ) {
         let target = target();
         let compute = product(DType::F32, extents, Layout { b_transposed, ..PLAIN });
-        let values: Vec<f32> = (0..1000_u16).map(|n| (f32::from(n) * 0.37).sin()).collect();
-        let inputs = inputs(&compute, &values);
+        let inputs = exact_inputs(&compute);
         let serial = Schedule::new(Arc::clone(&compute)).validate(&target).unwrap();
         let expected = bits(&serial, &inputs);
         for sketch in sketches(&compute, &target) {
