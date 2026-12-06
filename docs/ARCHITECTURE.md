@@ -851,6 +851,12 @@ kernel.launch()
   (`SearchStrategy`: random, or evolutionary as in Ansor) proposes knob
   values. The cost model ranks them, and the `Measurer` times the top *k*.
   Measured records update the cost model.
+  - `RandomSearch` draws each knob uniformly, skipping points measured.
+  - `EvolutionarySearch` seeds a population from the best points measured
+    and random ones, breeds it for a few generations by mutating one knob
+    or crossing two points, keeps the best the model scores, and proposes
+    the best unmeasured, a fifth of each proposal drawn at random to
+    explore. A seeded `SplitMix64` makes a search repeatable.
 - `Tuner` divides trials between tasks by expected end-to-end gain, as
   Ansor's task scheduler does.
 - The `Measurer` implementations:

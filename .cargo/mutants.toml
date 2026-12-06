@@ -121,4 +121,7 @@ exclude_re = [
     # `Let`, so no kernel reaches the selector's binding of one.
     "replace Selector<'_>::bound -> Result<\\(\\), CodegenError> with Ok\\(\\(\\)\\)",
     "delete match arm Stmt::Let \\{ var, value, body \\} in Selector<'_>::statement",
+    # Which of two equally scored points a tournament keeps is arbitrary;
+    # either is as good a parent.
+    "replace < with <= in EvolutionarySearch<S>::chosen",
 ]
