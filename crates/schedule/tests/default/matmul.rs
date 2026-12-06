@@ -107,8 +107,8 @@ fn a_product_gives_blocks_of_16_by_16_threads_a_64_by_64_tile_each() {
     let (text, launch) = scheduled(compute);
 
     assert_eq!(launch_dims(launch), ([4, 1, 1], [16, 16, 1]));
-    // Four stages of both 64 by 8 f32 slices.
-    assert_eq!(kernel.smem().get(), 4 * 2 * 64 * 8 * 4);
+    // Three stages of both 64 by 32 f32 slices.
+    assert_eq!(kernel.smem().get(), 3 * 2 * 64 * 32 * 4);
     golden::check("matmul_simt.txt", &text).unwrap();
 }
 
@@ -129,6 +129,20 @@ fn on_cuda_cores_a_transposed_right_operand_is_staged_depth_by_columns_in_padded
     assert!(transposed.contains("reindex b [batch] [k] [j]"), "{transposed}");
     assert!(transposed.contains("pad_rows b 4"), "{transposed}");
     assert!(!plain.contains("reindex") && !plain.contains("pad_rows"), "{plain}");
+}
+
+/// A transposed right operand's tile, its rows padded, takes more than a
+/// third of a block's shared memory with the left's, so the steps pipeline
+/// over two stages rather than three.
+#[test]
+fn on_cuda_cores_padded_rows_count_against_the_stages_that_fit() {
+    let target = preset(SmVersion::SM_89).unwrap();
+    let compute = product(DType::F32, [1, 64, 64, 64], Layout { b_transposed: true, ..PLAIN });
+
+    let kernel = default_schedule(compute, &target).unwrap().lower();
+
+    // `a`'s 64 by 32 slice, and `b`'s 32 rows of 64 columns padded by 4.
+    assert_eq!(kernel.smem().get(), 2 * (64 * 32 + 32 * 68) * 4);
 }
 
 /// A right operand indexed `[batch, n, k]` but stored channels-last, its

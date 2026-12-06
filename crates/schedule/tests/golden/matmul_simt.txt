@@ -1,5 +1,5 @@
 kernel product(%a: f32[2800] read, %b: f32[1800] read, %out: f32[6300] write)
-  grid(4, 1, 1) block(16, 16, 1) smem 16384
+  grid(4, 1, 1) block(16, 16, 1) smem 49152
   %i.1 = threadIdx.y
   %j.1 = threadIdx.x
   %batch_i.0_j.0 = blockIdx.x
@@ -9,40 +9,33 @@ kernel product(%a: f32[2800] read, %b: f32[1800] read, %out: f32[6300] write)
         %acc[%i.2 * 4 + %j.2] = 0.0:f32
       }
     }
-    alloc %a_tile: f32[2048] shared {
-      alloc %b_tile: f32[2048] shared {
+    alloc %a_tile: f32[6144] shared {
+      alloc %b_tile: f32[6144] shared {
         barrier
-        %a_tile[(%i.1 * 16 + %j.1) * 2] <- async %a[floordiv(%batch_i.0_j.0, 2) * 1400 + floormod(%batch_i.0_j.0, 2) * 64 + floordiv(%i.1 * 32 + %j.1 * 2, 64) * 70 + floormod(%i.1 * 32 + %j.1 * 2, 64)] run 2 if floormod(%batch_i.0_j.0, 2) * 64 + floormod(%i.1 * 32 + %j.1 * 2, 64) < 70
-        for %b_fill in 2 {
-          %b_tile[%i.1 * 16 + %j.1 + %b_fill * 256] <- async %b[floordiv(%batch_i.0_j.0, 2) * 900 + %b_fill * 180 + floordiv(%i.1 * 16 + %j.1, 64) * 45 + floormod(%i.1 * 16 + %j.1, 64)] run 1 if floormod(%i.1 * 16 + %j.1, 64) < 45
+        for %a_fill in 4 {
+          %a_tile[(%i.1 * 16 + %j.1 + %a_fill * 256) * 2] <- async %a[floordiv(%batch_i.0_j.0, 2) * 1400 + floormod(%batch_i.0_j.0, 2) * 64 + %a_fill * 560 + floordiv(%i.1 * 32 + %j.1 * 2, 64) * 70 + floormod(%i.1 * 32 + %j.1 * 2, 64)] run 2 if floormod(%batch_i.0_j.0, 2) * 64 + floormod(%i.1 * 32 + %j.1 * 2, 64) < 70, %a_fill * 8 + floordiv(%i.1 * 32 + %j.1 * 2, 64) < 20
+        }
+        for %b_fill in 8 {
+          %b_tile[%i.1 * 16 + %j.1 + %b_fill * 256] <- async %b[floordiv(%batch_i.0_j.0, 2) * 900 + %b_fill * 180 + floordiv(%i.1 * 16 + %j.1, 64) * 45 + floormod(%i.1 * 16 + %j.1, 64)] run 1 if floormod(%i.1 * 16 + %j.1, 64) < 45, %b_fill * 4 + floordiv(%i.1 * 16 + %j.1, 64) < 20
         }
         async commit
-        %a_tile[512 + (%i.1 * 16 + %j.1) * 2] <- async %a[floordiv(%batch_i.0_j.0, 2) * 1400 + floormod(%batch_i.0_j.0, 2) * 64 + floordiv(%i.1 * 32 + %j.1 * 2, 64) * 70 + floormod(%i.1 * 32 + %j.1 * 2, 64) + 560] run 2 if floormod(%batch_i.0_j.0, 2) * 64 + floormod(%i.1 * 32 + %j.1 * 2, 64) < 70
-        for %b_fill in 2 {
-          %b_tile[512 + %i.1 * 16 + %j.1 + %b_fill * 256] <- async %b[floordiv(%batch_i.0_j.0, 2) * 900 + floordiv(%i.1 * 16 + %j.1, 64) * 45 + floormod(%i.1 * 16 + %j.1, 64) + %b_fill * 180 + 360] run 1 if floormod(%i.1 * 16 + %j.1, 64) < 45
-        }
         async commit
-        %a_tile[1024 + (%i.1 * 16 + %j.1) * 2] <- async %a[floordiv(%batch_i.0_j.0, 2) * 1400 + floormod(%batch_i.0_j.0, 2) * 64 + floordiv(%i.1 * 32 + %j.1 * 2, 64) * 70 + floormod(%i.1 * 32 + %j.1 * 2, 64) + 1120] run 2 if floormod(%batch_i.0_j.0, 2) * 64 + floormod(%i.1 * 32 + %j.1 * 2, 64) < 70, floordiv(%i.1 * 32 + %j.1 * 2, 64) + 16 < 20
-        for %b_fill in 2 {
-          %b_tile[1024 + %i.1 * 16 + %j.1 + %b_fill * 256] <- async %b[floordiv(%batch_i.0_j.0, 2) * 900 + floordiv(%i.1 * 16 + %j.1, 64) * 45 + floormod(%i.1 * 16 + %j.1, 64) + %b_fill * 180 + 720] run 1 if floormod(%i.1 * 16 + %j.1, 64) < 45, floordiv(%i.1 * 16 + %j.1, 64) + %b_fill * 4 + 16 < 20
-        }
-        async commit
-        for %k.0 in 3 {
-          async wait 2
+        for %k.0 in 1 {
+          async wait 1
           barrier
           async commit
-          if %k.0 * 8 + 7 < 20 {
+          if %k.0 * 32 + 31 < 20 {
             alloc %a_local: f32[16] local {
               alloc %b_local: f32[16] local {
-                for %k.1 in 2 unroll {
+                for %k.1 in 8 unroll {
                   for %a_local_0 in 4 unroll {
                     for %a_local_1 in 4 vectorize {
-                      %a_local[%a_local_0 * 4 + %a_local_1] = %a_tile[%i.1 * 4 + %k.1 * 256 + %k.0 * 512 + %a_local_0 * 64 + %a_local_1]
+                      %a_local[%a_local_0 * 4 + %a_local_1] = %a_tile[%i.1 * 4 + %k.1 * 256 + %k.0 * 2048 + %a_local_0 * 64 + %a_local_1]
                     }
                   }
                   for %b_local_0 in 4 unroll {
                     for %b_local_1 in 4 vectorize {
-                      %b_local[%b_local_0 * 4 + %b_local_1] = %b_tile[%j.1 * 4 + %k.1 * 256 + %k.0 * 512 + %b_local_0 * 64 + %b_local_1]
+                      %b_local[%b_local_0 * 4 + %b_local_1] = %b_tile[%j.1 * 4 + %k.1 * 256 + %k.0 * 2048 + %b_local_0 * 64 + %b_local_1]
                     }
                   }
                   for %k.2 in 4 unroll {
@@ -58,19 +51,19 @@ kernel product(%a: f32[2800] read, %b: f32[1800] read, %out: f32[6300] write)
           } else {
             alloc %a_local: f32[16] local {
               alloc %b_local: f32[16] local {
-                for %k.1 in 2 unroll {
+                for %k.1 in 8 unroll {
                   for %a_local_0 in 4 unroll {
                     for %a_local_1 in 4 vectorize {
-                      %a_local[%a_local_0 * 4 + %a_local_1] = %a_tile[%i.1 * 4 + %k.1 * 256 + %k.0 * 512 + %a_local_0 * 64 + %a_local_1]
+                      %a_local[%a_local_0 * 4 + %a_local_1] = %a_tile[%i.1 * 4 + %k.1 * 256 + %k.0 * 2048 + %a_local_0 * 64 + %a_local_1]
                     }
                   }
                   for %b_local_0 in 4 unroll {
                     for %b_local_1 in 4 vectorize {
-                      %b_local[%b_local_0 * 4 + %b_local_1] = %b_tile[%j.1 * 4 + %k.1 * 256 + %k.0 * 512 + %b_local_0 * 64 + %b_local_1]
+                      %b_local[%b_local_0 * 4 + %b_local_1] = %b_tile[%j.1 * 4 + %k.1 * 256 + %k.0 * 2048 + %b_local_0 * 64 + %b_local_1]
                     }
                   }
                   for %k.2 in 4 unroll {
-                    if %k.2 + %k.1 * 4 + %k.0 * 8 < 20 {
+                    if %k.2 + %k.1 * 4 + %k.0 * 32 < 20 {
                       for %i.2 in 4 unroll {
                         for %j.2 in 4 unroll {
                           %acc[%i.2 * 4 + %j.2] = fma(cast<f32>(%a_local[%i.2 + %k.2 * 4]), cast<f32>(%b_local[%j.2 + %k.2 * 4]), %acc[%i.2 * 4 + %j.2])

@@ -2474,3 +2474,41 @@ the old one.
   TVM's and CUTLASS's are, and the search can tune it; code generation
   needs only the vector copy it already makes, into registers.
 
+## D98. The CUDA-core tile is staged 32 deep
+
+- **Context:** the SIMT rule staged 8 elements of the depth a step, a
+  hand-picked depth (#245). Deeper steps serve more multiply-adds per
+  barrier and wait, but two things held them back: a transposed right
+  operand's tile, filled down its columns, needed its rows padded by a
+  warp's lanes over the depth (D93), 2 words at 16 deep, which leaves its
+  rows 8-byte aligned and its fragments' 16-byte loads (D97) impossible;
+  and a partial last step, which #244 and D96 have since made free.
+- **Options:**
+  - pad by a warp's lanes over the depth, as D93 did, giving up 16-byte
+    fragment loads of a transposed operand past 8 deep;
+  - pad by one 16-byte unit and have the fill write each column as many
+    rows at a time as start in different banks: rows 4 banks apart, 8 at
+    a time, so a warp's 32 writes to 4 columns fall in 32 banks, at any
+    depth that 8 divides.
+- **Choice:** the second.
+  - A fill that writes down a tile's columns walks its column a chunk of
+    rows at a time, `128 / (row bytes mod 128)` rows where that divides a
+    wavefront and the column, the chunks outermost.
+  - The SIMT rule pads such a tile's rows by 16 bytes, keeping them
+    aligned for its fragments.
+  - A pipeline's stages are sized by its tiles as their buffers store
+    them, padding included, rather than by the unpadded slices: a padded
+    32-deep tile and its partner take more than a third of shared memory.
+  - The SIMT tile is staged 32 deep, over three stages, or two where a
+    padded tile leaves no room for a third.
+- **Result:** on an RTX 4060 Ti at 2295 MHz, against 8 deep, over f32
+  squares of 1000 to 4096, BERT's 1024 by 3072 by 768 and 4096 by 768 by
+  3072, and 128 by 768 by 768: NN 10 to 17% faster, TN 10 to 18%, NT 5 to
+  9%, and NT 3000 by 3000 by 3000 1.77 times faster. 16 deep ran 3 to 8%
+  slower than 32 on NN and TN and 4 to 9% on NT; deeper than 32 leaves room
+  for one stage.
+- **Reason:** a step of 32 serves 512 multiply-adds a thread per barrier
+  and wait rather than 128. The depth is a knob the search will tune
+  (#64); this is the default until it does.
+- **Supersedes:** D93's padding by a warp's lanes over the depth.
+

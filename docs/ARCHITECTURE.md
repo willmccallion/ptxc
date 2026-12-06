@@ -596,8 +596,9 @@ and the GPU tests check them.
   64 one where fewer than 32 large tiles cover the output or it is
   shorter or narrower than one (D74), both operands
   staged two `mma` steps deep and the innermost tile tensorized (D58). The
-  SIMT tile and the 64 by 64 one pipeline their steps over four stages, or
-  as many as fit shared memory, the 128 by 128 one over two (D68), and
+  SIMT tile, staged 32 deep, pipelines its steps over three stages, the 64
+  by 64 one over four, each or as many as fit shared memory with their
+  tiles' padding, the 128 by 128 one over two (D68, D98), and
   both tensor-core tiles swizzle their tiles. A convolution of one group
   is tiled the same way as an implicit GEMM, on tensor cores where the
   target has an `mma` for its types: its operands reindexed as the GEMM's
