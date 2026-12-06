@@ -1,0 +1,146 @@
+//! The tuner without a GPU: the roofline model stands in for measurements,
+//! so a run's spending, records and bests can be checked.
+
+#![allow(clippy::unwrap_used, clippy::panic, reason = "test code: a panic is a test failure")]
+
+use ptxc_autotune::{ModelOnly, RoundReport, Task, Tuner, Tuning, tasks};
+use ptxc_core::{DType, Dim, Microseconds, Shape};
+use ptxc_cost_model::{Boosting, DeviceRates, LearnedModel, Roofline};
+use ptxc_loop::{
+    BinaryOp, ComputeBuilder, ComputeDef, ComputeName, ReduceOp, TensorExpr, TensorName, VarName,
+    WorkloadKey, print_trace,
+};
+use ptxc_schedule::{TuningRecords, default_schedule};
+use ptxc_target::{SmVersion, Target, preset};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// An RTX 4060 Ti's rates, roughly.
+const RATES: DeviceRates = DeviceRates {
+    sms: 34,
+    cuda_flops_per_us: 2.2e7,
+    tensor_flops_per_us: 8.8e7,
+    global_bytes_per_us: 2.88e5,
+    shared_bytes_per_us: 4.4e6,
+    launch: Microseconds::new(3.0),
+};
+
+fn target() -> Target {
+    preset(SmVersion::SM_89).unwrap()
+}
+
+fn shape(dims: &[u64]) -> Shape {
+    Shape::new(dims.iter().copied().map(Dim::new).collect()).unwrap()
+}
+
+/// `out[i, j] = sum over k of a[i, k] * b[k, j]` in f32.
+fn product([rows, columns, depth]: [u64; 3]) -> Arc<ComputeDef> {
+    let mut compute = ComputeBuilder::new(ComputeName::new("product"));
+    let lhs = compute.input(TensorName::new("a"), DType::F32, shape(&[rows, depth]));
+    let rhs = compute.input(TensorName::new("b"), DType::F32, shape(&[depth, columns]));
+    let (_, i) = compute.spatial(VarName::new("i"), Dim::new(rows));
+    let (_, j) = compute.spatial(VarName::new("j"), Dim::new(columns));
+    let (k_axis, k) = compute.reduce_axis(VarName::new("k"), Dim::new(depth));
+    let body = TensorExpr::Binary(
+        BinaryOp::Mul,
+        Box::new(TensorExpr::load(lhs, vec![i, k])),
+        Box::new(TensorExpr::load(rhs, vec![k, j])),
+    );
+    let sum = TensorExpr::Reduce { op: ReduceOp::Sum, axes: vec![k_axis], body: Box::new(body) };
+    compute.output(TensorName::new("out"), sum);
+    Arc::new(compute.finish().unwrap())
+}
+
+/// `y[i] = x[i] + x[i]` over `length` f32 elements.
+fn double(length: u64) -> Arc<ComputeDef> {
+    let mut compute = ComputeBuilder::new(ComputeName::new("double"));
+    let x = compute.input(TensorName::new("x"), DType::F32, shape(&[length]));
+    let (_, i) = compute.spatial(VarName::new("i"), Dim::new(length));
+    let load = || Box::new(TensorExpr::load(x, vec![i]));
+    compute.output(TensorName::new("y"), TensorExpr::Binary(BinaryOp::Add, load(), load()));
+    Arc::new(compute.finish().unwrap())
+}
+
+/// A tuner of `stages` on the roofline's predictions.
+fn tuner(stages: &[Arc<ComputeDef>], tuning: Tuning) -> Tuner<ModelOnly<Roofline>> {
+    let measurer = ModelOnly::new(Roofline::new(RATES, *target().limits()));
+    let model = LearnedModel::new(*target().limits(), Boosting::DEFAULT);
+    Tuner::new(tasks(stages), (target(), measurer), model, tuning)
+}
+
+/// Every round's report of a run of `stages`.
+fn reports(stages: &[Arc<ComputeDef>], tuning: Tuning) -> Vec<RoundReport> {
+    let mut reports = Vec::new();
+    tuner(stages, tuning).tune(|report| reports.push(report));
+    reports
+}
+
+#[test]
+fn tasks_are_distinct_workloads_weighted_by_their_stages() {
+    let stages = [product([64, 64, 64]), double(256), product([64, 64, 64])];
+
+    let found: Vec<(WorkloadKey, u32)> =
+        tasks(&stages).iter().map(|task: &Task| (task.key, task.occurrences)).collect();
+
+    assert_eq!(found, [(WorkloadKey::of(&stages[0]), 2), (WorkloadKey::of(&stages[1]), 1)]);
+}
+
+#[test]
+fn a_run_spends_its_trials_in_rounds_trying_every_task_first() {
+    let stages = [product([256, 256, 256]), product([64, 512, 128])];
+    let tuning = Tuning { trials: 40, round: 8, seed: 1 };
+
+    let reports = reports(&stages, tuning);
+
+    let measured: usize =
+        reports.iter().map(|report| report.records.len() + report.failures.len()).sum();
+    assert_eq!(measured, 40);
+    let first: Vec<WorkloadKey> = reports.iter().take(2).map(|report| report.task).collect();
+    assert_eq!(first, [WorkloadKey::of(&stages[0]), WorkloadKey::of(&stages[1])]);
+}
+
+#[test]
+fn a_task_s_first_round_measures_its_default_schedule_first() {
+    let stage = product([256, 256, 256]);
+    let tuning = Tuning { trials: 8, round: 8, seed: 2 };
+
+    let reports = reports(std::slice::from_ref(&stage), tuning);
+
+    let default = print_trace(&default_schedule(Arc::clone(&stage), &target()).unwrap());
+    assert_eq!(reports[0].records[0].trace, default);
+}
+
+#[test]
+fn every_record_replays_and_a_task_s_best_never_rises() {
+    let stages = [product([512, 512, 512]), double(1 << 16)];
+    let tuning = Tuning { trials: 64, round: 8, seed: 3 };
+
+    let reports = reports(&stages, tuning);
+
+    let mut bests: HashMap<WorkloadKey, Microseconds> = HashMap::new();
+    for report in &reports {
+        let best = report.best.unwrap();
+        if let Some(before) = bests.insert(report.task, best) {
+            assert!(best <= before, "{best:?} after {before:?}");
+        }
+    }
+    let mut records = TuningRecords::new();
+    for record in reports.iter().flat_map(|report| report.records.clone()) {
+        records.insert(record);
+    }
+    for stage in &stages {
+        assert!(matches!(records.schedule(stage, &target()), Some(Ok(_))));
+    }
+}
+
+#[test]
+fn a_run_ends_once_every_task_s_space_is_measured_out() {
+    // An elementwise task's space is a handful of block sizes.
+    let tuning = Tuning { trials: 100_000, round: 8, seed: 4 };
+
+    let reports = reports(&[double(4096)], tuning);
+
+    let measured: usize =
+        reports.iter().map(|report| report.records.len() + report.failures.len()).sum();
+    assert!(measured < 100, "{measured}");
+}
