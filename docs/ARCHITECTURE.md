@@ -637,7 +637,9 @@ and the GPU tests check them.
 - `TuningRecord { key: WorkloadKey, target: SmVersion, trace: String, latency: Microseconds }`,
   the trace as `print_trace` writes it, read back against the workload's
   definition. `WorkloadKey` is a 64-bit FNV-1a hash of the `ComputeDef`'s
-  text without its name, which carries the node it was lowered from.
+  text without its name, which carries the node it was lowered from; it
+  lives in `ptxc-loop`, beside the definition, so the cost model groups
+  measured records by it too.
   `TuningRecords` reads a JSON-lines file, keeping the fastest record per
   workload and target (D100).
 

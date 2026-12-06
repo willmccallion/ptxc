@@ -13,6 +13,7 @@ mod scalar;
 mod scalar_op;
 mod tensor_expr;
 pub(crate) mod types;
+mod workload_key;
 
 pub use builder::ComputeBuilder;
 pub use compute_def::{ComputeDef, IndexVar, OutputDef, TensorParam};
@@ -24,3 +25,4 @@ pub use rfactor::{CombineInput, RfactorError, Rfactored, Slices, rfactor};
 pub use scalar::{Constant, Scalar};
 pub use scalar_op::{ArgKind, BinaryOp, InfSign, ReduceOp, TieBreak, UnaryOp};
 pub use tensor_expr::{TensorExpr, TensorParamId};
+pub use workload_key::WorkloadKey;

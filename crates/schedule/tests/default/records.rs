@@ -1,4 +1,4 @@
-//! Tuning records: a workload's key, the fastest record kept for each
+//! Tuning records: the fastest record kept for each
 //! workload and target, and the schedule a record replays to.
 
 use crate::matmul::{PLAIN, product};
@@ -6,11 +6,9 @@ use crate::shape;
 use ptxc_core::{DType, Dim, Microseconds};
 use ptxc_loop::{
     ComputeBuilder, ComputeDef, ComputeName, ScheduleError, TensorExpr, TensorName, VarName,
-    print_trace,
+    WorkloadKey, print_trace,
 };
-use ptxc_schedule::{
-    RecordError, StaleReason, TuningRecord, TuningRecords, WorkloadKey, default_schedule,
-};
+use ptxc_schedule::{RecordError, StaleReason, TuningRecord, TuningRecords, default_schedule};
 use ptxc_target::{SmVersion, preset};
 use std::sync::Arc;
 
@@ -23,15 +21,6 @@ fn copy(name: &str, length: u64) -> ComputeDef {
     let (_, i) = compute.spatial(VarName::new("i"), Dim::new(length));
     compute.output(TensorName::new("y"), TensorExpr::load(x, vec![i]));
     compute.finish().unwrap()
-}
-
-#[test]
-fn a_workload_s_key_ignores_its_name_and_tells_shapes_apart() {
-    let key = WorkloadKey::of(&copy("copy_3", 64));
-
-    assert_eq!(key, WorkloadKey::of(&copy("copy_7", 64)));
-    assert_ne!(key, WorkloadKey::of(&copy("copy_3", 65)));
-    assert_eq!(key.to_string().len(), 16);
 }
 
 fn record(key: WorkloadKey, trace: &str, latency: f64) -> TuningRecord {

@@ -11,7 +11,7 @@ mod split_k;
 mod tiling;
 
 pub use default::{default_schedule, default_sketch, sketches};
-pub use record::{RecordError, StaleReason, StaleRecord, TuningRecord, TuningRecords, WorkloadKey};
+pub use record::{RecordError, StaleReason, StaleRecord, TuningRecord, TuningRecords};
 pub use rule::{RuleError, Sketch};
 pub use space::{Knob, Point, SearchSpace};
 pub use split_k::split_k;

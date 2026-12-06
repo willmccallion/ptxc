@@ -10,4 +10,5 @@ mod tuning_db;
 pub use compilation::{Compilation, Imported, Lowered, Optimized, Partitioned, Scheduled};
 pub use error::CompileError;
 pub use memory_plan::{ArenaError, ArenaUse, arena_use, verify_arena};
-pub use ptxc_schedule::{RecordError, StaleRecord, TuningRecord, TuningRecords, WorkloadKey};
+pub use ptxc_loop::WorkloadKey;
+pub use ptxc_schedule::{RecordError, StaleRecord, TuningRecord, TuningRecords};
