@@ -854,10 +854,13 @@ kernel.launch()
 - `Tuner` divides trials between tasks by expected end-to-end gain, as
   Ansor's task scheduler does.
 - The `Measurer` implementations:
-  - `gpu.rs` compiles, launches and times each candidate with events, and
-    checks every candidate's output against the loop interpreter on small
-    inputs before it is timed;
-  - `model_only.rs` makes the whole tuner testable without a GPU.
+  - `gpu.rs` runs each candidate on its workload's inputs, fixed values of
+    each input's type, and checks its outputs against the workload's
+    default schedule's on the device, within the outputs' type's
+    tolerance widened for the values each sums; a correct one is timed
+    with events, warmed up, its median kept (D102);
+  - `model_only.rs` takes a cost model's prediction as the measurement,
+    which makes the whole tuner testable without a GPU.
 - Records are appended to a JSON-lines database, which `ptxc-compiler` reads
   as data: `Compilation::schedule_with` gives each stage whose workload has
   a record the record's schedule, and reports a record that no longer

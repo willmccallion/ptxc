@@ -2598,3 +2598,26 @@ the old one.
   change without invalidating records. The typed tiles were already the
   rules' parameters; only their values move.
 
+## D102. A candidate is checked against its workload's default schedule on the device
+
+- **Context:** the tuner must not record a fast wrong kernel (#260).
+  ARCHITECTURE.md planned to check each candidate against the loop
+  interpreter on small inputs, but a candidate is a kernel for one
+  workload's fixed shapes, and the interpreter takes minutes on a 4096-cube
+  product.
+- **Options:**
+  - the interpreter on the workload's shapes, too slow to check every
+    candidate;
+  - the workload's default schedule on the device, on the same inputs,
+    whose own correctness the GPU tests establish against the
+    interpreter.
+- **Choice:** the second. Each workload's inputs are fixed values of each
+  input's type, its default schedule's outputs computed once on the device
+  and kept. A candidate's outputs must match them within the outputs'
+  type's tolerance, widened by the square root of the values each output
+  sums, as testkit's reductions are, since two schedules may sum in
+  different orders. A 64-bit integer input, which a gather reads as
+  indices, is all zeros, an index into any axis.
+- **Reason:** the check runs at the speed of the candidates themselves, so
+  every candidate is checked before it is timed.
+

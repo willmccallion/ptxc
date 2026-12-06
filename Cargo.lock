@@ -825,11 +825,14 @@ dependencies = [
  "ptxc-compiler",
  "ptxc-core",
  "ptxc-cost-model",
+ "ptxc-cuda",
  "ptxc-loop",
  "ptxc-program",
  "ptxc-runtime",
  "ptxc-schedule",
  "ptxc-target",
+ "ptxc-testkit",
+ "thiserror",
 ]
 
 [[package]]
