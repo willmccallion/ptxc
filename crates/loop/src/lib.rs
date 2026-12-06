@@ -32,6 +32,9 @@ pub use stmt::{
     KernelVar, LaunchShape, LoweredKernel, MemScope, Stmt, Swizzle, TileAccess, TileOrder,
     ValueExpr,
 };
-pub use text::{print_compute, print_kernel, print_schedule};
+pub use text::{
+    TraceError, TraceErrorKind, parse_trace, print_compute, print_kernel, print_schedule,
+    print_trace,
+};
 pub use unroll::unrolled;
 pub use verify::{VerifyError, verify};

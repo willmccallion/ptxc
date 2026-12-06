@@ -319,7 +319,10 @@ as Halide's `constant_exterior` does (D71).
 **2. Schedule: how to iterate.** A loop tree is transformed by primitives.
 Every applied primitive is recorded in a `Trace`, as in TVM's MetaSchedule.
 The trace is replayable, serialisable, and is exactly what a tuning record
-stores.
+stores. `print_trace` writes it one primitive a line, its loops named as the
+schedule prints them (`split %k [8, 4]`), and `parse_trace` reads it back by
+replaying each line on the nest the lines before it made, so a name resolves
+against the loops of the nest at that step.
 
 ```rust
 pub struct Schedule<S> { compute: Arc<ComputeDef>, loops: LoopTree, trace: Trace, state: S }

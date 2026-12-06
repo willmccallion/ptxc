@@ -56,7 +56,7 @@ fn hold(schedule: &mut Schedule<Open>, tensor: TensorParamId, at: LoopId) {
 
 /// `register_tiled` with both operands held at each element of a step,
 /// and the step's loops unrolled.
-fn held(compute: &Arc<ComputeDef>, depth: u64) -> Schedule<Open> {
+pub(crate) fn held(compute: &Arc<ComputeDef>, depth: u64) -> Schedule<Open> {
     let (mut schedule, nest) = register_tiled(compute, depth);
     hold(&mut schedule, a(), nest.depth);
     hold(&mut schedule, b(), nest.depth);
