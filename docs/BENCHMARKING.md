@@ -197,7 +197,10 @@ BERT-base in f32 and f16 at the batch sizes above (D91). The MLP, GPT-2,
 torch.compile and TensorRT join them in M6.
 
 - **ptxc:** each model is compiled for the case's batch, captured by
-  `Executor<Graphed>`, and its replays timed on the executor's stream. The
+  `Executor<Graphed>`, and its replays timed on the executor's stream.
+  With `--tuning-db`, each stage with a record takes its fastest
+  record's schedule, and the results are written as `ptxc-tuned`'s; a
+  record that no longer applies stops the run. The
   copies of the inputs to the device and of the outputs back are timed apart,
   as `/upload` and `/download` cases, on a stream of their own.
 - **PyTorch eager:** the module the file was exported from, in the case's
