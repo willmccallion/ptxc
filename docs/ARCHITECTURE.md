@@ -457,7 +457,11 @@ to a thread axis combines the threads' partials in shared memory with a
 halving tree, with barriers only where every thread reaches them, as
 TVM's cross-thread allreduce does. Where its lanes are exactly a warp's,
 `threadIdx.x` over 32, five `ShuffleDown`s halve them instead, with no
-shared memory or barrier, as TVM's warp allreduce does (D106).
+shared memory or barrier, as TVM's warp allreduce does (D106). Such a
+reduction may hold spatial loops inside its serial ones: each lane keeps a
+partial for each of their points, as a serial reduction does, and the lanes
+then combine each point's in turn, so a row read once feeds several
+outputs.
 Arg-reductions combine (value, position) pairs by a rule that depends only
 on both, so any loop order or thread split gives the same position. A
 staged input's loop allocates its tile, and each iteration fills it between

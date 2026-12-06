@@ -225,14 +225,32 @@ fn a_row_sum_and_argmax_reduce_through_shared_memory() {
     check_against_interpreter(argmax, &[HostTensor::new(shape(&[3, 300]), halves.into()).unwrap()]);
 }
 
-/// `compute`, a row reduction, its rows over blocks and its reduction
-/// split into 32 lanes on `threadIdx.x`, which combine by shuffles.
-fn warp_rows(compute: ComputeDef) -> ptxc_loop::LoweredKernel {
+/// Where a warp-shared row reduction's rows run.
+#[derive(Clone, Copy)]
+enum Rows {
+    /// Over blocks.
+    OverBlocks,
+    /// Unrolled inside the reduction, each lane holding every row's partial.
+    InsideReduction,
+}
+
+/// `compute`, a row reduction, its reduction split into 32 lanes on
+/// `threadIdx.x`, which combine by shuffles, and its rows where `rows`
+/// says.
+fn warp_rows(compute: ComputeDef, rows: Rows) -> ptxc_loop::LoweredKernel {
     let mut schedule = Schedule::new(Arc::new(compute));
     let nest = schedule.loops().nest().to_vec();
     let lanes = schedule.split(nest[1], vec![SplitFactor::new(32).unwrap()]).unwrap();
     schedule.apply(Primitive::Bind { loop_: lanes[1], axis: ThreadAxis::ThreadX }).unwrap();
-    schedule.apply(Primitive::Bind { loop_: nest[0], axis: ThreadAxis::BlockX }).unwrap();
+    match rows {
+        Rows::OverBlocks => {
+            schedule.apply(Primitive::Bind { loop_: nest[0], axis: ThreadAxis::BlockX }).unwrap();
+        }
+        Rows::InsideReduction => {
+            schedule.apply(Primitive::Reorder { order: vec![lanes[0], nest[0]] }).unwrap();
+            schedule.apply(Primitive::Unroll { loop_: nest[0] }).unwrap();
+        }
+    }
     schedule.validate(&preset(SmVersion::SM_89).unwrap()).unwrap().lower()
 }
 
@@ -260,9 +278,11 @@ fn row_reductions_shared_by_a_warp_combine_by_shuffles_bit_for_bit() {
     ];
 
     for (compute, data) in cases {
-        let kernel = warp_rows(compute);
-        assert_eq!(kernel.smem().get(), 0);
-        let _outputs = match_interpreter(&kernel, std::slice::from_ref(&data), "").unwrap();
+        for rows in [Rows::OverBlocks, Rows::InsideReduction] {
+            let kernel = warp_rows(compute.clone(), rows);
+            assert_eq!(kernel.smem().get(), 0);
+            let _outputs = match_interpreter(&kernel, std::slice::from_ref(&data), "").unwrap();
+        }
     }
 }
 

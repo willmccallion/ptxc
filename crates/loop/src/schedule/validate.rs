@@ -160,21 +160,29 @@ fn check_vectors(tree: &LoopTree) -> Result<(), ScheduleError> {
     Ok(())
 }
 
-/// A reduction shared between threads uses one thread axis and has no
-/// serial spatial loop inside its serial reduction loops. Its shared memory,
-/// at most 1,024 threads times a value and an `i64` position (12 KiB), fits
-/// the 48 KiB every CUDA GPU gives a block without opting in.
+/// A reduction shared between threads uses one thread axis. Unless its
+/// lanes are one warp's, `threadIdx.x` over 32, which combine through
+/// registers (D106), it has no serial spatial loop inside its serial
+/// reduction loops: its shared memory, at most 1,024 threads times a value
+/// and an `i64` position (12 KiB), then fits the 48 KiB every CUDA GPU
+/// gives a block without opting in.
 fn check_cross_thread(tree: &LoopTree) -> Result<(), ScheduleError> {
-    let reduce_axes = AXES[3..].iter().filter(|&&axis| {
-        tree.nest.iter().any(|&id| {
-            tree.loops[id].annotation == LoopAnnotation::Bound(axis)
+    let shared: Vec<LoopId> = tree
+        .nest
+        .iter()
+        .copied()
+        .filter(|&id| {
+            matches!(tree.loops[id].annotation, LoopAnnotation::Bound(axis) if AXES[3..].contains(&axis))
                 && tree.loops[id].kind == LoopKind::Reduce
         })
-    });
-    match reduce_axes.count() {
-        0 => return Ok(()),
-        1 => {}
+        .collect();
+    let lanes = match shared.as_slice() {
+        [] => return Ok(()),
+        [lanes] => &tree.loops[*lanes],
         _ => return Err(ScheduleError::CrossThreadAxes),
+    };
+    if lanes.is_warp_lanes() {
+        return Ok(());
     }
     let serial = tree
         .nest

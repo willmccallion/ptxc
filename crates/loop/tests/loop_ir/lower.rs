@@ -123,6 +123,21 @@ fn a_reduction_shared_by_a_warp_s_lanes_combines_by_shuffles() {
 }
 
 #[test]
+fn a_warp_s_lanes_keep_a_partial_for_each_row_inside_the_reduction() {
+    let compute = reduction([4, 3, 100]);
+    let (mut schedule, nest) = open(&compute);
+    let k = split(&mut schedule, nest[2], 32);
+    bind(&mut schedule, nest[0], ThreadAxis::BlockX);
+    bind(&mut schedule, k[1], ThreadAxis::ThreadX);
+    schedule.apply(Primitive::Reorder { order: vec![k[0], nest[1]] }).unwrap();
+    schedule.apply(Primitive::Unroll { loop_: nest[1] }).unwrap();
+
+    let kernel = lower(schedule);
+
+    golden::check("lower/warp_rows_sum.txt", &print_kernel(&kernel)).unwrap();
+}
+
+#[test]
 fn a_warp_s_worth_of_lanes_not_on_threadidx_x_combines_in_a_tree() {
     // Lanes on `threadIdx.y` lie in different warps, so they share memory.
     let compute = reduction([4, 32, 64]);
