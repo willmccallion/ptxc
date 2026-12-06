@@ -224,8 +224,10 @@ torch.compile and TensorRT join them in M6.
   successor, tunes through TVM's `static_shape_tuning_pipeline` from the
   same ONNX file, its symbolic sizes fixed to the case's and its computed
   shapes folded first, and the tuned model is timed and checked as
-  `bench-models` times PyTorch (D108). `ptxc tune` writes the records
-  `ptxc-bench models --tuning-db` times as `ptxc-tuned`.
+  `bench-models` times PyTorch (D108). `ptxc-bench tune` tunes each case
+  as `ptxc tune` does, appending to one tuning database and writing each
+  case's trials and wall time to `tune-ptxc.json`, and `ptxc-bench models
+  --tuning-db` times the tuned models as `ptxc-tuned` (D109).
 - **Build:** `ptxc compile` (with an existing tuning database) against
   TensorRT's engine build (`trtexec`), as wall-clock time.
 
@@ -243,6 +245,8 @@ ptxc-bench gemm --out bench/results/scratch/              # --only f16/NN for a 
 ptxc-bench conv --out bench/results/scratch/              # --only b32 or --only layer1 for a subset
 uv run --project baselines ptxc-baselines bench-conv --out bench/results/scratch/
 ptxc-bench models --out bench/results/scratch/            # --only resnet50 or --only f16/b8 for a subset
+ptxc-bench tune --trials 1000 --tuning-db bench/results/scratch/tuning.jsonl --out bench/results/scratch/
+ptxc-bench models --tuning-db bench/results/scratch/tuning.jsonl --out bench/results/scratch/
 uv run --project baselines ptxc-baselines bench-models --out bench/results/scratch/
 uv run --project baselines ptxc-baselines tune-metaschedule --trials 1000 --out bench/results/scratch/
 uv run --project baselines ptxc-baselines render --results bench/results/<run>/ --readme README.md

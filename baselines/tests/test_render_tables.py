@@ -4,7 +4,14 @@ import json
 
 import pytest
 
-from ptxc_baselines import conv_tables, gemm_tables, models_tables, render_tables, tables
+from ptxc_baselines import (
+    conv_tables,
+    gemm_tables,
+    models_tables,
+    render_tables,
+    tables,
+    tuning_tables,
+)
 
 GPU = {"gpu": "NVIDIA GeForce RTX 4060 Ti", "driver": "595.112.07"}
 
@@ -281,3 +288,55 @@ def test_the_full_models_table_gives_every_framework_s_spread_and_ptxcs_copies()
 
     assert "| resnet50 | f32 | 1 | 1.00 | 0.99 to 1.01 | 2.00 | 1.98 to 2.02 |" in full
     assert full.rstrip().endswith("| 0.10 | 0.05 |")
+
+
+def tune_document(cases, *, dirty=False):
+    framework = {"name": "ptxc", "version": "0.1.0", "commit": "abc123def456", "dirty": dirty}
+    return {
+        "schema": 1,
+        "suite": "tune",
+        "framework": framework,
+        "environment": GPU,
+        "cases": cases,
+    }
+
+
+def test_the_tuning_table_gives_each_case_s_speed_up_and_tuning_against_tvm(tmp_path):
+    resnet = model_case("resnet50", "f32", 8)
+    bert = model_case("bert-base", "f32", 1, sequence=128)
+    tvm_params = {**resnet[1], "trials": 1008, "trial_budget": 1000, "tuning_seconds": 1500.0}
+    documents = [
+        document("models", "ptxc", [case(*resnet, 30000.0), case(*bert, 4000.0)]),
+        document("models", "ptxc-tuned", [case(*resnet, 15000.0), case(*bert, 4000.0)]),
+        document("models", "tvm-metaschedule", [case(resnet[0], tvm_params, 20000.0)]),
+    ]
+    for doc in documents:
+        name = f"models-{doc['framework']['name']}.json"
+        (tmp_path / name).write_text(json.dumps(doc))
+    tuned = [
+        {"id": resnet[0], "params": resnet[1], "trials": 1000, "tuning_seconds": 120.5},
+        {"id": bert[0], "params": bert[1], "trials": 1000, "tuning_seconds": 60.0},
+    ]
+    (tmp_path / "tune-ptxc.json").write_text(json.dumps(tune_document(tuned)))
+
+    found = tuning_tables.rows(tables.load(tmp_path, "models"), tuning_tables.tunings(tmp_path))
+    summary = tuning_tables.summary(found)
+
+    none = tables.NONE
+    resnet_row = "| resnet50 | f32 | 8 | 30.00 | 15.00 | 2.00x | 20.00 | 1.33x | 1,000 | 120 |"
+    bert_row = (
+        f"| bert-base, 128 tokens | f32 | 1 | 4.00 | 4.00 | 1.00x | {none} | {none} | 1,000 |"
+    )
+    assert f"{resnet_row} 1,008 | 1,500 |" in summary
+    assert f"{bert_row} 60 | {none} | {none} |" in summary
+
+
+def test_tuning_from_uncommitted_code_is_refused(tmp_path):
+    (tmp_path / "tune-ptxc.json").write_text(json.dumps(tune_document([], dirty=True)))
+
+    with pytest.raises(tables.RenderError, match="uncommitted"):
+        tuning_tables.tunings(tmp_path)
+
+
+def test_a_run_that_tuned_nothing_has_no_tuning_table(tmp_path):
+    assert tuning_tables.tunings(tmp_path) is None

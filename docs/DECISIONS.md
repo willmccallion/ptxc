@@ -2778,3 +2778,19 @@ the old one.
   `nvcc`, and CCCL under a toolkit's per-target directory; Nix keeps
   neither there, so a CUDA root of links to the pip packages' headers,
   CCCL pinned to the runtime's CUDA 13.0, stands in through `CUDA_PATH`.
+
+## D109. The benchmark harness tunes the models it times
+
+- **Context:** the M5 exit compares tuned models with their defaults and
+  with TVM's, and publishes how long tuning took (#66, #265); a published
+  number must come from a committed results file.
+- **Options:** run `ptxc tune` by hand per case and copy its times; or a
+  `ptxc-bench tune` suite over `bench/models.json`'s cases.
+- **Choice:** the suite. `ptxc-bench tune --trials <n> --tuning-db <file>`
+  tunes each case on the GPU as `ptxc tune` does, appending every record
+  to one database, and writes `tune-ptxc.json`: each case's trials and
+  wall time. `ptxc-bench models --tuning-db` then times the tuned models,
+  and `render` puts the tuning table beside TVM's results. `ptxc-bench`
+  depends on `ptxc-autotune` for it.
+- **Reason:** the same cases, the same harness, and one file per run that
+  `render` can refuse if dirty, as it refuses the others.

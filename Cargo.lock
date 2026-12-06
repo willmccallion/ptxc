@@ -840,6 +840,7 @@ name = "ptxc-bench"
 version = "0.1.0"
 dependencies = [
  "clap",
+ "ptxc-autotune",
  "ptxc-compiler",
  "ptxc-core",
  "ptxc-cuda",

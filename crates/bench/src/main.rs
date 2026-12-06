@@ -13,6 +13,7 @@ use clap::{Parser, Subcommand};
 use std::process::ExitCode;
 use suites::conv::{self, ConvArgs};
 use suites::gemm::{self, GemmArgs};
+use suites::models::tune::{self, TuneArgs};
 use suites::models::{self, ModelsArgs};
 
 /// Times ptxc against its baselines (BENCHMARKING.md).
@@ -31,6 +32,8 @@ enum Command {
     Conv(ConvArgs),
     /// Whole target models.
     Models(ModelsArgs),
+    /// Each target model's case tuned for a trial budget.
+    Tune(TuneArgs),
 }
 
 fn main() -> ExitCode {
@@ -42,6 +45,7 @@ fn main() -> ExitCode {
             Command::Models(args) => {
                 models::run(&args, &repository).map_err(|error| error.to_string())
             }
+            Command::Tune(args) => tune::run(&args, &repository).map_err(|error| error.to_string()),
         });
     match outcome {
         Ok(()) => ExitCode::SUCCESS,
