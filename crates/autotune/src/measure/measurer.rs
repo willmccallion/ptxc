@@ -40,6 +40,10 @@ pub enum MeasureError {
     /// The workload's default schedule, its reference, did not apply.
     #[error(transparent)]
     Reference(#[from] RuleError),
+    /// A model predicts the kernel cannot run: no SM holds one of its
+    /// blocks.
+    #[error("the kernel cannot run: no SM holds one of its blocks")]
+    DoesNotFit,
     /// The kernel's outputs differ from its workload's reference.
     #[error("the candidate computes a different result: {0}")]
     Wrong(#[from] OutputsMismatch),

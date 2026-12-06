@@ -3,9 +3,9 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code: a panic is a test failure")]
 
-use ptxc_autotune::{Candidate, Measurer, ModelOnly};
+use ptxc_autotune::{Candidate, MeasureError, Measurer, ModelOnly};
 use ptxc_core::{DType, Dim, Microseconds, Shape};
-use ptxc_cost_model::{CostModel, DeviceRates, Roofline};
+use ptxc_cost_model::{CostModel, DeviceRates, PredictedLatency, Roofline};
 use ptxc_loop::{ComputeBuilder, ComputeDef, ComputeName, TensorExpr, TensorName, VarName};
 use ptxc_target::{SmVersion, preset};
 use std::sync::Arc;
@@ -51,4 +51,26 @@ fn a_model_only_measurer_reports_the_model_s_predictions_in_order() {
     let measured: Vec<f64> = measured.into_iter().map(|latency| latency.unwrap().get()).collect();
     assert_eq!(measured, expected);
     assert!(measured[0] > measured[1]);
+}
+
+/// A model that predicts every kernel takes forever.
+struct Forever;
+
+impl CostModel for Forever {
+    fn predict(&self, kernels: &[ptxc_loop::LoweredKernel]) -> Vec<PredictedLatency> {
+        kernels.iter().map(|_| PredictedLatency::new(Microseconds::new(f64::INFINITY))).collect()
+    }
+
+    fn update(&mut self, _records: &[ptxc_cost_model::MeasuredRecord]) {}
+}
+
+#[test]
+fn a_kernel_predicted_to_take_forever_fails_as_its_launch_would() {
+    let target = preset(SmVersion::SM_89).unwrap();
+    let workload = copy(64);
+    let kernel = ptxc_schedule::default_schedule(Arc::clone(&workload), &target).unwrap().lower();
+
+    let measured = ModelOnly::new(Forever).measure(&[Candidate { workload, kernel }]);
+
+    assert!(matches!(measured.as_slice(), [Err(MeasureError::DoesNotFit)]), "{measured:?}");
 }
