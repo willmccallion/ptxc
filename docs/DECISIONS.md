@@ -2753,3 +2753,28 @@ the old one.
 - **Divergence:** cuBLAS's `gemv` reads B with 16-byte loads. Here each
   lane reads one element a step: four elements a lane, unvectorized,
   measured slower, as each load then strides the warp's accesses.
+
+## D108. The tuning baseline is TVM's MetaSchedule, run as TVM runs it
+
+- **Context:** the M5 exit compares tuning with Ansor's on the same models
+  (#265). TVM 0.27, the release whose wheels have CUDA, has removed
+  Ansor's auto-scheduler; MetaSchedule replaced it.
+- **Options:** an older TVM with Ansor, built from source against this
+  CUDA; or MetaSchedule in TVM 0.27 from PyPI, pinned in `baselines/`.
+- **Choice:** MetaSchedule, through TVM's own end-to-end path:
+  `static_shape_tuning_pipeline` with the trial budget `ptxc tune` takes,
+  then `tvm.compile`, run by Relax's VM on inputs already on the device
+  and timed as `bench-models` times PyTorch. The ONNX file is ptxc's;
+  TVM's importer needs static shapes, so its symbolic sizes are fixed to
+  the case's and ONNX's shape inference and onnxscript's optimizer fold
+  the shapes the export computes. Each case records the trials measured,
+  which MetaSchedule rounds up to whole rounds, and the tuning's wall time.
+- **Reason:** Ansor's successor in the project that made Ansor, installed
+  as the other baselines are; the trial budget is shared, so the
+  comparison is of searches and code, not of effort.
+- **Divergences:** `apache-tvm-ffi` is pinned to 0.1.14.post1, the release
+  TVM 0.27.0.post1 was built with: its open bound admits 0.1.16, which
+  crashes in `ToJSONGraph`. TVM's NVRTC compile finds CUDA headers beside
+  `nvcc`, and CCCL under a toolkit's per-target directory; Nix keeps
+  neither there, so a CUDA root of links to the pip packages' headers,
+  CCCL pinned to the runtime's CUDA 13.0, stands in through `CUDA_PATH`.

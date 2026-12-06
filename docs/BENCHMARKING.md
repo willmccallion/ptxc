@@ -218,9 +218,14 @@ torch.compile and TensorRT join them in M6.
 
 ### Tuning time and build time (M5, M6)
 
-- **Tuning:** ptxc against TVM/Ansor on the same models, each given the same
+- **Tuning:** ptxc against TVM on the same models, each given the same
   trial budget (1,000, 5,000 and 20,000 trials). Reported: wall-clock tuning
-  time and the latency reached.
+  time and the latency reached. TVM 0.27 has no Ansor; MetaSchedule, its
+  successor, tunes through TVM's `static_shape_tuning_pipeline` from the
+  same ONNX file, its symbolic sizes fixed to the case's and its computed
+  shapes folded first, and the tuned model is timed and checked as
+  `bench-models` times PyTorch (D108). `ptxc tune` writes the records
+  `ptxc-bench models --tuning-db` times as `ptxc-tuned`.
 - **Build:** `ptxc compile` (with an existing tuning database) against
   TensorRT's engine build (`trtexec`), as wall-clock time.
 
@@ -239,6 +244,7 @@ ptxc-bench conv --out bench/results/scratch/              # --only b32 or --only
 uv run --project baselines ptxc-baselines bench-conv --out bench/results/scratch/
 ptxc-bench models --out bench/results/scratch/            # --only resnet50 or --only f16/b8 for a subset
 uv run --project baselines ptxc-baselines bench-models --out bench/results/scratch/
+uv run --project baselines ptxc-baselines tune-metaschedule --trials 1000 --out bench/results/scratch/
 uv run --project baselines ptxc-baselines render --results bench/results/<run>/ --readme README.md
 ```
 
