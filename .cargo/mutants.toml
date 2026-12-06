@@ -134,4 +134,12 @@ exclude_re = [
     # Which of two splits that reduce the error equally is taken is
     # arbitrary: they fit the rows alike.
     "replace > with >= in Sample<'_>::best_split_on",
+    # A round with no trials left proposes no points, so `<=` only retires
+    # every task before the run ends as `<` ends it.
+    "replace < with <= in Tuner<M>::tune",
+    # The round count only offsets each round's seed: which points a search
+    # draws, not how many or how they are measured.
+    "replace \\+= with \\*= in Tuner<M>::round",
+    # Which of two equally fast records is a task's best changes no latency.
+    "replace < with <= in TaskState::remember",
 ]
