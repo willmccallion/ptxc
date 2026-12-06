@@ -312,7 +312,7 @@ fn tune_reports_an_unreadable_tuning_db_before_using_the_gpu() {
 
 #[cfg(feature = "gpu")]
 #[test]
-fn tune_appends_records_that_compile_then_reads() {
+fn tune_appends_records_that_compile_and_rank_then_read() {
     let dir = tempfile::tempdir().unwrap();
     let database = dir.path().join("records.jsonl");
 
@@ -320,10 +320,20 @@ fn tune_appends_records_that_compile_then_reads() {
     let second = tune(dir.path(), &database, "8");
     let records = TuningRecord::parse_all(&std::fs::read_to_string(&database).unwrap()).unwrap();
     let compiled = compile_tuned(dir.path(), &std::fs::read_to_string(&database).unwrap());
+    let model = dir.path().join("mlp.onnx");
+    let ranked = ptxc(&[
+        "rank".as_ref(),
+        model.as_os_str(),
+        "--tuning-db".as_ref(),
+        database.as_os_str(),
+        "--hold-out-every".as_ref(),
+        "2".as_ref(),
+    ]);
 
-    for output in [&first, &second, &compiled] {
+    for output in [&first, &second, &compiled, &ranked] {
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     }
     assert!(records.len() > 16, "{}", records.len());
     assert!(String::from_utf8_lossy(&second.stderr).contains("Earlier records"));
+    assert!(String::from_utf8_lossy(&ranked.stderr).contains("Roofline τ"));
 }

@@ -5,6 +5,7 @@ mod compile;
 mod conformance;
 mod fuzz;
 mod inspect;
+mod rank;
 mod run;
 mod runner;
 mod tune;
@@ -23,5 +24,6 @@ pub(crate) fn run(args: &Args) -> anyhow::Result<ExitCode> {
         Command::FuzzOrt(ort) => fuzz::ort::run(ort),
         Command::CheckModel(check) => check_model::run(check),
         Command::Tune(tune) => tune::run(tune),
+        Command::Rank(rank) => rank::run(rank),
     }
 }

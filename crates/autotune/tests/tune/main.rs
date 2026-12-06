@@ -3,7 +3,7 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code: a panic is a test failure")]
 
-use ptxc_autotune::{ModelOnly, RoundReport, Task, Tuner, Tuning, tasks};
+use ptxc_autotune::{ModelOnly, RoundReport, Task, Tuner, Tuning, ranking, tasks};
 use ptxc_core::{DType, Dim, Microseconds, Shape};
 use ptxc_cost_model::{Boosting, DeviceRates, LearnedModel, Roofline};
 use ptxc_loop::{
@@ -14,6 +14,7 @@ use ptxc_schedule::{TuningRecord, TuningRecords, default_schedule};
 use ptxc_target::{SmVersion, Target, preset};
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
 
 /// An RTX 4060 Ti's rates, roughly.
@@ -193,4 +194,25 @@ fn a_record_whose_trace_no_longer_replays_is_returned_stale() {
     let stale = tuner.resume(&[record]);
 
     assert_eq!(stale.len(), 1);
+}
+
+#[test]
+fn the_roofline_ranks_its_own_measurements_perfectly_and_the_learned_model_well() {
+    // The roofline stands in for the GPU, so it ranks every pair rightly.
+    let stages: Vec<Arc<ComputeDef>> = [128, 256, 512, 768, 1024, 2048]
+        .into_iter()
+        .map(|size| product([size, size, 256]))
+        .collect();
+    let records: Vec<TuningRecord> = reports(&stages, Tuning { trials: 192, round: 8, seed: 8 })
+        .into_iter()
+        .flat_map(|report| report.records)
+        .collect();
+
+    let (ranking, stale) =
+        ranking(&tasks(&stages), &records, (target(), RATES), NonZeroUsize::new(3).unwrap());
+
+    assert!(stale.is_empty(), "{stale:?}");
+    assert_eq!(ranking.trained + ranking.held_out, records.len());
+    assert_eq!(ranking.roofline, Some(1.0));
+    assert!(ranking.learned.unwrap() > 0.5, "{ranking:?}");
 }

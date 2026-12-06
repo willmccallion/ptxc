@@ -877,6 +877,10 @@ kernel.launch()
 - `ptxc tune <model> --trials <n> --tuning-db <file>` tunes on GPU 0,
   appending every round's records to the file as it goes, and ends with
   each task's default and best latency.
+- `ranking` replays a model's records to kernels, holds every fourth
+  workload out, trains the learned model on the rest, and gives both
+  models' `workload_tau` on the held-out records; `ptxc rank <model>
+  --tuning-db <file>` reports it at GPU 0's `device_rates`.
 - The `Measurer` implementations:
   - `gpu.rs` runs each candidate on its workload's inputs, fixed values of
     each input's type, and checks its outputs against the workload's

@@ -2,6 +2,7 @@
 
 use clap::{Parser, Subcommand, ValueEnum};
 use ptxc_core::Dim;
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 /// The ptxc command.
@@ -32,6 +33,25 @@ pub(crate) enum Command {
     CheckModel(CheckModelArgs),
     /// Autotune an ONNX model's workloads on the GPU.
     Tune(TuneArgs),
+    /// Report how well each cost model ranks a model's tuning records.
+    Rank(RankArgs),
+}
+
+/// `ptxc rank`'s arguments.
+#[derive(Debug, clap::Args)]
+pub(crate) struct RankArgs {
+    /// The ONNX model the records were tuned for.
+    pub(crate) model: PathBuf,
+    /// The tuning records.
+    #[arg(long, value_name = "FILE.jsonl")]
+    pub(crate) tuning_db: PathBuf,
+    /// A size for a symbolic dimension, such as `batch=8`.
+    #[arg(long = "dim", value_name = "NAME=SIZE", value_parser = parse_dim)]
+    pub(crate) dims: Vec<(String, Dim)>,
+    /// Of the workloads in key order, every this many is held out of the
+    /// learned model's training.
+    #[arg(long, default_value_t = NonZeroUsize::MIN.saturating_add(3))]
+    pub(crate) hold_out_every: NonZeroUsize,
 }
 
 /// `ptxc tune`'s arguments.
