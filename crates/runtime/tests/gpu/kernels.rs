@@ -6,8 +6,9 @@ use crate::device::{check_against_interpreter, match_interpreter, pipelined};
 use ptxc_core::float::{F16, Overflow};
 use ptxc_core::{DType, Dim, HostTensor, Shape, TensorData};
 use ptxc_loop::{
-    ArgKind, BinaryOp, ComputeBuilder, ComputeDef, ComputeName, Primitive, ReduceOp, Schedule,
-    SplitFactor, TensorExpr, TensorName, ThreadAxis, TieBreak, UnaryOp, VarName,
+    ArgKind, BinaryOp, ComputeBuilder, ComputeDef, ComputeName, Primitive, ReduceOp, RowPadding,
+    Schedule, SplitFactor, TensorExpr, TensorName, ThreadAxis, TieBreak, UnaryOp, VarName,
+    print_kernel,
 };
 use ptxc_target::{SmVersion, preset};
 use std::sync::Arc;
@@ -312,6 +313,43 @@ fn a_pipelined_simt_product_matches_bit_for_bit() {
     for stages in 2..=4 {
         let _outputs = match_interpreter(&pipelined(&compute, stages), &inputs, "").unwrap();
     }
+}
+
+/// The SIMT rule's schedule of a product with `b`'s tile rows padded by 2
+/// elements, so each thread copies its 4 columns of `b` into registers in
+/// two 8-byte runs rather than one 16-byte one, matches bit for bit.
+#[test]
+fn operands_copied_into_registers_in_several_runs_match_bit_for_bit() {
+    let mut compute = ComputeBuilder::new(ComputeName::new("product"));
+    let lhs = compute.input(TensorName::new("a"), DType::F32, shape(&[70, 100]));
+    let rhs = compute.input(TensorName::new("b"), DType::F32, shape(&[100, 45]));
+    let (_, row) = compute.spatial(VarName::new("i"), Dim::new(70));
+    let (_, column) = compute.spatial(VarName::new("j"), Dim::new(45));
+    let (axis, k) = compute.reduce_axis(VarName::new("k"), Dim::new(100));
+    let product = binary(
+        BinaryOp::Mul,
+        &TensorExpr::load(lhs, vec![row, k]),
+        &TensorExpr::load(rhs, vec![k, column]),
+    );
+    let sum = TensorExpr::Reduce { op: ReduceOp::Sum, axes: vec![axis], body: Box::new(product) };
+    compute.output(TensorName::new("out"), sum);
+    let compute = Arc::new(compute.finish().unwrap());
+    let target = preset(SmVersion::SM_89).unwrap();
+    let default = ptxc_schedule::default_schedule(Arc::clone(&compute), &target).unwrap();
+    let mut schedule = Schedule::replay(Arc::clone(&compute), default.trace()).unwrap();
+    let padding = RowPadding::new(2).unwrap();
+    schedule.apply(Primitive::PadRows { tensor: rhs, padding }).unwrap();
+    let kernel = schedule.validate(&target).unwrap().lower();
+    let values = |count: u16, seed: f32| -> Vec<f32> {
+        (0..count).map(|n| f32::from(n).mul_add(0.731, seed).sin()).collect()
+    };
+    let inputs = [
+        HostTensor::new(shape(&[70, 100]), values(7000, 1.0).into()).unwrap(),
+        HostTensor::new(shape(&[100, 45]), values(4500, 2.0).into()).unwrap(),
+    ];
+
+    assert!(print_kernel(&kernel).contains("for %b_local_2 in 2 vectorize"));
+    let _outputs = match_interpreter(&kernel, &inputs, "").unwrap();
 }
 
 /// `floordiv(i - 9, d)` and `floormod(i - 9, d)` for powers of two `d` and
