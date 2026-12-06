@@ -8,6 +8,7 @@ use super::names::{ComputeName, TensorName, VarName};
 use super::tensor_expr::{TensorExpr, TensorParamId};
 use crate::expr::{ExprArena, ExprId, VarId};
 use ptxc_core::{DType, Dim, IndexVec, Layout, Shape};
+use std::collections::HashSet;
 
 /// Builds a compute definition: inputs, axes, index variables and outputs,
 /// with index arithmetic in its `ExprArena`.
@@ -49,6 +50,25 @@ impl ComputeBuilder {
         self.axis(name, extent, IterKind::Reduce)
     }
 
+    /// Whether every tensor's name and every axis's differs from the rest
+    /// of its kind's, as a trace naming them needs.
+    fn names_are_unique(&self) -> Result<(), ComputeError> {
+        let inputs = self.inputs.iter().map(|input| &input.name);
+        let mut tensors = HashSet::new();
+        for name in inputs.chain(self.outputs.iter().map(|(name, _)| name)) {
+            if !tensors.insert(name) {
+                return Err(ComputeError::DuplicateTensorName(name.clone()));
+            }
+        }
+        let mut axes = HashSet::new();
+        for axis in &self.iter_vars {
+            if !axes.insert(&axis.name) {
+                return Err(ComputeError::DuplicateAxisName(axis.name.clone()));
+            }
+        }
+        Ok(())
+    }
+
     fn axis(&mut self, name: VarName, extent: Dim, kind: IterKind) -> (IterVarId, ExprId) {
         let axis = self.iter_vars.push(IterVar { name, extent, kind });
         let var = self.vars.push(IndexVar::Iter(axis));
@@ -84,6 +104,7 @@ impl ComputeBuilder {
         if self.outputs.is_empty() {
             return Err(ComputeError::NoOutputs);
         }
+        self.names_are_unique()?;
         let mut checker = Checker::new(&self.exprs, &self.vars, &self.iter_vars, &self.inputs);
         let mut outputs = Vec::with_capacity(self.outputs.len());
         for (name, expr) in self.outputs {

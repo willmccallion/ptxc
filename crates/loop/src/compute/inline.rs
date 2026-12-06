@@ -6,13 +6,13 @@ use super::builder::ComputeBuilder;
 use super::compute_def::{ComputeDef, IndexVar};
 use super::error::ComputeError;
 use super::iter_var::{IterKind, IterVarId};
-use super::names::ComputeName;
+use super::names::{ComputeName, TensorName, VarName};
 use super::rebuild::{Rebuild, rebuild};
 use super::scalar::Scalar;
 use super::tensor_expr::{TensorExpr, TensorParamId};
 use crate::expr::{Expr, ExprId, VarId};
 use ptxc_core::{IndexVec, Layout};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 
 /// What one of an inlined definition's inputs holds.
@@ -159,6 +159,16 @@ struct Inliner<'c> {
     producer_axes: HashMap<IterVarId, IterVarId>,
     producer_reduce_vars: HashMap<VarId, ExprId>,
     producer_tensors: HashMap<TensorParamId, TensorParamId>,
+    /// The tensor and axis names given so far: a definition's names are
+    /// unique, so a trace can name what it schedules (D105).
+    taken: Taken,
+}
+
+/// The names an inlined definition has given its tensors and its axes.
+#[derive(Default)]
+struct Taken {
+    tensors: HashSet<String>,
+    axes: HashSet<String>,
 }
 
 impl<'c> Inliner<'c> {
@@ -180,7 +190,10 @@ impl<'c> Inliner<'c> {
             producer_axes: HashMap::new(),
             producer_reduce_vars: HashMap::new(),
             producer_tensors: HashMap::new(),
+            taken: Taken::default(),
         };
+        let outputs = consumer.outputs().iter().map(|output| output.name.as_str().to_owned());
+        inliner.taken.tensors.extend(outputs);
         inliner.declare_inputs();
         inliner.declare_axes();
         inliner
@@ -190,13 +203,16 @@ impl<'c> Inliner<'c> {
     fn declare_inputs(&mut self) {
         for (id, param) in self.consumer.inputs().iter_enumerated() {
             if !self.inlined.contains(&id) {
-                let new = self.builder.input(param.name.clone(), param.dtype, param.shape.clone());
+                let name =
+                    TensorName::new(unique(param.name.as_str(), "in", &mut self.taken.tensors));
+                let new = self.builder.input(name, param.dtype, param.shape.clone());
                 let _old = self.consumer_tensors.insert(id, new);
                 let _pushed = self.inputs.push(InlinedInput::Consumer(id));
             }
         }
         for (id, param) in self.producer.inputs().iter_enumerated() {
-            let new = self.builder.input(param.name.clone(), param.dtype, param.shape.clone());
+            let name = TensorName::new(unique(param.name.as_str(), "in", &mut self.taken.tensors));
+            let new = self.builder.input(name, param.dtype, param.shape.clone());
             let _old = self.producer_tensors.insert(id, new);
             let _pushed = self.inputs.push(InlinedInput::Producer(id));
         }
@@ -206,6 +222,7 @@ impl<'c> Inliner<'c> {
     /// axes take each read's index instead.
     fn declare_axes(&mut self) {
         for (axis, iter) in self.consumer.iter_vars().iter_enumerated() {
+            let _fresh = self.taken.axes.insert(iter.name.as_str().to_owned());
             let (new, var) = match iter.kind {
                 IterKind::Spatial => self.builder.spatial(iter.name.clone(), iter.extent),
                 IterKind::Reduce => self.builder.reduce_axis(iter.name.clone(), iter.extent),
@@ -217,7 +234,8 @@ impl<'c> Inliner<'c> {
         }
         for (axis, iter) in self.producer.iter_vars().iter_enumerated() {
             if iter.kind == IterKind::Reduce {
-                let (new, var) = self.builder.reduce_axis(iter.name.clone(), iter.extent);
+                let name = VarName::new(unique(iter.name.as_str(), "k", &mut self.taken.axes));
+                let (new, var) = self.builder.reduce_axis(name, iter.extent);
                 let _old = self.producer_axes.insert(axis, new);
                 if let Some(old_var) = self.producer.axis_var(axis) {
                     let _old = self.producer_reduce_vars.insert(old_var, var);
@@ -329,4 +347,17 @@ impl Rebuild for Producer<'_, '_> {
             padding,
         })
     }
+}
+
+/// `name` where `taken` lacks it, else the first `{prefix}{n}` it lacks;
+/// either way, added to `taken`.
+fn unique(name: &str, prefix: &str, taken: &mut HashSet<String>) -> String {
+    let mut chosen = name.to_owned();
+    let mut next = 0;
+    while taken.contains(&chosen) {
+        chosen = format!("{prefix}{next}");
+        next += 1;
+    }
+    let _fresh = taken.insert(chosen.clone());
+    chosen
 }

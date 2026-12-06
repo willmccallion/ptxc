@@ -166,6 +166,33 @@ fn a_product_becomes_the_reduction_of_its_epilogue() {
 }
 
 #[test]
+fn inlined_inputs_and_axes_whose_names_clash_take_fresh_ones() {
+    // The consumer's bias is named `a`, as the product's left operand is,
+    // and its column axis `k`, as the product's reduction axis is.
+    let product = product(3, 4, 5);
+    let mut compute = ComputeBuilder::new(ComputeName::new("biased"));
+    let p = compute.input(TensorName::new("p"), DType::I32, shape(&[3, 5]));
+    let bias = compute.input(TensorName::new("a"), DType::I32, shape(&[5]));
+    let (_, i) = compute.spatial(VarName::new("i"), Dim::new(3));
+    let (_, k) = compute.spatial(VarName::new("k"), Dim::new(5));
+    compute
+        .output(TensorName::new("out"), binary(BinaryOp::Add, load(p, &[i, k]), load(bias, &[k])));
+    let biased = finish(compute);
+    let operands = [tensor(&[3, 4], values(12, 3)), tensor(&[4, 5], values(20, 4))];
+    let bias = [tensor(&[5], values(5, 5))];
+
+    let inlined = inline(&biased, &[TensorParamId::new(0)], &product).unwrap();
+
+    let names = |names: Vec<&str>| names.into_iter().map(str::to_owned).collect::<Vec<_>>();
+    let tensors = inlined.compute.inputs().iter().map(|input| input.name.as_str()).collect();
+    let axes = inlined.compute.iter_vars().iter().map(|axis| axis.name.as_str()).collect();
+    assert_eq!(names(tensors), ["a", "in0", "b"]);
+    assert_eq!(names(axes), ["i", "k", "k0"]);
+    let fused = run(&inlined.compute, &inlined_inputs(&inlined.inputs, &bias, &operands));
+    assert_eq!(fused, in_turn(&product, &operands, &biased, &bias));
+}
+
+#[test]
 fn an_epilogue_may_read_the_product_more_than_once() {
     let product = product(3, 4, 5);
     let squared = consumer([3, 5], &[], |_, inputs, [i, j]| {

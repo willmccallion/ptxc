@@ -1,5 +1,6 @@
 //! Names in compute definitions: of the definition, its tensors and its
-//! variables. They label printed text; nothing is looked up by name.
+//! variables. They label printed text, and a trace names the tensors and
+//! axes it schedules, so each is unique within its definition (D105).
 
 use std::fmt;
 

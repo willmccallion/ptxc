@@ -76,3 +76,34 @@ fn a_record_that_no_longer_replays_is_reported_and_its_stage_takes_its_default()
     assert!(matches!(stale.reason, StaleReason::Replay(_)), "{stale}");
     assert_eq!(threads(&scheduled.emit().unwrap()), [5, 1, 1]);
 }
+
+#[test]
+fn a_fused_stage_names_each_input_apart_so_a_trace_can_name_it() {
+    // `(x + y) + x` fuses into one stage reading x twice and y once; each
+    // add named its inputs `in0` and `in1`.
+    let sum: Graph = graph(|builder, x, y| {
+        let partial = add(builder, x, y);
+        vec![add(builder, partial, x)]
+    });
+    let target = preset(SmVersion::SM_89).unwrap();
+    let lowered = Compilation::from_graph(sum, target)
+        .optimize()
+        .unwrap()
+        .partition()
+        .unwrap()
+        .lower()
+        .unwrap();
+
+    for stage in lowered.stages() {
+        let mut names: Vec<&str> = stage.inputs().iter().map(|input| input.name.as_str()).collect();
+        let count = names.len();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), count, "{}", ptxc_loop::print_compute(stage));
+        let trace =
+            print_trace(&ptxc_schedule::default_schedule(Arc::clone(stage), &target).unwrap());
+        assert!(
+            ptxc_loop::parse_trace(Arc::clone(stage), &trace).unwrap().validate(&target).is_ok()
+        );
+    }
+}
