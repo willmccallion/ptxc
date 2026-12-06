@@ -7,6 +7,7 @@ use crate::limits::{
 use crate::mma;
 use crate::sm::{PtxIsaVersion, SmVersion};
 use crate::target::Target;
+use crate::throughput::SmThroughput;
 use thiserror::Error;
 
 /// A compute capability with no preset.
@@ -18,7 +19,10 @@ pub struct UnsupportedSm(pub SmVersion);
 /// instructions, so its modules load on CUDA 12.4 drivers and later (D50).
 /// The limits are compute capability 8.9's, as an RTX 4060 Ti's driver
 /// reports them; registers per thread is from the CUDA programming guide,
-/// as no device attribute gives it.
+/// as no device attribute gives it. The throughput is the Ada whitepaper's
+/// RTX 4090 figures over its 128 SMs and 2520 MHz boost clock: 82.6
+/// TFLOPS of f32 and 165.2 of f16 tensor work summed in f32, dense; and
+/// shared memory's 32 banks of 4 bytes.
 const SM_89: Target = Target {
     sm: SmVersion::SM_89,
     ptx_isa: PtxIsaVersion::new(8, 4),
@@ -50,6 +54,11 @@ const SM_89: Target = Target {
                 BlockCount::new(65_535),
             ],
         },
+    },
+    throughput: SmThroughput {
+        fp32_flops_per_clock: 256,
+        tensor_flops_per_clock: 512,
+        shared_bytes_per_clock: 128,
     },
     mma: mma::SM_89,
 };

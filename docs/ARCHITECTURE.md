@@ -732,7 +732,9 @@ and the GPU tests check them.
 - Implementations: `roofline.rs`, an analytical model that needs no data:
   the slowest of arithmetic, global and shared traffic at a device's
   `DeviceRates`, over the share of SMs its grid keeps busy and of the
-  warps needed to hide latency, plus the launch; and `learned/`,
+  warps needed to hide latency, plus the launch. The autotuner's
+  `device_rates` gives a device's: its target's `SmThroughput` times the
+  SM count and clocks of `ptxc-cuda`'s `Device::specs`. And `learned/`,
   gradient-boosted regression trees over the features on a log scale,
   trained on every record measured so far to predict a kernel's throughput
   relative to its workload's fastest (D103). Neither needs a GPU, so
@@ -934,7 +936,7 @@ Rules, checked by `cargo xtask check-deps` from `cargo metadata`:
 | Crate | Purpose |
 |---|---|
 | `ptxc-core` | Shared vocabulary: `DType`, software float formats (f16, bf16, E4M3FN, E5M2), `Shape`/`Dim`/`Axis`, size newtypes, `define_index!`, `HostTensor`, quantization parameters, the `Evaluate` trait. No dependencies on other ptxc crates. |
-| `ptxc-target` | GPU description as data: `SmVersion`, `PtxIsaVersion`, limits, the mma table, presets. The only place an architecture is named. |
+| `ptxc-target` | GPU description as data: `SmVersion`, `PtxIsaVersion`, limits, an SM's peak throughput a clock (`SmThroughput`), the mma table, presets. The only place an architecture is named. |
 | `ptxc-onnx-proto` | prost-generated ONNX messages, committed. The only crate whose lint exemptions cover generated code. |
 | `ptxc-onnx` | Frontend from `ModelProto` to `Graph`: typed attributes, opset dispatch, external data, typed import errors. |
 | `ptxc-graph` | Graph IR: arenas, `Op`, `TypeRule`, `GraphBuilder`, `Rewriter`, verifier, text format, `Partitioned`. |

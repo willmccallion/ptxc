@@ -19,3 +19,13 @@ fn the_device_reports_a_compute_capability() {
 
     assert!(capability.major >= 5, "{capability:?}");
 }
+
+#[test]
+fn an_rtx_4060_ti_has_34_sms_on_a_128_bit_bus() {
+    let device = Driver::load().unwrap().device(DeviceOrdinal::new(0)).unwrap();
+
+    let specs = device.specs().unwrap();
+
+    assert_eq!((specs.sms, specs.memory_bus_bits), (34, 128));
+    assert!(specs.sm_clock_khz > 1_000_000 && specs.memory_clock_khz > 1_000_000, "{specs:?}");
+}

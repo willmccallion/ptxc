@@ -25,7 +25,7 @@ mod stream;
 mod sys;
 
 pub use context::Context;
-pub use device::{ComputeCapability, Device, DeviceOrdinal};
+pub use device::{ComputeCapability, Device, DeviceOrdinal, DeviceSpecs};
 pub use driver::Driver;
 pub use error::CudaError;
 pub use event::Event;
