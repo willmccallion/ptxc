@@ -32,19 +32,51 @@ kernel product(%a: f32[2800] read, %b: f32[1800] read, %out: f32[6300] write)
           barrier
           async commit
           if %k.0 * 8 + 7 < 20 {
-            for %k.1 in 8 unroll {
-              for %i.2 in 4 unroll {
-                for %j.2 in 4 unroll {
-                  %acc[%i.2 * 4 + %j.2] = fma(cast<f32>(%a_tile[%k.0 * 512 + %i.2 + %i.1 * 4 + %k.1 * 64]), cast<f32>(%b_tile[%k.0 * 512 + %j.2 + %j.1 * 4 + %k.1 * 64]), %acc[%i.2 * 4 + %j.2])
+            alloc %a_local: f32[16] local {
+              alloc %b_local: f32[16] local {
+                for %k.1 in 2 unroll {
+                  for %a_local_0 in 4 unroll {
+                    for %a_local_1 in 4 vectorize {
+                      %a_local[%a_local_0 * 4 + %a_local_1] = %a_tile[%i.1 * 4 + %k.1 * 256 + %k.0 * 512 + %a_local_0 * 64 + %a_local_1]
+                    }
+                  }
+                  for %b_local_0 in 4 unroll {
+                    for %b_local_1 in 4 vectorize {
+                      %b_local[%b_local_0 * 4 + %b_local_1] = %b_tile[%j.1 * 4 + %k.1 * 256 + %k.0 * 512 + %b_local_0 * 64 + %b_local_1]
+                    }
+                  }
+                  for %k.2 in 4 unroll {
+                    for %i.2 in 4 unroll {
+                      for %j.2 in 4 unroll {
+                        %acc[%i.2 * 4 + %j.2] = fma(cast<f32>(%a_local[%i.2 + %k.2 * 4]), cast<f32>(%b_local[%j.2 + %k.2 * 4]), %acc[%i.2 * 4 + %j.2])
+                      }
+                    }
+                  }
                 }
               }
             }
           } else {
-            for %k.1 in 8 unroll {
-              if %k.1 + %k.0 * 8 < 20 {
-                for %i.2 in 4 unroll {
-                  for %j.2 in 4 unroll {
-                    %acc[%i.2 * 4 + %j.2] = fma(cast<f32>(%a_tile[%k.0 * 512 + %i.2 + %i.1 * 4 + %k.1 * 64]), cast<f32>(%b_tile[%k.0 * 512 + %j.2 + %j.1 * 4 + %k.1 * 64]), %acc[%i.2 * 4 + %j.2])
+            alloc %a_local: f32[16] local {
+              alloc %b_local: f32[16] local {
+                for %k.1 in 2 unroll {
+                  for %a_local_0 in 4 unroll {
+                    for %a_local_1 in 4 vectorize {
+                      %a_local[%a_local_0 * 4 + %a_local_1] = %a_tile[%i.1 * 4 + %k.1 * 256 + %k.0 * 512 + %a_local_0 * 64 + %a_local_1]
+                    }
+                  }
+                  for %b_local_0 in 4 unroll {
+                    for %b_local_1 in 4 vectorize {
+                      %b_local[%b_local_0 * 4 + %b_local_1] = %b_tile[%j.1 * 4 + %k.1 * 256 + %k.0 * 512 + %b_local_0 * 64 + %b_local_1]
+                    }
+                  }
+                  for %k.2 in 4 unroll {
+                    if %k.2 + %k.1 * 4 + %k.0 * 8 < 20 {
+                      for %i.2 in 4 unroll {
+                        for %j.2 in 4 unroll {
+                          %acc[%i.2 * 4 + %j.2] = fma(cast<f32>(%a_local[%i.2 + %k.2 * 4]), cast<f32>(%b_local[%j.2 + %k.2 * 4]), %acc[%i.2 * 4 + %j.2])
+                        }
+                      }
+                    }
                   }
                 }
               }
