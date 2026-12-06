@@ -4,6 +4,7 @@
 use crate::limits::Limits;
 use crate::mma::{MmaInstruction, MmaShape};
 use crate::sm::{PtxIsaVersion, SmVersion};
+use crate::throughput::SmThroughput;
 use ptxc_core::DType;
 
 /// A GPU architecture as data. Nothing outside `ptxc-target` names an
@@ -13,6 +14,7 @@ pub struct Target {
     pub(crate) sm: SmVersion,
     pub(crate) ptx_isa: PtxIsaVersion,
     pub(crate) limits: Limits,
+    pub(crate) throughput: SmThroughput,
     pub(crate) mma: &'static [MmaInstruction],
 }
 
@@ -30,6 +32,11 @@ impl Target {
     /// The hardware limits.
     pub const fn limits(&self) -> &Limits {
         &self.limits
+    }
+
+    /// What one SM does each clock at most.
+    pub const fn throughput(&self) -> SmThroughput {
+        self.throughput
     }
 
     /// The `mma.sync` variants the target supports.

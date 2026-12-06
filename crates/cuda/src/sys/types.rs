@@ -27,6 +27,18 @@ pub(crate) const CU_JIT_ERROR_LOG_BUFFER: CuJitOption = 5;
 /// `CU_JIT_ERROR_LOG_BUFFER_SIZE_BYTES`: that buffer's size.
 pub(crate) const CU_JIT_ERROR_LOG_BUFFER_SIZE_BYTES: CuJitOption = 6;
 
+/// `CU_DEVICE_ATTRIBUTE_CLOCK_RATE`: the SMs' peak clock, in kHz.
+pub(crate) const CU_DEVICE_ATTRIBUTE_CLOCK_RATE: c_int = 13;
+
+/// `CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT`.
+pub(crate) const CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT: c_int = 16;
+
+/// `CU_DEVICE_ATTRIBUTE_MEMORY_CLOCK_RATE`: the memory's peak clock, in kHz.
+pub(crate) const CU_DEVICE_ATTRIBUTE_MEMORY_CLOCK_RATE: c_int = 36;
+
+/// `CU_DEVICE_ATTRIBUTE_GLOBAL_MEMORY_BUS_WIDTH`, in bits.
+pub(crate) const CU_DEVICE_ATTRIBUTE_GLOBAL_MEMORY_BUS_WIDTH: c_int = 37;
+
 /// `CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR`.
 pub(crate) const CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR: c_int = 75;
 

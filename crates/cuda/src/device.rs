@@ -4,8 +4,9 @@ use crate::context::Context;
 use crate::driver::check;
 use crate::error::CudaError;
 use crate::sys::{
-    Api, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR,
-    CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, CuDevice,
+    Api, CU_DEVICE_ATTRIBUTE_CLOCK_RATE, CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR,
+    CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR, CU_DEVICE_ATTRIBUTE_GLOBAL_MEMORY_BUS_WIDTH,
+    CU_DEVICE_ATTRIBUTE_MEMORY_CLOCK_RATE, CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT, CuDevice,
 };
 use std::ffi::c_int;
 use std::fmt;
@@ -33,6 +34,19 @@ pub struct ComputeCapability {
     pub major: u8,
     /// The minor version.
     pub minor: u8,
+}
+
+/// What sets a device's peak throughput, as its attributes give it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct DeviceSpecs {
+    /// Its SMs.
+    pub sms: u32,
+    /// The SMs' peak clock, in kHz; a locked clock may be lower.
+    pub sm_clock_khz: u32,
+    /// The memory's peak clock, in kHz, two transfers a cycle.
+    pub memory_clock_khz: u32,
+    /// The width of the memory's bus, in bits.
+    pub memory_bus_bits: u32,
 }
 
 /// A GPU, holding its primary context retained for as long as it lives.
@@ -65,16 +79,26 @@ impl Device {
         Ok(ComputeCapability { major, minor })
     }
 
+    /// The device's SM count, clocks and memory bus.
+    pub fn specs(&self) -> Result<DeviceSpecs, CudaError> {
+        Ok(DeviceSpecs {
+            sms: self.attribute(CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT)?,
+            sm_clock_khz: self.attribute(CU_DEVICE_ATTRIBUTE_CLOCK_RATE)?,
+            memory_clock_khz: self.attribute(CU_DEVICE_ATTRIBUTE_MEMORY_CLOCK_RATE)?,
+            memory_bus_bits: self.attribute(CU_DEVICE_ATTRIBUTE_GLOBAL_MEMORY_BUS_WIDTH)?,
+        })
+    }
+
     /// The integer device attribute `attribute`, which the driver defines as
-    /// a small non-negative number.
-    fn attribute(&self, attribute: c_int) -> Result<u8, CudaError> {
+    /// non-negative, as a `T`.
+    fn attribute<T: TryFrom<c_int>>(&self, attribute: c_int) -> Result<T, CudaError> {
         let mut value: c_int = 0;
         // SAFETY: `value` is a valid place for the driver to write, and
         // `raw` is a device the driver returned.
         let status =
             unsafe { (self.api.device_get_attribute)(&raw mut value, attribute, self.raw) };
         check(self.api, "cuDeviceGetAttribute", status)?;
-        u8::try_from(value).map_err(|_| CudaError::Attribute { attribute, value })
+        T::try_from(value).map_err(|_| CudaError::Attribute { attribute, value })
     }
 
     /// The device's primary context.
