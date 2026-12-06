@@ -280,3 +280,50 @@ fn fuzz_runs_its_seeds_on_the_interpreters_and_passes_when_they_agree() {
     assert!(stderr.contains("agreed") && stderr.contains("40"), "{stderr}");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
 }
+
+/// `ptxc tune` on the MLP for `trials` measurements, with `database` as
+/// its tuning records.
+fn tune(dir: &Path, database: &Path, trials: &str) -> Output {
+    let model = write_model(dir);
+    ptxc(&[
+        "tune".as_ref(),
+        model.as_os_str(),
+        "--trials".as_ref(),
+        trials.as_ref(),
+        "--round".as_ref(),
+        "8".as_ref(),
+        "--tuning-db".as_ref(),
+        database.as_os_str(),
+    ])
+}
+
+#[test]
+fn tune_reports_an_unreadable_tuning_db_before_using_the_gpu() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("records.jsonl");
+    std::fs::write(&database, "not json\n").unwrap();
+
+    let output = tune(dir.path(), &database, "8");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("tuning record line 1"), "{stderr}");
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+fn tune_appends_records_that_compile_then_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = dir.path().join("records.jsonl");
+
+    let first = tune(dir.path(), &database, "16");
+    let second = tune(dir.path(), &database, "8");
+    let records = TuningRecord::parse_all(&std::fs::read_to_string(&database).unwrap()).unwrap();
+    let compiled = compile_tuned(dir.path(), &std::fs::read_to_string(&database).unwrap());
+
+    for output in [&first, &second, &compiled] {
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    }
+    assert!(records.len() > 16, "{}", records.len());
+    assert!(String::from_utf8_lossy(&second.stderr).contains("Earlier records"));
+}

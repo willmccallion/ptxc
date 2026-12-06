@@ -3,7 +3,7 @@
 use crate::args::CompileArgs;
 use crate::ui;
 use anyhow::Context;
-use ptxc_compiler::{Compilation, TuningRecords, arena_use};
+use ptxc_compiler::{Compilation, Lowered, TuningRecords, arena_use};
 use ptxc_core::{Dim, Shape};
 use ptxc_onnx::ImportOptions;
 use ptxc_program::Program;
@@ -60,17 +60,23 @@ pub(crate) fn compile_with(
     options: ImportOptions,
     records: &TuningRecords,
 ) -> anyhow::Result<Program> {
-    let onnx = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    let options = ImportOptions { model_dir: path.parent().map(Path::to_path_buf), ..options };
-    let target = preset(SmVersion::SM_89)?;
     let compiling = || format!("compiling {}", path.display());
-    let scheduled = Compilation::import(&onnx, &options, target)
-        .and_then(|imported| imported.optimize()?.partition()?.lower()?.schedule_with(records))
-        .with_context(compiling)?;
+    let scheduled = lowered(path, options)?.schedule_with(records).with_context(compiling)?;
     for stale in scheduled.stale_records() {
         ui::warning(&stale.to_string());
     }
     scheduled.emit().with_context(compiling)
+}
+
+/// The ONNX model at `path`, imported with `options` and its external data
+/// read from beside it, lowered for `sm_89` up to scheduling.
+pub(crate) fn lowered(path: &Path, options: ImportOptions) -> anyhow::Result<Compilation<Lowered>> {
+    let onnx = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+    let options = ImportOptions { model_dir: path.parent().map(Path::to_path_buf), ..options };
+    let target = preset(SmVersion::SM_89)?;
+    Compilation::import(&onnx, &options, target)
+        .and_then(|imported| imported.optimize()?.partition()?.lower())
+        .with_context(|| format!("compiling {}", path.display()))
 }
 
 /// The program's shape: kernels, memory and bindings.

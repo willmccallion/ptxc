@@ -30,6 +30,30 @@ pub(crate) enum Command {
     FuzzOrt(FuzzOrtArgs),
     /// Check a target model's accuracy on real data against PyTorch's.
     CheckModel(CheckModelArgs),
+    /// Autotune an ONNX model's workloads on the GPU.
+    Tune(TuneArgs),
+}
+
+/// `ptxc tune`'s arguments.
+#[derive(Debug, clap::Args)]
+pub(crate) struct TuneArgs {
+    /// The ONNX model.
+    pub(crate) model: PathBuf,
+    /// The points measured in all.
+    #[arg(long)]
+    pub(crate) trials: usize,
+    /// The tuning records: read to resume, every measurement appended.
+    #[arg(long, value_name = "FILE.jsonl")]
+    pub(crate) tuning_db: PathBuf,
+    /// A size for a symbolic dimension, such as `batch=8`.
+    #[arg(long = "dim", value_name = "NAME=SIZE", value_parser = parse_dim)]
+    pub(crate) dims: Vec<(String, Dim)>,
+    /// The points a round measures.
+    #[arg(long, default_value_t = 16)]
+    pub(crate) round: usize,
+    /// The seed the searches derive theirs from.
+    #[arg(long, default_value_t = 0)]
+    pub(crate) seed: u64,
 }
 
 /// `ptxc check-model`'s arguments.

@@ -23,6 +23,13 @@ pub struct Compilation<S> {
     target: Target,
 }
 
+impl<S> Compilation<S> {
+    /// The target the compilation is for.
+    pub const fn target(&self) -> &Target {
+        &self.target
+    }
+}
+
 /// A graph as imported.
 #[derive(Debug)]
 pub struct Imported {

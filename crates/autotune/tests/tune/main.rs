@@ -10,9 +10,10 @@ use ptxc_loop::{
     BinaryOp, ComputeBuilder, ComputeDef, ComputeName, ReduceOp, TensorExpr, TensorName, VarName,
     WorkloadKey, print_trace,
 };
-use ptxc_schedule::{TuningRecords, default_schedule};
+use ptxc_schedule::{TuningRecord, TuningRecords, default_schedule};
 use ptxc_target::{SmVersion, Target, preset};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::convert::Infallible;
 use std::sync::Arc;
 
 /// An RTX 4060 Ti's rates, roughly.
@@ -71,7 +72,12 @@ fn tuner(stages: &[Arc<ComputeDef>], tuning: Tuning) -> Tuner<ModelOnly<Roofline
 /// Every round's report of a run of `stages`.
 fn reports(stages: &[Arc<ComputeDef>], tuning: Tuning) -> Vec<RoundReport> {
     let mut reports = Vec::new();
-    tuner(stages, tuning).tune(|report| reports.push(report));
+    tuner(stages, tuning)
+        .tune(|report| {
+            reports.push(report);
+            Ok::<(), Infallible>(())
+        })
+        .unwrap();
     reports
 }
 
@@ -143,4 +149,48 @@ fn a_run_ends_once_every_task_s_space_is_measured_out() {
     let measured: usize =
         reports.iter().map(|report| report.records.len() + report.failures.len()).sum();
     assert!(measured < 100, "{measured}");
+}
+
+#[test]
+fn a_resumed_run_starts_from_the_earlier_best_and_measures_no_trace_again() {
+    let stages = [product([256, 256, 256])];
+    let earlier: Vec<TuningRecord> = reports(&stages, Tuning { trials: 24, round: 8, seed: 5 })
+        .into_iter()
+        .flat_map(|report| report.records)
+        .collect();
+    let earlier_best =
+        earlier.iter().map(|record| record.latency).min_by(|a, b| a.get().total_cmp(&b.get()));
+    let mut resumed = tuner(&stages, Tuning { trials: 16, round: 8, seed: 6 });
+
+    let stale = resumed.resume(&earlier);
+    let mut later = Vec::new();
+    resumed
+        .tune(|report| {
+            later.push(report);
+            Ok::<(), Infallible>(())
+        })
+        .unwrap();
+
+    assert!(stale.is_empty(), "{stale:?}");
+    assert!(later.iter().all(|report| report.best <= earlier_best));
+    let traces: HashSet<&str> = earlier.iter().map(|record| record.trace.as_str()).collect();
+    for record in later.iter().flat_map(|report| &report.records) {
+        assert!(!traces.contains(record.trace.as_str()), "{}", record.trace);
+    }
+}
+
+#[test]
+fn a_record_whose_trace_no_longer_replays_is_returned_stale() {
+    let stage = product([64, 64, 64]);
+    let record = TuningRecord {
+        key: WorkloadKey::of(&stage),
+        target: SmVersion::SM_89,
+        trace: "split %nowhere 4".to_owned(),
+        latency: Microseconds::new(1.0),
+    };
+    let mut tuner = tuner(std::slice::from_ref(&stage), Tuning { trials: 8, round: 8, seed: 7 });
+
+    let stale = tuner.resume(&[record]);
+
+    assert_eq!(stale.len(), 1);
 }
