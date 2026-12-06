@@ -10,6 +10,7 @@ from . import (
     conv_bench,
     imagenet,
     inputs,
+    metaschedule,
     models,
     paths,
     reference,
@@ -82,6 +83,13 @@ def parse(argv: list[str]) -> argparse.Namespace:
     )
     whole.add_argument("--out", default=str(paths.ROOT / "bench" / "results" / "scratch"))
     whole.add_argument("--only", help="only the cases whose ids contain this")
+    tuned = commands.add_parser(
+        "tune-metaschedule",
+        help="tune bench/models.json's models with TVM's MetaSchedule, then time them",
+    )
+    tuned.add_argument("--out", default=str(paths.ROOT / "bench" / "results" / "scratch"))
+    tuned.add_argument("--only", help="only the cases whose ids contain this")
+    tuned.add_argument("--trials", type=int, required=True, help="the trials each case tunes for")
     render = commands.add_parser(
         "render", help="rewrite the README's result tables from one run's results"
     )
@@ -205,6 +213,14 @@ def run_bench_models(args: argparse.Namespace) -> Path:
     return out
 
 
+def run_tune_metaschedule(args: argparse.Namespace) -> Path:
+    out = Path(args.out)
+    failed = metaschedule.run(out, args.only, args.trials)
+    if failed:
+        sys.exit(f"{len(failed)} cases failed their checks:\n" + "\n".join(failed))
+    return out
+
+
 def run_render(args: argparse.Namespace) -> Path:
     readme = Path(args.readme)
     try:
@@ -224,6 +240,7 @@ COMMANDS = {
     "fuzz-reference": run_fuzz_reference,
     "bench-conv": run_bench_conv,
     "bench-models": run_bench_models,
+    "tune-metaschedule": run_tune_metaschedule,
     "render": run_render,
 }
 
