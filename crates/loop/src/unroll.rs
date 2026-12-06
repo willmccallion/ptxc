@@ -4,7 +4,10 @@
 //! sees constant offsets where only the loop made them vary.
 
 use crate::expr::{ExprArena, ExprId, Interval, Simplifier, VarId, VarRanges};
-use crate::stmt::{Condition, ForKind, FragmentTile, LoweredKernel, Stmt, TileAccess, ValueExpr};
+use crate::stmt::{
+    BufferId, Condition, ForKind, FragmentTile, LaneOffset, LoweredKernel, Stmt, TileAccess,
+    ValueExpr,
+};
 use ptxc_core::Dim;
 
 /// `kernel` with every unrolled loop expanded, and every guard that the
@@ -27,6 +30,17 @@ struct Unroller {
 }
 
 impl Unroller {
+    /// A shuffle from `source` to `target`, its indices substituted.
+    fn shuffle(
+        &mut self,
+        (target, target_index): (BufferId, ExprId),
+        (source, source_index): (BufferId, ExprId),
+        offset: LaneOffset,
+    ) -> Stmt {
+        let (target_index, source_index) = (self.index(target_index), self.index(source_index));
+        Stmt::ShuffleDown { target, target_index, source, source_index, offset }
+    }
+
     fn stmt(&mut self, stmt: &Stmt) -> Stmt {
         match stmt {
             Stmt::Seq(stmts) => Stmt::Seq(stmts.iter().map(|stmt| self.stmt(stmt)).collect()),
@@ -51,6 +65,9 @@ impl Unroller {
                 Stmt::Store { buffer: *buffer, index: self.index(*index), value: self.value(value) }
             }
             Stmt::Barrier => Stmt::Barrier,
+            Stmt::ShuffleDown { target, target_index, source, source_index, offset } => {
+                self.shuffle((*target, *target_index), (*source, *source_index), *offset)
+            }
             Stmt::AsyncCopy { target, target_index, source, source_index, run, bounds } => {
                 Stmt::AsyncCopy {
                     target: *target,

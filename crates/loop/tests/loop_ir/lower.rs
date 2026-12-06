@@ -95,6 +95,21 @@ fn a_tiled_reduction_accumulates_per_inner_point() {
 
 #[test]
 fn a_reduction_shared_between_threads_combines_in_a_tree() {
+    // 16 lanes, fewer than a warp's, share the reduction through memory.
+    let compute = reduction([4, 3, 100]);
+    let (mut schedule, nest) = open(&compute);
+    let k = split(&mut schedule, nest[2], 16);
+    bind(&mut schedule, nest[0], ThreadAxis::BlockX);
+    bind(&mut schedule, k[1], ThreadAxis::ThreadX);
+
+    let kernel = lower(schedule);
+
+    assert_eq!(kernel.smem().get(), 16 * 4);
+    golden::check("lower/cross_thread_sum.txt", &print_kernel(&kernel)).unwrap();
+}
+
+#[test]
+fn a_reduction_shared_by_a_warp_s_lanes_combines_by_shuffles() {
     let compute = reduction([4, 3, 100]);
     let (mut schedule, nest) = open(&compute);
     let k = split(&mut schedule, nest[2], 32);
@@ -103,8 +118,22 @@ fn a_reduction_shared_between_threads_combines_in_a_tree() {
 
     let kernel = lower(schedule);
 
-    assert_eq!(kernel.smem().get(), 32 * 4);
-    golden::check("lower/cross_thread_sum.txt", &print_kernel(&kernel)).unwrap();
+    assert_eq!(kernel.smem().get(), 0);
+    golden::check("lower/warp_sum.txt", &print_kernel(&kernel)).unwrap();
+}
+
+#[test]
+fn a_warp_s_worth_of_lanes_not_on_threadidx_x_combines_in_a_tree() {
+    // Lanes on `threadIdx.y` lie in different warps, so they share memory.
+    let compute = reduction([4, 32, 64]);
+    let (mut schedule, nest) = open(&compute);
+    let k = split(&mut schedule, nest[2], 32);
+    bind(&mut schedule, nest[1], ThreadAxis::ThreadX);
+    bind(&mut schedule, k[1], ThreadAxis::ThreadY);
+
+    let kernel = lower(schedule);
+
+    assert_eq!(kernel.smem().get(), 32 * 32 * 4);
 }
 
 #[test]

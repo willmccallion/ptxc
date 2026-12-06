@@ -424,3 +424,59 @@ proptest::proptest! {
         }
     }
 }
+
+/// `compute`'s last loop split into 32 lanes on `threadIdx.x`, a warp's,
+/// and its first loop over blocks.
+fn warp_reduced(compute: &Arc<ComputeDef>) -> Schedule<ptxc_loop::Validated> {
+    let (mut schedule, nest) = open(compute);
+    let lanes = vec![SplitFactor::new(32).unwrap()];
+    let parts = schedule.split(*nest.last().unwrap(), lanes).unwrap();
+    schedule.apply(Primitive::Bind { loop_: parts[1], axis: ThreadAxis::ThreadX }).unwrap();
+    schedule.apply(Primitive::Bind { loop_: nest[0], axis: ThreadAxis::BlockX }).unwrap();
+    schedule.validate(&target()).unwrap()
+}
+
+proptest::proptest! {
+    #![proptest_config(crate::cases(64))]
+
+    /// A sum shared by a warp's lanes through shuffles gives the default
+    /// schedule's result exactly, whether the lanes have one element or
+    /// several each, or some none.
+    #[test]
+    fn a_warp_s_shuffled_integer_sum_agrees(
+        depth in 1_u64..=150,
+        data in proptest::collection::vec(-1000_i32..=1000, 2 * 3 * 150),
+    ) {
+        let compute = int_reduction([2, 3, depth]);
+        let count = usize::try_from(6 * depth).unwrap();
+        let input = tensor(&[2, 3, depth], data[..count].to_vec());
+        let expected = run_default(&compute, std::slice::from_ref(&input)).unwrap();
+
+        let actual = run(&warp_reduced(&compute).lower(), &[input]).unwrap();
+
+        proptest::prop_assert_eq!(ints(&actual[0]), ints(&expected[0]));
+    }
+
+    /// An arg-reduction shared by a warp's lanes finds the same position,
+    /// ties and NaNs included.
+    #[test]
+    fn a_warp_s_shuffled_argmax_agrees(
+        columns in 1_u64..=100,
+        values in proptest::collection::vec(proptest::prelude::prop_oneof![
+            (-3_i16..=3).prop_map(f32::from),
+            proptest::prelude::Just(f32::NAN),
+            proptest::prelude::Just(f32::NEG_INFINITY),
+        ], 300),
+        last in proptest::prelude::any::<bool>(),
+    ) {
+        let tie = if last { TieBreak::Last } else { TieBreak::First };
+        let compute = argmax(3, columns, tie);
+        let count = usize::try_from(3 * columns).unwrap();
+        let input = tensor(&[3, columns], values[..count].to_vec());
+        let expected = run_default(&compute, std::slice::from_ref(&input)).unwrap();
+
+        let actual = run(&warp_reduced(&compute).lower(), &[input]).unwrap();
+
+        proptest::prop_assert_eq!(ints(&actual[0]), ints(&expected[0]));
+    }
+}

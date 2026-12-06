@@ -13,6 +13,7 @@ mod async_copy;
 mod error;
 mod facts;
 mod fragment;
+mod shuffle;
 
 /// Checks the rules code generation relies on in `kernel`.
 ///
@@ -90,19 +91,7 @@ impl Scope<'_> {
             Stmt::Alloc { buffer, body } => self.alloc(*buffer, body),
             Stmt::Let { var, value, body } => self.binding(*var, *value, body),
             Stmt::LoadIndex { var, buffer, index, body } => {
-                self.load(*buffer, *index)?;
-                let dtype = self.kernel.buffers()[*buffer].dtype;
-                if !matches!(dtype, DType::I32 | DType::I64) {
-                    let place = "an index load".to_owned();
-                    return Err(VerifyError::WrongType {
-                        place,
-                        expected: DType::I64,
-                        actual: dtype,
-                    });
-                }
-                let mut inner = self.clone();
-                let _new = inner.bound.insert(*var);
-                inner.stmt(body)
+                self.load_index(*var, (*buffer, *index), body)
             }
             Stmt::Store { buffer, index, value } => self.store(*buffer, *index, value),
             Stmt::Barrier => {
@@ -111,6 +100,9 @@ impl Scope<'_> {
                 } else {
                     Ok(())
                 }
+            }
+            Stmt::ShuffleDown { target, target_index, source, source_index, .. } => {
+                self.shuffle((*target, *target_index), (*source, *source_index))
             }
             Stmt::AsyncCopy { target, target_index, source, source_index, run, bounds } => {
                 let ends = [(*target, *target_index), (*source, *source_index)];
@@ -126,6 +118,24 @@ impl Scope<'_> {
                 self.each(*fragment, [*row, *column], body)
             }
         }
+    }
+
+    /// `body` with `var` bound to the integer at `index` of `buffer`.
+    fn load_index(
+        &self,
+        var: VarId,
+        (buffer, index): (BufferId, ExprId),
+        body: &Stmt,
+    ) -> Result<(), VerifyError> {
+        self.load(buffer, index)?;
+        let dtype = self.kernel.buffers()[buffer].dtype;
+        if !matches!(dtype, DType::I32 | DType::I64) {
+            let place = "an index load".to_owned();
+            return Err(VerifyError::WrongType { place, expected: DType::I64, actual: dtype });
+        }
+        let mut inner = self.clone();
+        let _new = inner.bound.insert(var);
+        inner.stmt(body)
     }
 
     /// `body` with `buffer` allocated: a scratch buffer, and a fragment
@@ -292,6 +302,8 @@ impl Scope<'_> {
 mod async_tests;
 #[cfg(test)]
 mod fragment_tests;
+#[cfg(test)]
+mod shuffle_tests;
 #[cfg(test)]
 mod tests;
 

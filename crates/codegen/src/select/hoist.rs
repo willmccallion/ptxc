@@ -55,6 +55,7 @@ fn bound_vars(stmt: &Stmt, bound: &mut HashSet<VarId>) {
         Stmt::Alloc { body, .. } => bound_vars(body, bound),
         Stmt::Store { .. }
         | Stmt::Barrier
+        | Stmt::ShuffleDown { .. }
         | Stmt::AsyncCopy { .. }
         | Stmt::AsyncCommit
         | Stmt::AsyncWait { .. }
@@ -83,6 +84,9 @@ fn statement_roots(stmt: &Stmt, roots: &mut Vec<ExprId>) {
         Stmt::Store { index, value, .. } => {
             roots.push(*index);
             value_roots(value, roots);
+        }
+        Stmt::ShuffleDown { target_index, source_index, .. } => {
+            roots.extend([*target_index, *source_index]);
         }
         Stmt::AsyncCopy { target_index, source_index, bounds, .. } => {
             roots.extend([*target_index, *source_index]);

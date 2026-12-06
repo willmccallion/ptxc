@@ -2699,3 +2699,26 @@ the old one.
 - **Reason:** traces stay readable and keep working for definitions
   written by hand, and the printed definition, and so its key, says which
   input each read is of.
+
+## D106. A reduction shared by one warp's lanes combines by shuffles
+
+- **Context:** NT products of a few rows run 2 to 3 times cuBLAS's time
+  (#256). A block per output, its lanes along the depth, already matches
+  cuBLAS for one row, but every output then pays the shared tree's five
+  barrier-separated steps.
+- **Options:** keep the shared tree for every cross-thread reduction; or a
+  warp-collective `ShuffleDown` statement in loop IR, lowered to
+  `shfl.sync.down.b32`, for a reduction whose lanes are one warp.
+- **Choice:** the second, where the reduction loop is bound to
+  `threadIdx.x` and it and the block's x extent are 32, so each warp is one
+  reduction's lanes: each lane takes the partial `offset` lanes above for
+  16, 8, 4, 2 and 1, and folds it in as the tree's step would, so sums and
+  arg-reductions combine in the tree's order. A shuffle is a statement,
+  not a value, as every lane of the warp must run it at once: the
+  verifier and the interpreter refuse one some lanes skip, as they refuse
+  a divergent fragment statement. Code generation moves 32 bits at a
+  time: an f32 as its bits, a 64-bit integer as two halves, a predicate
+  as 0 or 1.
+- **Reason:** no shared memory, no barrier, and five instructions where
+  the tree takes five rounds through memory; other lane counts keep the
+  tree.

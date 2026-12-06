@@ -97,7 +97,7 @@ impl Scope<'_> {
 
     /// Every lane of a warp reaches the statement: no condition on the
     /// thread is around it, and the block's threads fill whole warps.
-    fn whole_warps(&self) -> Result<(), VerifyError> {
+    pub(super) fn whole_warps(&self) -> Result<(), VerifyError> {
         if self.divergent {
             return Err(VerifyError::DivergentWarp);
         }

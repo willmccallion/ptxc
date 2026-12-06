@@ -159,4 +159,12 @@ impl FunctionBuilder {
     pub(crate) fn barrier(&mut self) {
         self.push(Instr::BarSync);
     }
+
+    /// `value` from the lane `offset` above in the warp, or the lane's own
+    /// past the warp's last, as `shfl.sync.down` gives it.
+    pub(crate) fn shuffle_down(&mut self, value: Reg<B32>, offset: u32) -> Reg<B32> {
+        let dst = self.reg();
+        self.push(Instr::ShflDown { dst: dst.id(), src: Value::from(value).operand(), offset });
+        dst
+    }
 }

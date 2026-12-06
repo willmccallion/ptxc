@@ -14,7 +14,7 @@ use ptxc_target::MmaInstruction;
 use std::collections::BTreeMap;
 
 /// Threads in a warp, numbered consecutively from the block's x fastest.
-const WARP: usize = 32;
+pub(super) const WARP: usize = 32;
 
 /// The warp of the block's thread `thread`.
 pub(super) const fn warp_of(thread: usize) -> usize {
@@ -49,7 +49,7 @@ impl Placed {
 
 impl Block<'_, '_> {
     /// Runs `run` once per warp of `active`, given the warp's first thread.
-    fn each_warp(
+    pub(super) fn each_warp(
         &mut self,
         active: &[usize],
         mut run: impl FnMut(&mut Self, usize) -> Result<(), RunError>,

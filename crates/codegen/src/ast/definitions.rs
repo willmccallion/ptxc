@@ -44,7 +44,8 @@ impl Instr {
             | Self::Ld { dst, .. }
             | Self::ToGlobal { dst, .. }
             | Self::AddressOf { dst, .. }
-            | Self::Increment { dst } => slice::from_ref(dst),
+            | Self::Increment { dst }
+            | Self::ShflDown { dst, .. } => slice::from_ref(dst),
             Self::LdVector { dst, .. } | Self::LdMatrix { dst, .. } => dst,
             Self::Mma { d, .. } => d,
             Self::St { .. }

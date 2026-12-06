@@ -6,7 +6,8 @@ use super::index::write_index;
 use crate::compute::UnaryOp;
 use crate::expr::{ExprId, VarId};
 use crate::stmt::{
-    Access, BufferId, Condition, ForKind, KernelVar, LoweredKernel, MemScope, Stmt, ValueExpr,
+    Access, BufferId, Condition, ForKind, KernelVar, LaneOffset, LoweredKernel, MemScope, Stmt,
+    ValueExpr,
 };
 use std::fmt::Write;
 
@@ -81,6 +82,36 @@ impl KernelPrinter<'_> {
         out.push(']');
     }
 
+    /// `buffer[index] = value`.
+    fn store(
+        &self,
+        out: &mut String,
+        pad: &str,
+        (buffer, index): (BufferId, ExprId),
+        value: &ValueExpr,
+    ) {
+        out.push_str(pad);
+        self.access(out, buffer, index);
+        out.push_str(" = ");
+        self.value(out, value);
+        out.push('\n');
+    }
+
+    /// `target <- shuffle_down source by offset`.
+    fn shuffle(
+        &self,
+        out: &mut String,
+        pad: &str,
+        [(target, target_index), (source, source_index)]: [(BufferId, ExprId); 2],
+        offset: LaneOffset,
+    ) {
+        out.push_str(pad);
+        self.access(out, target, target_index);
+        out.push_str(" <- shuffle_down ");
+        self.access(out, source, source_index);
+        let _infallible = writeln!(out, " by {}", offset.get());
+    }
+
     fn write_stmt(&self, out: &mut String, stmt: &Stmt, depth: usize) {
         let pad = "  ".repeat(depth);
         match stmt {
@@ -111,15 +142,13 @@ impl KernelPrinter<'_> {
                 out.push_str(" {\n");
                 self.close(out, body, depth);
             }
-            Stmt::Store { buffer, index, value } => {
-                out.push_str(&pad);
-                self.access(out, *buffer, *index);
-                out.push_str(" = ");
-                self.value(out, value);
-                out.push('\n');
-            }
+            Stmt::Store { buffer, index, value } => self.store(out, &pad, (*buffer, *index), value),
             Stmt::Barrier => {
                 let _infallible = writeln!(out, "{pad}barrier");
+            }
+            Stmt::ShuffleDown { target, target_index, source, source_index, offset } => {
+                let ends = [(*target, *target_index), (*source, *source_index)];
+                self.shuffle(out, &pad, ends, *offset);
             }
             Stmt::AsyncCopy { target, target_index, source, source_index, run, bounds } => {
                 let ends = [(*target, *target_index), (*source, *source_index)];

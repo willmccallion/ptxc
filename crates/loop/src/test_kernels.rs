@@ -188,3 +188,71 @@ fn warp_copy(kernel: &mut LoweredKernel, from: BufferId, to: BufferId, size: u64
 fn allocated(buffers: &[BufferId], body: Stmt) -> Stmt {
     buffers.iter().rev().fold(body, |body, &buffer| Stmt::Alloc { buffer, body: Box::new(body) })
 }
+
+/// One warp passing `input`'s elements down lanes: each lane loads its own
+/// into `mine`, a shuffle brings another lane's into `theirs`, and the lane
+/// stores that to `output`. Buffers: `input` and `output`, f32[32] globals,
+/// and `mine` and `theirs`, f32[1] locals.
+pub(crate) struct ShuffleKernel {
+    pub(crate) kernel: LoweredKernel,
+    pub(crate) input: BufferId,
+    pub(crate) mine: BufferId,
+    pub(crate) theirs: BufferId,
+    output: BufferId,
+}
+
+pub(crate) fn shuffle_kernel() -> ShuffleKernel {
+    let mut kernel = warp_kernel();
+    let mut buffer = |name: &str, scope, size| {
+        let (name, size) = (TensorName::new(name), ElementCount::new(size));
+        kernel.buffers.push(Buffer { name, dtype: DType::F32, scope, size })
+    };
+    let input = buffer("input", MemScope::Global, 32);
+    let output = buffer("output", MemScope::Global, 32);
+    let mine = buffer("mine", MemScope::Local, 1);
+    let theirs = buffer("theirs", MemScope::Local, 1);
+    kernel.params = vec![
+        KernelParam { buffer: input, access: Access::Read },
+        KernelParam { buffer: output, access: Access::Write },
+    ];
+    ShuffleKernel { kernel, input, mine, theirs, output }
+}
+
+impl ShuffleKernel {
+    /// `theirs[0] <- shuffle_down from[0] by offset`.
+    pub(crate) fn shuffle(&mut self, from: BufferId, offset: u32) -> Stmt {
+        let zero = self.kernel.exprs.constant(0);
+        let offset = crate::stmt::LaneOffset::new(offset).unwrap();
+        Stmt::ShuffleDown {
+            target: self.theirs,
+            target_index: zero,
+            source: from,
+            source_index: zero,
+            offset,
+        }
+    }
+
+    /// The kernel loading each lane's element, running `exchange`, and
+    /// storing what it brought.
+    pub(crate) fn with(mut self, exchange: Stmt) -> LoweredKernel {
+        let lane = self.kernel.exprs.var(VarId::new(0));
+        let zero = self.kernel.exprs.constant(0);
+        let body = Stmt::Seq(vec![
+            Stmt::Store {
+                buffer: self.mine,
+                index: zero,
+                value: ValueExpr::Load { buffer: self.input, index: lane },
+            },
+            exchange,
+            Stmt::Store {
+                buffer: self.output,
+                index: lane,
+                value: ValueExpr::Load { buffer: self.theirs, index: zero },
+            },
+        ]);
+        self.kernel.body = [self.theirs, self.mine]
+            .into_iter()
+            .fold(body, |body, buffer| Stmt::Alloc { buffer, body: Box::new(body) });
+        self.kernel
+    }
+}

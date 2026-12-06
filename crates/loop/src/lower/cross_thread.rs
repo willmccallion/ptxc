@@ -22,12 +22,10 @@ impl Lowerer<'_> {
     /// bound to a thread axis (schedule validation leaves no serial spatial
     /// loop inside the serial reduction loops).
     pub(super) fn cross_thread(&mut self, reduction: &TensorExpr, shared: LoopId) -> Stmt {
-        let serial = self.serial_loops();
-        let first = serial
-            .iter()
-            .position(|&id| self.tree.loops()[id].kind == LoopKind::Reduce)
-            .unwrap_or(serial.len());
-        let (outer, inner) = serial.split_at(first);
+        if self.is_warp(shared) {
+            return self.warp_reduce(reduction, shared);
+        }
+        let (outer, inner) = self.outer_and_inner_loops();
         let flag = matches!(reduction, TensorExpr::ArgReduce { .. })
             .then(|| self.scratch("replace", DType::Bool, MemScope::Local, 1));
         let partial = self.partial_accumulator(reduction, flag);
@@ -41,7 +39,7 @@ impl Lowerer<'_> {
         let update = self.partial_update(reduction, &partial);
         let guards = self.tree.guards().to_vec();
         let update = self.wrap_guards(&guards, update);
-        steps.push(self.wrap_loops(inner, update));
+        steps.push(self.wrap_loops(&inner, update));
         steps.extend(Self::copy_partial(&partial, &tree, thread));
         steps.push(Stmt::Barrier);
         let mut half = lanes.next_power_of_two() / 2;
@@ -66,14 +64,25 @@ impl Lowerer<'_> {
             steps.push(Stmt::Barrier);
         }
         let body = Self::allocate(&partial, Stmt::Seq(steps));
-        let body = self.wrap_loops(outer, body);
+        let body = self.wrap_loops(&outer, body);
         let shared = Accumulator { flag: None, ..tree };
         Self::allocate(&shared, body)
     }
 
+    /// The serial loops outside the first reduction loop, and the rest.
+    pub(super) fn outer_and_inner_loops(&self) -> (Vec<LoopId>, Vec<LoopId>) {
+        let serial = self.serial_loops();
+        let first = serial
+            .iter()
+            .position(|&id| self.tree.loops()[id].kind == LoopKind::Reduce)
+            .unwrap_or(serial.len());
+        let (outer, inner) = serial.split_at(first);
+        (outer.to_vec(), inner.to_vec())
+    }
+
     /// Each thread's one-element running result, deciding replacements
     /// through `flag`, which the partial owns and allocates.
-    fn partial_accumulator(
+    pub(super) fn partial_accumulator(
         &mut self,
         reduction: &TensorExpr,
         flag: Option<BufferId>,
@@ -144,7 +153,7 @@ impl Lowerer<'_> {
     }
 
     /// Folds the body's value into the thread's partial.
-    fn partial_update(&mut self, reduction: &TensorExpr, partial: &Accumulator) -> Stmt {
+    pub(super) fn partial_update(&mut self, reduction: &TensorExpr, partial: &Accumulator) -> Stmt {
         let unused = ValueExpr::Const(crate::compute::Scalar::bool(false));
         let stores = match reduction {
             TensorExpr::Reduce { op, body, .. } => {

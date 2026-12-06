@@ -1,44 +1,38 @@
 kernel reduction(%x: f32[1200] read, %out: f32[12] write)
-  grid(4, 1, 1) block(32, 1, 1) smem 128
+  grid(4, 1, 1) block(16, 1, 1) smem 64
   %i = blockIdx.x
   %k.1 = threadIdx.x
-  alloc %partials: f32[32] shared {
+  alloc %partials: f32[16] shared {
     for %j in 3 {
       alloc %partial: f32[1] local {
         %partial[0] = 0.0:f32
-        for %k.0 in 4 {
-          if %k.1 + %k.0 * 32 < 100 {
-            %partial[0] = add(%partial[0], %x[%i * 300 + %j * 100 + %k.1 + %k.0 * 32])
+        for %k.0 in 7 {
+          if %k.1 + %k.0 * 16 < 100 {
+            %partial[0] = add(%partial[0], %x[%i * 300 + %j * 100 + %k.1 + %k.0 * 16])
           }
         }
         %partials[%k.1] = %partial[0]
         barrier
-        if %k.1 < 16 {
-          if %k.1 + 16 < 32 {
-            %partials[%k.1] = add(%partials[%k.1], %partials[%k.1 + 16])
-          }
-        }
-        barrier
         if %k.1 < 8 {
-          if %k.1 + 8 < 32 {
+          if %k.1 + 8 < 16 {
             %partials[%k.1] = add(%partials[%k.1], %partials[%k.1 + 8])
           }
         }
         barrier
         if %k.1 < 4 {
-          if %k.1 + 4 < 32 {
+          if %k.1 + 4 < 16 {
             %partials[%k.1] = add(%partials[%k.1], %partials[%k.1 + 4])
           }
         }
         barrier
         if %k.1 < 2 {
-          if %k.1 + 2 < 32 {
+          if %k.1 + 2 < 16 {
             %partials[%k.1] = add(%partials[%k.1], %partials[%k.1 + 2])
           }
         }
         barrier
         if %k.1 < 1 {
-          if %k.1 + 1 < 32 {
+          if %k.1 + 1 < 16 {
             %partials[%k.1] = add(%partials[%k.1], %partials[%k.1 + 1])
           }
         }
