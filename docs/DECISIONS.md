@@ -2652,6 +2652,35 @@ the old one.
   objective ("pack-sum"); ptxc's features already sum over the kernel, so
   each record is one row.
 
+## D104. The tuner spends rounds by Ansor's gradient forecast and records every measurement
+
+- **Context:** `ptxc tune` divides a trial budget between a model's tasks
+  and must leave records the compiler reads (#264).
+- **Options:** for dividing the budget, round-robin, or Ansor's
+  gradient-based scheduler, which forecasts each task's saving; for what
+  is recorded, each round's best, or every measurement, as Ansor's log.
+- **Choice:**
+  - Each task is tuned once in order, then each round goes to the task
+    whose next round is expected to save the model the most: its
+    occurrences times a blend, 0.2 to 0.8 as Ansor's α, of how fast its
+    best fell over its last 3 rounds and how fast it would fall were it to
+    reach zero in as many rounds again. Ansor also bounds the forecast by
+    similar tasks' throughput and picks a random task 5% of the time;
+    ptxc does neither, as it has no measure of similarity and every
+    forecast stays above zero. A task whose spaces are measured out
+    retires.
+  - A task's sketches, its default rule's first, take its rounds in turn.
+    A task's first round measures its default point and random ones, so
+    its best starts at the default schedule's latency; until the model has
+    trained, points are random, then the evolutionary search's.
+  - Every correct measurement is a `TuningRecord`, appended to the
+    database as Ansor appends to its log; the compiler keeps the fastest
+    per workload (D100), and the rest train the cost model and measure
+    its τ.
+- **Reason:** the forecast spends trials where the model's latency is,
+  as the M5 exit asks of tuned models; every record kept costs a line and
+  gives the learned model its data.
+
 ## D105. A compute definition's tensor and axis names are unique
 
 - **Context:** a trace names the tensors and loops it schedules (D100),

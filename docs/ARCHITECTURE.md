@@ -865,8 +865,13 @@ kernel.launch()
     or crossing two points, keeps the best the model scores, and proposes
     the best unmeasured, a fifth of each proposal drawn at random to
     explore. A seeded `SplitMix64` makes a search repeatable.
-- `Tuner` divides trials between tasks by expected end-to-end gain, as
-  Ansor's task scheduler does.
+- `Tuner` runs rounds of `Tuning::round` points until `Tuning::trials`
+  are spent. `TaskScheduler` gives each task one round, then each round to
+  the task whose next is expected to save the model the most, as Ansor's
+  gradient-based scheduler (D104). A task's sketches take its rounds in
+  turn; its first round measures its default point. Each round's correct
+  measurements train the `LearnedModel` and come back as `TuningRecord`s
+  in a `RoundReport`, with why each other point failed.
 - The `Measurer` implementations:
   - `gpu.rs` runs each candidate on its workload's inputs, fixed values of
     each input's type, and checks its outputs against the workload's

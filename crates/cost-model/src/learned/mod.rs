@@ -45,6 +45,11 @@ impl LearnedModel {
         Self { limits, boosting, measured: Vec::new(), ensemble: None }
     }
 
+    /// Whether the model has trained on any record.
+    pub const fn is_trained(&self) -> bool {
+        self.ensemble.is_some()
+    }
+
     /// `kernel`'s features as the trees read them: each count on a log
     /// scale, as Ansor's are, so a split divides by ratios.
     fn features(&self, kernel: &LoweredKernel) -> Vec<f64> {
