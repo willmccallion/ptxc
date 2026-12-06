@@ -10,6 +10,12 @@ use thiserror::Error;
 /// A compute definition `ComputeBuilder::finish` rejects.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum ComputeError {
+    /// Two tensors share a name, which a trace could not tell apart.
+    #[error("two tensors are named {0}")]
+    DuplicateTensorName(TensorName),
+    /// Two axes share a name, which a trace could not tell apart.
+    #[error("two axes are named {0}")]
+    DuplicateAxisName(VarName),
     /// No outputs were added.
     #[error("a compute definition needs at least one output")]
     NoOutputs,

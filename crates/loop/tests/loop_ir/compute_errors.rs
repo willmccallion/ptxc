@@ -46,6 +46,28 @@ fn a_definition_needs_an_output() {
 }
 
 #[test]
+fn two_tensors_of_one_name_are_refused() {
+    let mut setup = setup();
+    let x = setup.b.input(TensorName::new("x"), DType::F32, shape(&[4]));
+    let read = load(x, &[setup.i]);
+
+    let error = reject(setup, read);
+
+    assert_eq!(error, ComputeError::DuplicateTensorName(TensorName::new("x")));
+}
+
+#[test]
+fn two_axes_of_one_name_are_refused() {
+    let mut setup = setup();
+    let _twin = setup.b.spatial(VarName::new("i"), Dim::new(2));
+    let read = sum(vec![setup.k_axis], load(setup.x, &[setup.i, setup.k]));
+
+    let error = reject(setup, read);
+
+    assert_eq!(error, ComputeError::DuplicateAxisName(VarName::new("i")));
+}
+
+#[test]
 fn ids_from_elsewhere_are_unknown() {
     let s = setup();
     let foreign = TensorParamId::new(9);

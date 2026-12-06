@@ -2651,3 +2651,22 @@ the old one.
 - **Divergence:** Ansor sums per-statement features into its trees'
   objective ("pack-sum"); ptxc's features already sum over the kernel, so
   each record is one row.
+
+## D105. A compute definition's tensor and axis names are unique
+
+- **Context:** a trace names the tensors and loops it schedules (D100),
+  but `inline` copied the producer's and the consumer's input names into
+  the definition it built, so a fused stage could hold two inputs named
+  `in0`. A trace's `cache_read in0` then staged the wrong input on replay,
+  and half of BERT-base's tuning records did not replay (#264). The
+  definition's text, which `WorkloadKey` hashes, was ambiguous the same
+  way.
+- **Options:** refer to tensors by position in traces; or keep names and
+  make them unique.
+- **Choice:** names are unique: `ComputeBuilder::finish` refuses two
+  tensors or two axes of one name, and `inline` keeps each name unless it
+  is taken, giving the first free `in<n>` or `k<n>` otherwise, as lowering
+  names inputs and reduction axes.
+- **Reason:** traces stay readable and keep working for definitions
+  written by hand, and the printed definition, and so its key, says which
+  input each read is of.
