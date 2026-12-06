@@ -336,4 +336,21 @@ fn tune_appends_records_that_compile_and_rank_then_read() {
     assert!(records.len() > 16, "{}", records.len());
     assert!(String::from_utf8_lossy(&second.stderr).contains("Earlier records"));
     assert!(String::from_utf8_lossy(&ranked.stderr).contains("Roofline τ"));
+    let first = String::from_utf8_lossy(&first.stderr);
+    for line in
+        ["Round 1 matmul_0_add_1_relu_2", "Round 2 matmul_3", "matmul_3 x1", "Tuned kernels"]
+    {
+        assert!(first.contains(line), "{line} in {first}");
+    }
+}
+
+#[test]
+fn tune_reports_a_tuning_db_it_cannot_read_before_using_the_gpu() {
+    let dir = tempfile::tempdir().unwrap();
+
+    let output = tune(dir.path(), dir.path(), "8");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(2), "{stderr}");
+    assert!(stderr.contains("reading"), "{stderr}");
 }

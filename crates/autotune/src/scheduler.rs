@@ -102,8 +102,48 @@ const fn count(rounds: usize) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::TaskScheduler;
+    use super::{Progress, TaskScheduler};
     use ptxc_core::Microseconds;
+
+    /// A task run `occurrences` times whose best after each round was
+    /// `bests`, none for a round with no measurement.
+    fn progress(occurrences: f64, bests: &[Option<f64>]) -> Progress {
+        let best_after = bests.iter().map(|best| best.map(Microseconds::new)).collect();
+        Progress { occurrences, best_after, is_retired: false }
+    }
+
+    #[test]
+    fn a_task_s_gain_blends_its_recent_fall_with_its_best_over_its_rounds() {
+        // Recent: (19 - 10) / 3 rounds = 3; forecast: 10 / 4 rounds = 2.5;
+        // twice 0.2 * 3 + 0.8 * 2.5.
+        let early = progress(2.0, &[Some(19.0), Some(13.0), Some(12.0), Some(10.0)]);
+        // The window slides: 20 falls out, so recent is again 3; forecast 10 / 5.
+        let later = progress(2.0, &[Some(20.0), Some(19.0), Some(13.0), Some(12.0), Some(10.0)]);
+
+        assert!((early.expected_gain() - 5.2).abs() < 1e-12, "{}", early.expected_gain());
+        assert!((later.expected_gain() - 4.4).abs() < 1e-12, "{}", later.expected_gain());
+    }
+
+    #[test]
+    fn a_task_of_one_round_or_none_before_its_window_forecasts_alone() {
+        // One round: no fall yet, 0.8 of 12 / 1. A window starting at a
+        // round with no measurement has no fall either: 0.8 of 12 / 2.
+        let once = progress(1.0, &[Some(12.0)]);
+        let unmeasured_start = progress(1.0, &[None, Some(12.0)]);
+
+        assert!((once.expected_gain() - 9.6).abs() < 1e-12, "{}", once.expected_gain());
+        let gain = unmeasured_start.expected_gain();
+        assert!((gain - 4.8).abs() < 1e-12, "{gain}");
+    }
+
+    #[test]
+    fn of_tasks_expected_to_save_alike_the_first_goes_next() {
+        let mut scheduler = TaskScheduler::new([1, 1]);
+        scheduler.record(0, Some(best(10.0)));
+        scheduler.record(1, Some(best(10.0)));
+
+        assert_eq!(scheduler.next(), Some(0));
+    }
 
     fn best(latency: f64) -> Microseconds {
         Microseconds::new(latency)

@@ -216,3 +216,44 @@ fn the_roofline_ranks_its_own_measurements_perfectly_and_the_learned_model_well(
     assert_eq!(ranking.roofline, Some(1.0));
     assert!(ranking.learned.unwrap() > 0.5, "{ranking:?}");
 }
+
+#[test]
+fn a_point_that_fails_is_spent_and_reported_with_why() {
+    let tuning = Tuning { trials: 80, round: 8, seed: 1 };
+
+    let reports = reports(&[product([512, 512, 512])], tuning);
+
+    let failed: usize = reports.iter().map(|report| report.failures.len()).sum();
+    let timed: usize = reports.iter().map(|report| report.records.len()).sum();
+    assert!(failed > 0);
+    assert_eq!(timed + failed, 80);
+}
+
+#[test]
+fn a_first_round_measures_the_default_and_a_round_of_random_points() {
+    let reports = reports(&[product([512, 512, 512])], Tuning { trials: 8, round: 8, seed: 2 });
+
+    assert_eq!(reports[0].records.len() + reports[0].failures.len(), 8);
+}
+
+#[test]
+fn once_trained_the_model_steers_rounds_to_faster_kernels_than_random_ones() {
+    // The first round's points but the default are random; later rounds'
+    // are mostly the model's best, so their median latency is far lower.
+    let reports = reports(&[product([512, 512, 512])], Tuning { trials: 96, round: 8, seed: 3 });
+
+    let median = |mut latencies: Vec<f64>| {
+        latencies.sort_by(f64::total_cmp);
+        latencies[latencies.len() / 2]
+    };
+    let latencies = |reports: &[RoundReport]| -> Vec<f64> {
+        reports
+            .iter()
+            .flat_map(|report| &report.records)
+            .map(|record| record.latency.get())
+            .collect()
+    };
+    let random = median(latencies(&reports[..1])[1..].to_vec());
+    let steered = median(latencies(&reports[2..]));
+    assert!(steered < random / 2.0, "steered {steered}, random {random}");
+}

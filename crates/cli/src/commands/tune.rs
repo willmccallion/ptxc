@@ -128,8 +128,8 @@ fn describe(round: usize, name: &str, report: &RoundReport) {
     }
 }
 
-/// Each tuned task's default and best latency, and their sums over the
-/// model, each task counted as often as it runs.
+/// Each tuned task's default and best latency, and their sums over those
+/// tasks, each counted as often as the model runs it.
 fn summarize(progress: &[TaskProgress]) {
     ui::section("Tuned");
     let (mut defaults, mut bests) = (0.0, 0.0);
@@ -141,5 +141,5 @@ fn summarize(progress: &[TaskProgress]) {
         defaults = weight.mul_add(default.get(), defaults);
         bests = weight.mul_add(best.get(), bests);
     }
-    ui::stat("Kernels in all", &format!("{defaults:.1} -> {bests:.1} µs"));
+    ui::stat("Tuned kernels", &format!("{defaults:.1} -> {bests:.1} µs"));
 }
