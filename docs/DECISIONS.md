@@ -2216,7 +2216,6 @@ the old one.
   rule, and each runs as it would in production. A model's time does not
   depend on its data, so a pattern avoids input sets of gigabytes made only
   to be timed.
-||||||| Stash base
 
 ## D92. A layout is the order a value's elements are stored in
 
