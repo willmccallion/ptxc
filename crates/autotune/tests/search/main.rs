@@ -132,3 +132,17 @@ fn without_exploring_a_search_proposes_its_best_scored_points_best_first() {
     assert_eq!(proposed.len(), ROUND);
     assert!(scores.is_sorted(), "{scores:?}");
 }
+
+#[test]
+fn a_search_from_one_seed_proposes_the_same_points_when_its_model_ties_them() {
+    // A model that scores every point alike leaves the order to the search.
+    let space = space();
+    let proposals = || {
+        let mut search = EvolutionarySearch::new(9, Evolution::DEFAULT, |_: &Point| Some(1.0));
+        search.propose(&space, &[], ROUND)
+    };
+
+    let (first, second) = (proposals(), proposals());
+
+    assert_eq!(first, second);
+}

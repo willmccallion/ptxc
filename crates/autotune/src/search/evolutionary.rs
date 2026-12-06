@@ -38,13 +38,23 @@ pub struct EvolutionarySearch<S> {
     evolution: Evolution,
     score: S,
     scores: HashMap<Point, Option<f64>>,
+    /// The points scored, in the order first scored: drawn from the seed,
+    /// so equally scored points rank alike from run to run, as the map's
+    /// order would not.
+    scored_order: Vec<Point>,
 }
 
 impl<S: FnMut(&Point) -> Option<f64>> EvolutionarySearch<S> {
     /// The search from `seed`, breeding as `evolution` says, ranking by
     /// `score`.
     pub fn new(seed: u64, evolution: Evolution, score: S) -> Self {
-        Self { rng: Rng::new(seed), evolution, score, scores: HashMap::new() }
+        Self {
+            rng: Rng::new(seed),
+            evolution,
+            score,
+            scores: HashMap::new(),
+            scored_order: Vec::new(),
+        }
     }
 
     /// `point`'s score, computed once.
@@ -54,6 +64,7 @@ impl<S: FnMut(&Point) -> Option<f64>> EvolutionarySearch<S> {
         }
         let score = (self.score)(point);
         let _new = self.scores.insert(point.clone(), score);
+        self.scored_order.push(point.clone());
         score
     }
 
@@ -141,7 +152,7 @@ impl<S: FnMut(&Point) -> Option<f64>> SearchStrategy for EvolutionarySearch<S> {
         }
         let mut taken = measured_points(history);
         let exploring = count * self.evolution.explore_percent / 100;
-        let bred: Vec<Point> = self.scores.keys().cloned().collect();
+        let bred = self.scored_order.clone();
         let mut proposed = self.best(bred, count - exploring, &taken);
         taken.extend(proposed.iter().cloned());
         let wanted = count - proposed.len();
