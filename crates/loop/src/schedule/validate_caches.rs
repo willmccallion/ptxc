@@ -175,7 +175,7 @@ fn check_shared_memory(
 
 /// The bytes of one copy of `cache`'s tile of `extents` as its buffer
 /// stores it, rows padded, if they fit `u64`.
-fn tile_bytes(compute: &ComputeDef, cache: &CacheRead, extents: &[Dim]) -> Option<u64> {
+pub(super) fn tile_bytes(compute: &ComputeDef, cache: &CacheRead, extents: &[Dim]) -> Option<u64> {
     let element = compute.inputs()[cache.tensor].dtype.element_size().get();
     let stored = stored_extents(extents, cache.row_padding);
     stored.iter().try_fold(element, |size, dim| size.checked_mul(dim.get()))

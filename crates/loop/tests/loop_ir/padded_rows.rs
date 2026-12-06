@@ -86,3 +86,20 @@ fn padded_rows_count_against_a_blocks_shared_memory() {
         (ByteSize::new(2 * (16 * 256 + 160 * 16) * 4), target().limits().block.smem);
     assert_eq!(padded, Some(ScheduleError::SharedTooLarge { bytes, limit }));
 }
+
+#[test]
+fn a_stage_of_staged_tiles_counts_their_padded_rows() {
+    // i32 tiles of 16 by 4 and 4 by 16, their rows padded to 5 and 20.
+    let compute = matmul([32, 32, 16]);
+    let (mut schedule, [ko, _]) = tiled(&compute, [16, 4]);
+    stage(&mut schedule, a(), ko);
+    stage(&mut schedule, b(), ko);
+    let unpadded = schedule.staged_bytes().unwrap();
+    schedule.apply(pad(a(), 1)).unwrap();
+    schedule.apply(pad(b(), 4)).unwrap();
+
+    let padded = schedule.staged_bytes().unwrap();
+
+    assert_eq!(unpadded, ByteSize::new((16 * 4 + 4 * 16) * 4));
+    assert_eq!(padded, ByteSize::new((16 * 5 + 4 * 20) * 4));
+}

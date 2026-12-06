@@ -22,7 +22,7 @@ pub(crate) use validate::WARP_LANES;
 pub(crate) use validate_tensorize::{Operand, TensorizedProduct};
 
 use crate::compute::{ComputeDef, TensorParamId};
-use ptxc_core::Dim;
+use ptxc_core::{ByteSize, Dim};
 use std::sync::Arc;
 
 /// A schedule being built: primitives can still be applied.
@@ -134,6 +134,21 @@ impl<S> Schedule<S> {
         let extents = crate::lower::tile_extents(&self.compute, &self.loops)?;
         let mut staged = self.loops.caches().iter().zip(extents);
         Ok(staged.find(|(cache, _)| cache.tensor == tensor).map(|(_, tile)| tile))
+    }
+
+    /// The bytes of one copy of every staged tile, each as its buffer
+    /// stores it, rows padded: what one stage of a pipeline at their loop
+    /// takes of shared memory.
+    pub fn staged_bytes(&self) -> Result<ByteSize, ScheduleError> {
+        let extents = crate::lower::tile_extents(&self.compute, &self.loops)?;
+        let mut bytes: u64 = 0;
+        for (cache, extents) in self.loops.caches().iter().zip(&extents) {
+            let tile = validate_caches::tile_bytes(&self.compute, cache, extents);
+            bytes = tile
+                .and_then(|tile| bytes.checked_add(tile))
+                .ok_or(ScheduleError::ExtentOverflow)?;
+        }
+        Ok(ByteSize::new(bytes))
     }
 
     /// The compute definition scheduled.
