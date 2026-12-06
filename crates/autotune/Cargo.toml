@@ -24,6 +24,9 @@ ptxc-cost-model.workspace = true
 ptxc-program.workspace = true
 ptxc-compiler.workspace = true
 ptxc-runtime.workspace = true
+ptxc-cuda.workspace = true
+ptxc-testkit.workspace = true
+thiserror.workspace = true
 
 [features]
 # Compiles the tests that need a GPU; without a GPU they fail rather than skip.

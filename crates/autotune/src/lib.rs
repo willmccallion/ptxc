@@ -6,3 +6,5 @@ mod search;
 mod sketch;
 mod task;
 mod tuner;
+
+pub use measure::{Candidate, GpuMeasurer, MeasureError, Measurer, ModelOnly, Timing};
