@@ -70,7 +70,7 @@ pub(crate) const PLAIN: Layout =
     Layout { a_transposed: false, b_transposed: false, a_broadcast: false };
 
 /// The inputs of `compute`, an f32 product, from `values` in turn.
-fn inputs(compute: &ComputeDef, values: &[f32]) -> Vec<HostTensor> {
+pub(crate) fn inputs(compute: &ComputeDef, values: &[f32]) -> Vec<HostTensor> {
     let mut remaining = values.iter().copied().cycle();
     compute
         .inputs()

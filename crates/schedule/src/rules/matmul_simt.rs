@@ -35,7 +35,7 @@ const FEW_ROWS_PER_THREAD: u64 = 4;
 /// `FEW_ROWS`, a tile as few rows tall as covers them, a thread summing up
 /// to 4, and 128 columns wide, 32 threads of 4 each, so no thread sums
 /// rows past the output's and the columns spread over more blocks (#180).
-fn tile_for(rows: u64) -> BlockTile {
+pub(crate) fn default_tile(rows: u64) -> BlockTile {
     if rows > FEW_ROWS {
         return TILE;
     }
@@ -49,7 +49,7 @@ fn tile_for(rows: u64) -> BlockTile {
 
 /// The elements of the depth a thread's fragments hold: as many as one
 /// 16-byte load of f32 reads along a row of the depth.
-const FRAGMENT_DEPTH: u64 = 4;
+pub(crate) const FRAGMENT_DEPTH: u64 = 4;
 
 /// The bytes after each row of a tile filled down its columns: one unit
 /// of a 16-byte load.
@@ -65,17 +65,17 @@ const PADDING_BYTES: u64 = 16;
 /// registers, as CUTLASS's SIMT warp iterators load a thread's fragments,
 /// with 16-byte loads along whichever of the two the tile holds adjacent
 /// (D97). A `product`'s right operand stored depth innermost is staged
-/// depth by columns, its tile's rows padded.
+/// depth by columns, its tile's rows padded. The block's share is `tile`,
+/// whose depth is a multiple of `FRAGMENT_DEPTH`.
 pub(crate) fn tiled_on_cuda_cores(
     schedule: &mut Schedule<Open>,
     (loops, product): (&GemmLoops, Option<Product>),
-    target: &Target,
+    (tile, target): (BlockTile, &Target),
 ) -> Result<(), ScheduleError> {
     let by_depth = match product {
         Some(product) => stage_rhs_by_depth(schedule, product)?,
         None => None,
     };
-    let tile = tile_for(schedule.loops().loops()[loops.row].extent.get());
     let [row_block, row_thread, row_own] =
         parts(schedule, loops.row, &[tile.threads.rows, tile.per_thread.rows])?;
     let [column_block, column_thread, column_own] =

@@ -11,6 +11,7 @@ use ptxc_graph::{Graph, PartitionError, Partitioned, ValueDef, ValueId};
 use ptxc_graph_opt::{GreedyPartitioner, Partitioner, PassManager, PipelineError};
 use ptxc_loop::{ComputeDef, LoweredKernel, ScheduleError};
 use ptxc_lower::{Binding, IntermediateId, LowerError, LoweredGroup};
+use ptxc_schedule::RuleError;
 use ptxc_target::{SmVersion, UnsupportedSm, preset};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -28,9 +29,12 @@ pub enum LoweredError<E> {
     /// Lowering refused a group.
     #[error(transparent)]
     Lower(#[from] LowerError),
-    /// The default schedule refused a stage.
+    /// A schedule did not apply.
     #[error(transparent)]
     Schedule(#[from] ScheduleError),
+    /// The default schedule's rule refused a stage.
+    #[error(transparent)]
+    Rule(#[from] RuleError),
     /// The target has no preset.
     #[error(transparent)]
     Target(#[from] UnsupportedSm),

@@ -4,6 +4,7 @@
 //! sums the slices (D75).
 
 use crate::default::default_schedule;
+use crate::rule::RuleError;
 use crate::rules::matmul_shape::{Product, product};
 use crate::rules::{FULL_GRID, RESIDENT_GRID};
 use ptxc_core::{ByteSize, Dim, ElementCount, Layout};
@@ -23,10 +24,7 @@ const MIN_SLICE_DEPTH: u64 = 128;
 /// `compute` split into slices of its summed axis, if it is a product of
 /// row-major operands, the only ones `rfactor` splits (D92), its default
 /// schedule leaves the GPU idle on and `slices` finds a split.
-pub fn split_k(
-    compute: &Arc<ComputeDef>,
-    target: &Target,
-) -> Result<Option<Rfactored>, ScheduleError> {
+pub fn split_k(compute: &Arc<ComputeDef>, target: &Target) -> Result<Option<Rfactored>, RuleError> {
     let Some(product) = product(compute) else { return Ok(None) };
     let is_row_major = |tensor: TensorParamId| compute.inputs()[tensor].layout == Layout::RowMajor;
     if !(is_row_major(product.lhs) && is_row_major(product.rhs)) {
@@ -36,7 +34,7 @@ pub fn split_k(
     let Some(slices) = workload(compute, product, launch).and_then(slices) else {
         return Ok(None);
     };
-    Ok(Some(rfactor(compute, product.depth, slices)?))
+    Ok(Some(rfactor(compute, product.depth, slices).map_err(ScheduleError::from)?))
 }
 
 /// What decides how a product splits.

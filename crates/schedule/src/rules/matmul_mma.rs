@@ -19,7 +19,7 @@ use ptxc_target::{MmaInstruction, MmaShape, Target};
 /// pipelined over two stages and its tiles swizzled. Either alone is
 /// slower; together they are faster on all but the smallest grids, and
 /// three stages are no faster (D68)...
-const LARGE: TensorCoreTile = TensorCoreTile {
+pub(crate) const LARGE: TensorCoreTile = TensorCoreTile {
     warps: TileShape { rows: 2, columns: 2 },
     per_warp: TileShape { rows: 4, columns: 8 },
     steps: 2,
@@ -62,14 +62,14 @@ pub(crate) fn instruction(
 /// block's warps on `threadIdx.y` and `threadIdx.z`, their lanes on
 /// `threadIdx.x`; and the reduction split into staged, pipelined steps,
 /// inside which each warp multiplies its tiles with the steps and tiles
-/// unrolled and the innermost `mma` tile tensorized.
+/// unrolled and the innermost `mma` tile tensorized. The block's share is
+/// `tile`.
 pub(crate) fn tiled_on_tensor_cores(
     schedule: &mut Schedule<Open>,
-    loops: &GemmLoops,
+    (loops, tile): (&GemmLoops, TensorCoreTile),
     (instruction, target): (MmaInstruction, &Target),
 ) -> Result<(), ScheduleError> {
     let shape = instruction.shape;
-    let tile = tile_for(schedule, loops, shape);
     let row_factors = [tile.warps.rows, tile.per_warp.rows, shape.m.get()];
     let [row_block, row_warp, row_tile, m] = parts(schedule, loops.row, &row_factors)?;
     let column_factors = [tile.warps.columns, tile.per_warp.columns, shape.n.get()];
@@ -96,7 +96,11 @@ pub(crate) fn tiled_on_tensor_cores(
 /// least as tall and wide as one and needs `FULL_GRID` of them, and the
 /// small one otherwise: a large tile over a few rows or columns computes
 /// mostly overhang (D74).
-fn tile_for(schedule: &Schedule<Open>, loops: &GemmLoops, shape: MmaShape) -> TensorCoreTile {
+pub(crate) fn default_tile(
+    schedule: &Schedule<Open>,
+    loops: &GemmLoops,
+    shape: MmaShape,
+) -> TensorCoreTile {
     let extent = |id: LoopId| schedule.loops().loops()[id].extent.get();
     let batch: u64 = loops.batch.iter().map(|&id| extent(id)).product();
     let tile_rows = LARGE.warps.rows * LARGE.per_warp.rows * shape.m.get();

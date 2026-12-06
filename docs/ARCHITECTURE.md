@@ -614,10 +614,21 @@ and the GPU tests check them.
   as many small tiles as the GPU holds at once, each a multiple of 64 and
   at least 128 deep, while the partials move no more bytes than the
   operands hold (D75).
-- `ScheduleRule` trait. Each rule decides whether it applies to a compute
-  definition and emits *sketches*: traces with symbolic knobs (tile sizes,
-  stage counts, vector widths) described by a `SearchSpace`. This is Ansor's
-  sketch generation.
+- `ScheduleRule` trait, private to the crate. Each rule decides whether it
+  applies to a compute definition, names its knobs, each with a finite
+  domain, as a `SearchSpace`, picks a default `Point` by its heuristics,
+  and applies itself at any point. `sketches(compute, target)` gives a
+  `Sketch` per rule that applies, whose `schedule(point)` is the validated
+  schedule a point gives, or a `RuleError`; `default_schedule` is the
+  default rule's sketch at its default point (D101). This is Ansor's sketch
+  generation, the knobs filled in by the search rather than by symbolic
+  traces.
+  - elementwise, a thread per output, a block per row: the block's
+    threads;
+  - CUDA cores: threads and outputs a thread, by rows and columns, the
+    step's depth and the stages wanted;
+  - tensor cores: warps and `mma` tiles a warp, by rows and columns, the
+    step's `mma` steps and the stages wanted.
 - Rules: injective (elementwise), reduction (block or warp), SIMT matmul,
   tensor-core matmul (`ldmatrix` + `mma.sync`, cp.async multi-stage
   pipelines, XOR-swizzled shared memory as in CUTLASS's layouts), and

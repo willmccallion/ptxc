@@ -2568,3 +2568,33 @@ the old one.
   axes and extents. A record that goes stale as the rules or the
   definitions change costs speed, not a failed compile.
 
+## D101. A rule's choices are knobs with finite domains, its heuristics a default point
+
+- **Context:** Ansor's sketches are rules with their choices left open.
+  ptxc's rules hard-coded theirs: the SIMT tile (D98, D99), the
+  tensor-core tiles (D74), and the blocks' threads (#259).
+- **Options:**
+  - traces with symbolic loop extents, as Ansor's sketches are, filled in
+    by an annotation pass;
+  - rules parametrised by typed tiles, each exposing its parameters as
+    named knobs with finite domains, a point a value per knob.
+- **Choice:** the second.
+  - `ScheduleRule`, private to `ptxc-schedule`: `applies`, `space`,
+    `default_point`, `apply`. Five rules: elementwise, a thread per
+    output, a block per row, CUDA cores and tensor cores; a workload's
+    sketches are those that apply.
+  - Each rule's heuristic is its default point, and `default_schedule`
+    the default rule at it, so every default schedule is a point of its
+    sketch's space.
+  - `RuleError` is a point outside a space, a rule that does not apply,
+    or the `ScheduleError` its schedule meets, and is what
+    `default_schedule` now returns.
+  - Domains are powers of two around the defaults: threads and outputs a
+    thread, warps and tiles a warp, depths that are multiples of a
+    thread's fragment, and the stages a pipeline wants, which take as many
+    as fit (D98).
+- **Reason:** a point is a short vector the search can sample, mutate and
+  cross, and a record replays a trace, not a point, so the knobs can
+  change without invalidating records. The typed tiles were already the
+  rules' parameters; only their values move.
+
