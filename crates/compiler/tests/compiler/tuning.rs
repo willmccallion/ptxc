@@ -6,9 +6,10 @@ use crate::{add, graph};
 use ptxc_compiler::{Compilation, TuningRecords};
 use ptxc_core::Microseconds;
 use ptxc_graph::Graph;
+use ptxc_loop::WorkloadKey;
 use ptxc_loop::{ComputeDef, Primitive, Schedule, SplitFactor, ThreadAxis, print_trace};
 use ptxc_program::Program;
-use ptxc_schedule::{StaleReason, TuningRecord, WorkloadKey};
+use ptxc_schedule::{StaleReason, TuningRecord};
 use ptxc_target::{SmVersion, preset};
 use std::sync::Arc;
 
