@@ -1045,6 +1045,9 @@ dependencies = [
  "ptxc-loop",
  "ptxc-target",
  "ptxc-testkit",
+ "serde",
+ "serde_json",
+ "thiserror",
 ]
 
 [[package]]

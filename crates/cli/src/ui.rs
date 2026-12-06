@@ -28,3 +28,8 @@ pub(crate) fn header(label: &str, value: &str) {
 pub(crate) fn stat(label: &str, value: &str) {
     eprintln!("    {:<18} {}", label.dim(), value);
 }
+
+/// A warning, flagged so it stands out from the stats.
+pub(crate) fn warning(message: &str) {
+    eprintln!("  {} {}", "!".yellow().bold(), message.yellow());
+}

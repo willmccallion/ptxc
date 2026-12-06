@@ -7,6 +7,7 @@ mod banks;
 mod conv;
 mod matmul;
 mod matmul_mma;
+mod records;
 mod split_k;
 mod trace_text;
 

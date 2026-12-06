@@ -3,7 +3,7 @@
 use crate::args::CompileArgs;
 use crate::ui;
 use anyhow::Context;
-use ptxc_compiler::{Compilation, arena_use};
+use ptxc_compiler::{Compilation, TuningRecords, arena_use};
 use ptxc_core::{Dim, Shape};
 use ptxc_onnx::ImportOptions;
 use ptxc_program::Program;
@@ -15,7 +15,11 @@ use std::process::ExitCode;
 pub(crate) fn run(args: &CompileArgs) -> anyhow::Result<ExitCode> {
     ui::section("Compile");
     ui::header("Model", &args.model.display().to_string());
-    let program = compile_model(&args.model, &args.dims)?;
+    let records = match &args.tuning_db {
+        Some(path) => read_records(path)?,
+        None => TuningRecords::new(),
+    };
+    let program = compile_tuned(&args.model, &args.dims, &records)?;
     let bytes = ptxc_program::save(&program).context("encoding the program")?;
     std::fs::write(&args.out, &bytes).with_context(|| format!("writing {}", args.out.display()))?;
     describe(&program)?;
@@ -23,23 +27,50 @@ pub(crate) fn run(args: &CompileArgs) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The tuning records in the file at `path`.
+fn read_records(path: &Path) -> anyhow::Result<TuningRecords> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    TuningRecords::parse(&text).with_context(|| format!("reading {}", path.display()))
+}
+
 /// The program for the ONNX model at `path`, its symbolic dimensions sized
 /// by `dims`, for `sm_89`.
 pub(crate) fn compile_model(path: &Path, dims: &[(String, Dim)]) -> anyhow::Result<Program> {
+    compile_tuned(path, dims, &TuningRecords::new())
+}
+
+/// As `compile_model`, each stage with a record in `records` taking its
+/// schedule.
+fn compile_tuned(
+    path: &Path,
+    dims: &[(String, Dim)],
+    records: &TuningRecords,
+) -> anyhow::Result<Program> {
     let symbolic_dims = dims.iter().cloned().collect();
-    compile_with(path, ImportOptions { symbolic_dims, ..ImportOptions::default() })
+    compile_with(path, ImportOptions { symbolic_dims, ..ImportOptions::default() }, records)
 }
 
 /// The program for the ONNX model at `path`, imported with `options` and
-/// its external data read from beside it, for `sm_89`.
-pub(crate) fn compile_with(path: &Path, options: ImportOptions) -> anyhow::Result<Program> {
+/// its external data read from beside it, for `sm_89`, each stage with a
+/// record in `records` taking its schedule. A record that no longer
+/// applies is reported, and its stage takes its default.
+pub(crate) fn compile_with(
+    path: &Path,
+    options: ImportOptions,
+    records: &TuningRecords,
+) -> anyhow::Result<Program> {
     let onnx = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let options = ImportOptions { model_dir: path.parent().map(Path::to_path_buf), ..options };
     let target = preset(SmVersion::SM_89)?;
-    let compiled = Compilation::import(&onnx, &options, target)
-        .and_then(|imported| imported.optimize()?.partition()?.lower()?.schedule()?.emit())
-        .with_context(|| format!("compiling {}", path.display()))?;
-    Ok(compiled)
+    let compiling = || format!("compiling {}", path.display());
+    let scheduled = Compilation::import(&onnx, &options, target)
+        .and_then(|imported| imported.optimize()?.partition()?.lower()?.schedule_with(records))
+        .with_context(compiling)?;
+    for stale in scheduled.stale_records() {
+        ui::warning(&stale.to_string());
+    }
+    scheduled.emit().with_context(compiling)
 }
 
 /// The program's shape: kernels, memory and bindings.
