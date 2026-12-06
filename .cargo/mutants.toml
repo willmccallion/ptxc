@@ -124,4 +124,14 @@ exclude_re = [
     # Which of two equally scored points a tournament keeps is arbitrary;
     # either is as good a parent.
     "replace < with <= in EvolutionarySearch<S>::chosen",
+    # A split that reduces no squared error leaves both sides at the mean of
+    # the whole, so whether it is taken shows in no prediction; the check
+    # only stops a tree growing nodes that change nothing.
+    "replace > with >= in Sample<'_>::best_split$",
+    # A threshold is the midpoint of two distinct values, so no row a tree
+    # is fit to sits on it, and `<` and `<=` send its rows alike.
+    "replace < with <= in Tree::grow",
+    # Which of two splits that reduce the error equally is taken is
+    # arbitrary: they fit the rows alike.
+    "replace > with >= in Sample<'_>::best_split_on",
 ]

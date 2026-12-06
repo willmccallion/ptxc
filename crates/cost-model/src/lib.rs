@@ -7,8 +7,9 @@ mod model;
 mod roofline;
 mod traffic;
 
-pub use dataset::{MeasuredRecord, kendall_tau};
+pub use dataset::{MeasuredRecord, WorkloadSplit, kendall_tau, workload_tau};
 pub use features::KernelFeatures;
+pub use learned::{Boosting, LearnedModel, TreeShape};
 pub use model::{CostModel, PredictedLatency};
 pub use roofline::{DeviceRates, Roofline};
 

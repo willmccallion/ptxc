@@ -3,7 +3,9 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code: a panic is a test failure")]
 
+mod dataset;
 mod features;
+mod learned;
 mod roofline;
 
 use ptxc_core::{DType, Dim, Shape};

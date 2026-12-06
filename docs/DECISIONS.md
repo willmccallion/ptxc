@@ -2621,3 +2621,33 @@ the old one.
 - **Reason:** the check runs at the speed of the candidates themselves, so
   every candidate is checked before it is timed.
 
+
+## D103. The learned cost model is gradient-boosted trees on relative throughput
+
+- **Context:** ARCHITECTURE.md left the learned model's kind to M5 (#263):
+  gradient-boosted trees, as Ansor's XGBoost model, or a small MLP, as
+  TLP's.
+- **Options:**
+  - gradient-boosted regression trees over `KernelFeatures`, written in
+    the crate, about 200 lines;
+  - an MLP over the same features, which needs scaled inputs, an
+    optimiser and its tuning, and more records than a few tuning rounds
+    give;
+  - an MLP over the schedule's primitives as a sequence, as TLP's, which
+    needs a tokenised trace and far more data;
+  - an XGBoost binding, a C++ dependency in a crate with none.
+- **Choice:** the first. Eleven features of a whole kernel, each on a log
+  scale, and a few hundred to a few thousand records: trees need no
+  scaling, train in milliseconds, and are deterministic. Each record's
+  target is its throughput relative to the fastest record of its workload,
+  as Ansor normalises its labels, so workloads of any size train alike; the
+  loss is squared error. Each update retrains on every record, as Ansor's
+  does. Records carry their `WorkloadKey`, moved to `ptxc-loop` for it.
+  The model is judged by τ over pairs of one workload's records, on
+  workloads held out of training whole (`WorkloadSplit`).
+- **Reason:** the trees are the model Ansor reports working, at the scale
+  of data ptxc's tuner produces; an MLP is the M6 option if the trees'
+  held-out τ falls short.
+- **Divergence:** Ansor sums per-statement features into its trees'
+  objective ("pack-sum"); ptxc's features already sum over the kernel, so
+  each record is one row.

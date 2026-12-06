@@ -732,10 +732,14 @@ and the GPU tests check them.
 - Implementations: `roofline.rs`, an analytical model that needs no data:
   the slowest of arithmetic, global and shared traffic at a device's
   `DeviceRates`, over the share of SMs its grid keeps busy and of the
-  warps needed to hide latency, plus the launch; and `learned/`, trained
-  on measured records. Whether that is gradient-boosted
-  trees (as in Ansor) or a small MLP (as in TLP) is decided at M5. Neither
-  needs a GPU, so models are trained and evaluated in plain tests.
+  warps needed to hide latency, plus the launch; and `learned/`,
+  gradient-boosted regression trees over the features on a log scale,
+  trained on every record measured so far to predict a kernel's throughput
+  relative to its workload's fastest (D103). Neither needs a GPU, so
+  models are trained and evaluated in plain tests.
+- `MeasuredRecord { workload, kernel, latency }`; `WorkloadSplit` holds
+  whole workloads out of training, and `workload_tau` is Kendall's τ over
+  pairs of one workload's records, how a model is judged.
 
 ### Program (`ptxc-program`)
 
