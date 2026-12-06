@@ -62,7 +62,7 @@ fn tuner(tasks: Vec<Task>, target: Target, args: &TuneArgs) -> anyhow::Result<Tu
 }
 
 /// Every record in the file at `path`, or none where there is no file.
-fn read_log(path: &Path) -> anyhow::Result<Vec<TuningRecord>> {
+pub(crate) fn read_log(path: &Path) -> anyhow::Result<Vec<TuningRecord>> {
     match std::fs::read_to_string(path) {
         Ok(text) => {
             TuningRecord::parse_all(&text).with_context(|| format!("reading {}", path.display()))
