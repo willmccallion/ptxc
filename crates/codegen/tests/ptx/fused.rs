@@ -25,6 +25,7 @@ fn a_tiled_f32_matmul_multiplies_and_adds_in_one_fma() {
 
     assemble(&module);
     let text = module.to_string();
-    assert_eq!(text.matches("fma.rn.f32").count(), 8 * 4 * 4, "{text}");
+    // One step of 32 elements of the depth, each a thread's 4 by 4 tile.
+    assert_eq!(text.matches("fma.rn.f32").count(), 32 * 4 * 4, "{text}");
     assert!(!text.contains("mul.rn.f32"), "{text}");
 }

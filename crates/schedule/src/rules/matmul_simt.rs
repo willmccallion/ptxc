@@ -14,22 +14,24 @@ use ptxc_loop::{
 };
 use ptxc_target::Target;
 
-/// Hand-picked until the search tunes it: 256 threads, each accumulating a
-/// 4 by 4 tile, over a 64 by 64 block tile staged 8 deep, so an f32 step
-/// stages 4 KiB, pipelined over four stages.
+/// Until the search tunes it: 256 threads, each accumulating a 4 by 4 tile,
+/// over a 64 by 64 block tile staged 32 deep, the deepest of 8, 16 and 32
+/// timed and the fastest (D98), so an f32 step stages 16 KiB, pipelined over
+/// three stages, or two where a padded tile leaves room for no third.
 const TILE: BlockTile = BlockTile {
     threads: TileShape { rows: 16, columns: 16 },
     per_thread: TileShape { rows: 4, columns: 4 },
-    depth: 8,
-    stages: StageCount::new(4),
+    depth: 32,
+    stages: StageCount::new(3),
 };
 
 /// The elements of the depth a thread's fragments hold: as many as one
 /// 16-byte load of f32 reads along a row of the depth.
 const FRAGMENT_DEPTH: u64 = 4;
 
-/// The bytes of a word of a shared-memory bank.
-const BANK_BYTES: u64 = 4;
+/// The bytes after each row of a tile filled down its columns: one unit
+/// of a 16-byte load.
+const PADDING_BYTES: u64 = 16;
 
 /// Tiles a matrix product's `loops`: the batch loops and the block rows
 /// and columns fused onto `blockIdx.x`, which no grid limit binds; the
@@ -66,7 +68,7 @@ pub(crate) fn tiled_on_cuda_cores(
     bind(schedule, column_thread, ThreadAxis::ThreadX)?;
     stage_operands(schedule, loops.operands, step)?;
     if let Some(tensor) = by_depth {
-        pad_rows_by_depth(schedule, tensor, target)?;
+        pad_rows_by_depth(schedule, tensor)?;
     }
     pipeline_step(schedule, (step, TILE.stages), target)?;
     for tensor in loops.operands {
@@ -105,21 +107,17 @@ fn stage_rhs_by_depth(
     Ok(Some(product.rhs))
 }
 
-/// Pads the rows of `tensor`'s tile, staged depth by columns, by a warp's
-/// lanes over the tile's depth in words, 4 for the 8-deep tile, as CUTLASS's
-/// SIMT mainloops pad a tile they transpose into (`simt_transpose_padding`).
-/// A warp's fill writes that many columns at once, each down the tile's
-/// rows, and each row then starts that many banks after the one before, so
-/// the warp's 32 writes fall in 32 banks, where rows a multiple of 32 words
-/// long put each column's in one (D93).
+/// Pads the rows of `tensor`'s tile, staged depth by columns, by one 16-byte
+/// unit, as CUTLASS's SIMT mainloops pad a tile they transpose into
+/// (`simt_transpose_padding`): each row then starts 4 banks after the one
+/// before and stays aligned for its fragments' 16-byte loads. The fill
+/// writes a column 8 rows at a time, which fall in 8 groups of 4 banks, so
+/// a warp's writes to 4 columns fall in 32 banks (D93, D98).
 fn pad_rows_by_depth(
     schedule: &mut Schedule<Open>,
     tensor: TensorParamId,
-    target: &Target,
 ) -> Result<(), ScheduleError> {
-    let warp = u64::from(target.limits().warp_size.get());
     let element = schedule.compute().inputs()[tensor].dtype.element_size().get();
-    let elements = (warp / TILE.depth) * BANK_BYTES / element;
-    let Some(padding) = RowPadding::new(elements) else { return Ok(()) };
+    let Some(padding) = RowPadding::new(PADDING_BYTES / element) else { return Ok(()) };
     schedule.apply(Primitive::PadRows { tensor, padding })
 }

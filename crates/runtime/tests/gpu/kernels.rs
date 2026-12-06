@@ -7,8 +7,8 @@ use ptxc_core::float::{F16, Overflow};
 use ptxc_core::{DType, Dim, HostTensor, Shape, TensorData};
 use ptxc_loop::{
     ArgKind, BinaryOp, ComputeBuilder, ComputeDef, ComputeName, Primitive, ReduceOp, RowPadding,
-    Schedule, SplitFactor, TensorExpr, TensorName, ThreadAxis, TieBreak, UnaryOp, VarName,
-    print_kernel,
+    Schedule, SplitFactor, StageCount, TensorExpr, TensorName, ThreadAxis, TieBreak, UnaryOp,
+    VarName, print_kernel,
 };
 use ptxc_target::{SmVersion, preset};
 use std::sync::Arc;
@@ -284,7 +284,7 @@ fn an_unrolled_tile_of_accumulators_matches_bit_for_bit() {
     let _outputs = match_interpreter(&kernel, &inputs, "").unwrap();
 }
 
-/// An f32 product on the SIMT rule's staged tiles, pipelined over 2 to 4
+/// An f32 product on the SIMT rule's staged tiles, pipelined over 2 or 3
 /// stages, with extents that overhang every tile, matches bit for bit.
 #[test]
 fn a_pipelined_simt_product_matches_bit_for_bit() {
@@ -310,14 +310,15 @@ fn a_pipelined_simt_product_matches_bit_for_bit() {
         HostTensor::new(shape(&[100, 45]), values(4500, 2.0).into()).unwrap(),
     ];
 
-    for stages in 2..=4 {
+    for stages in 2..=3 {
         let _outputs = match_interpreter(&pipelined(&compute, stages), &inputs, "").unwrap();
     }
 }
 
 /// The SIMT rule's schedule of a product with `b`'s tile rows padded by 2
 /// elements, so each thread copies its 4 columns of `b` into registers in
-/// two 8-byte runs rather than one 16-byte one, matches bit for bit.
+/// two 8-byte runs rather than one 16-byte one, over the two stages that
+/// then fit, matches bit for bit.
 #[test]
 fn operands_copied_into_registers_in_several_runs_match_bit_for_bit() {
     let mut compute = ComputeBuilder::new(ComputeName::new("product"));
@@ -336,9 +337,16 @@ fn operands_copied_into_registers_in_several_runs_match_bit_for_bit() {
     let compute = Arc::new(compute.finish().unwrap());
     let target = preset(SmVersion::SM_89).unwrap();
     let default = ptxc_schedule::default_schedule(Arc::clone(&compute), &target).unwrap();
-    let mut schedule = Schedule::replay(Arc::clone(&compute), default.trace()).unwrap();
+    let mut schedule = Schedule::new(Arc::clone(&compute));
+    for step in default.trace().steps() {
+        if !matches!(step, Primitive::Pipeline { .. }) {
+            schedule.apply(step.clone()).unwrap();
+        }
+    }
     let padding = RowPadding::new(2).unwrap();
     schedule.apply(Primitive::PadRows { tensor: rhs, padding }).unwrap();
+    let (loop_, stages) = (schedule.loops().caches()[0].at, StageCount::new(2).unwrap());
+    schedule.apply(Primitive::Pipeline { loop_, stages }).unwrap();
     let kernel = schedule.validate(&target).unwrap().lower();
     let values = |count: u16, seed: f32| -> Vec<f32> {
         (0..count).map(|n| f32::from(n).mul_add(0.731, seed).sin()).collect()
