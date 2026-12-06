@@ -17,7 +17,7 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 /// Two definitions that collide share records; a schedule never changes
 /// what a definition computes, so a wrong trace costs only time, and one
 /// whose names do not fit is not replayed.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct WorkloadKey(u64);
 
 impl WorkloadKey {
