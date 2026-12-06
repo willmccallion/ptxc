@@ -7,9 +7,8 @@
 use super::matmul_shape::Product;
 use super::{RESIDENT_GRID, bind, fused};
 use crate::pipeline::stages_for;
-use crate::tiling::StepTile;
 use ptxc_loop::{
-    IterVarId, LoopId, LoopKind, Open, Primitive, Schedule, ScheduleError, SplitFactor,
+    IterVarId, LoopId, LoopKind, Open, Primitive, Schedule, ScheduleError, SplitFactor, StageCount,
     TensorParamId, ThreadAxis,
 };
 use ptxc_target::Target;
@@ -116,18 +115,16 @@ fn grouped(
     Ok(order)
 }
 
-/// `step`, at which both `operands` are staged in `slices`, pipelined over
-/// the slices' stages where they have them, or as many as fit shared
-/// memory if fewer.
+/// `step`, at which the operands are staged, pipelined over `wanted`
+/// stages where it wants them, or as many as fit shared memory if fewer,
+/// each stage the staged tiles as their buffers store them.
 pub(super) fn pipeline_step(
     schedule: &mut Schedule<Open>,
-    operands: [TensorParamId; 2],
-    (step, slices): (LoopId, StepTile),
+    (step, wanted): (LoopId, Option<StageCount>),
     target: &Target,
 ) -> Result<(), ScheduleError> {
-    let Some(wanted) = slices.stages else { return Ok(()) };
-    let size = |tensor| schedule.compute().inputs()[tensor].dtype.element_size();
-    let bytes = slices.bytes(operands.map(size));
+    let Some(wanted) = wanted else { return Ok(()) };
+    let bytes = schedule.staged_bytes()?;
     if let Some(stages) = stages_for(bytes, wanted, target) {
         schedule.apply(Primitive::Pipeline { loop_: step, stages })?;
     }

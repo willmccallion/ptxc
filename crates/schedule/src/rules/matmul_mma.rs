@@ -85,7 +85,7 @@ pub(crate) fn tiled_on_tensor_cores(
     bind(schedule, column_warp, ThreadAxis::ThreadZ)?;
     stage_operands(schedule, loops.operands, step)?;
     swizzle_tiles(schedule, loops.operands)?;
-    pipeline_step(schedule, loops.operands, (step, tile.step(shape)), target)?;
+    pipeline_step(schedule, (step, tile.stages), target)?;
     for loop_ in [step_depth, row_tile, column_tile] {
         schedule.apply(Primitive::Unroll { loop_ })?;
     }

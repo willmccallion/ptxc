@@ -68,7 +68,7 @@ pub(crate) fn tiled_on_cuda_cores(
     if let Some(tensor) = by_depth {
         pad_rows_by_depth(schedule, tensor, target)?;
     }
-    pipeline_step(schedule, loops.operands, (step, TILE.step()), target)?;
+    pipeline_step(schedule, (step, TILE.stages), target)?;
     for tensor in loops.operands {
         schedule.apply(Primitive::CacheLocal { tensor, at: fragment })?;
     }
