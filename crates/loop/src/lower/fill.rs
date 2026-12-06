@@ -244,7 +244,10 @@ impl Lowerer<'_> {
     ) -> (Vec<ExprId>, ExprId) {
         let locals = match along {
             None => self.delinearize(element, &tile.extents),
-            Some(along) => self.delinearized_along(element, &tile.extents, along),
+            Some(along) => {
+                let chunk = banked_rows(self.row_bytes(tile, along), tile.extents[along].get());
+                self.delinearized_along(element, &tile.extents, (along, chunk))
+            }
         };
         // Walked row-major, a tile stored dense is at its own elements' places.
         let is_own_place = along.is_none() && tile.stored == tile.extents;
@@ -253,15 +256,36 @@ impl Lowerer<'_> {
     }
 
     /// The coordinates in `extents` of flat position `flat` in an order
-    /// with coordinate `along` innermost and the others row-major.
-    fn delinearized_along(&mut self, flat: ExprId, extents: &[Dim], along: usize) -> Vec<ExprId> {
-        let order: Vec<usize> =
-            (0..extents.len()).filter(|&at| at != along).chain([along]).collect();
-        let walked: Vec<Dim> = order.iter().map(|&at| extents[at]).collect();
+    /// with coordinate `along` walked `chunk` at a time innermost, its
+    /// chunks outermost, and the others row-major between.
+    fn delinearized_along(
+        &mut self,
+        flat: ExprId,
+        extents: &[Dim],
+        (along, chunk): (usize, u64),
+    ) -> Vec<ExprId> {
+        let chunks = Dim::new(extents[along].get() / chunk);
+        let others: Vec<usize> = (0..extents.len()).filter(|&at| at != along).collect();
+        let mut walked = vec![chunks];
+        walked.extend(others.iter().map(|&at| extents[at]));
+        walked.push(Dim::new(chunk));
+        let parts = self.delinearize(flat, &walked);
+        // `walked` has the chunks, the others and the chunk, so this matches.
+        let [chunk_index, middle @ .., within] = parts.as_slice() else { return parts };
+        let scaled = self.scaled(*chunk_index, chunk);
+        let along_local = self.exprs.add(scaled, *within);
         let mut placed: Vec<(usize, ExprId)> =
-            order.into_iter().zip(self.delinearize(flat, &walked)).collect();
+            others.into_iter().zip(middle.iter().copied()).collect();
+        placed.push((along, self.simplify(along_local)));
         placed.sort_unstable_by_key(|&(at, _)| at);
         placed.into_iter().map(|(_, local)| local).collect()
+    }
+
+    /// The bytes one step of coordinate `along` moves in `tile`'s buffer.
+    fn row_bytes(&self, tile: &Tile, along: usize) -> u64 {
+        let element = self.compute.inputs()[tile.tensor].dtype.element_size().get();
+        let elements: u64 = tile.stored[along + 1..].iter().map(|dim| dim.get()).product();
+        elements * element
     }
 
     /// The coordinates of the tile element at `locals` from its origin.
@@ -300,6 +324,23 @@ impl Lowerer<'_> {
     }
 }
 
+/// The bytes shared memory's banks serve in one wavefront: 32 words.
+const BANK_ROW_BYTES: u64 = 128;
+
+/// How many of `extent` rows, `row_bytes` apart, a warp's fill writes down
+/// a column before moving to the next: as many as start in different
+/// banks, so the warp's writes to that many columns of them fall in
+/// different banks too (D98). Rows a multiple of a wavefront apart, or an
+/// amount not dividing one, take the whole column.
+const fn banked_rows(row_bytes: u64, extent: u64) -> u64 {
+    let offset = row_bytes % BANK_ROW_BYTES;
+    if offset == 0 || !BANK_ROW_BYTES.is_multiple_of(offset) {
+        return extent;
+    }
+    let rows = BANK_ROW_BYTES / offset;
+    if rows < extent && extent.is_multiple_of(rows) { rows } else { extent }
+}
+
 /// `body` inside an `If` for each of `conditions`, the first innermost.
 fn guarded_by(conditions: Vec<Condition>, body: Stmt) -> Stmt {
     conditions.into_iter().fold(body, |then, condition| Stmt::If {
@@ -307,4 +348,27 @@ fn guarded_by(conditions: Vec<Condition>, body: Stmt) -> Stmt {
         then: Box::new(then),
         otherwise: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::banked_rows;
+
+    #[test]
+    fn a_column_is_walked_as_many_rows_at_a_time_as_start_in_different_banks() {
+        // Rows of 64 f32 padded by 4 start 4 banks apart: 8 of 16 at a time.
+        assert_eq!(banked_rows(68 * 4, 16), 8);
+        // Padded by 2, 2 banks apart: all 16.
+        assert_eq!(banked_rows(66 * 4, 16), 16);
+        // 8 rows 4 banks apart fill a wavefront, so an 8-deep tile is whole.
+        assert_eq!(banked_rows(68 * 4, 8), 8);
+    }
+
+    #[test]
+    fn rows_a_wavefront_apart_or_off_its_divisors_take_the_whole_column() {
+        assert_eq!(banked_rows(64 * 4, 16), 16);
+        assert_eq!(banked_rows(67 * 4, 16), 16);
+        // 8 rows to a wavefront do not divide 12.
+        assert_eq!(banked_rows(68 * 4, 12), 12);
+    }
 }
