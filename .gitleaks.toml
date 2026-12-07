@@ -1,0 +1,8 @@
+# The default rules, less one false positive: each tuning record's "key" is
+# a hash of its workload, which the generic API-key rule takes for a secret.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Tuning records, whose keys are workload hashes"
+paths = ['''^bench/results/[^/]+/tuning\.jsonl$''']
