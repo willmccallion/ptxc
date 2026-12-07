@@ -2,8 +2,9 @@
 from the same ONNX file with the trial budget `ptxc tune` takes, then the
 tuned model timed as `bench-models` times the others. Ansor's
 auto-scheduler is gone from TVM 0.27; MetaSchedule, its successor, tunes
-through TVM's own end-to-end pipeline (`static_shape_tuning_pipeline`).
-Each case records its tuning's wall time and trials beside its timing."""
+through the passes of TVM's own end-to-end pipeline
+(`static_shape_tuning_pipeline`), its search seeded. Each case records
+its tuning's wall time and trials beside its timing."""
 
 import os
 import time
@@ -21,6 +22,9 @@ CUDA_TARGET = "x86_64-linux"
 #: The variable the dev shell names CUDA's `crt` headers in, of the locked
 #: NVRTC's release.
 CRT_VARIABLE = "PTXC_CUDA_CRT"
+
+#: The seed MetaSchedule's search starts from, as `ptxc tune`'s does.
+SEED = 0
 
 #: The RTX 4060 Ti's target: `sm_89`, and its block and warp limits.
 TARGET = {
@@ -125,15 +129,37 @@ def tune(case: ModelCase, arrays: list[np.ndarray], trials: int, work: Path) -> 
     module = imported(case, arrays)
     target = tvm.target.Target(TARGET)
     start = time.monotonic()
-    pipeline = relax.pipeline.static_shape_tuning_pipeline(
-        total_trials=trials, target=target, work_dir=str(work / "logs")
-    )
     with target:
-        tuned = pipeline(module)
+        tuned = seeded_tuning(module, target, trials, work / "logs")
     seconds = time.monotonic() - start
     executable = tvm.compile(tuned, target=target)
     vm = relax.VirtualMachine(executable, tvm.cuda(0))
     return Tuned(vm, measured_trials(work / "logs"), seconds)
+
+
+def seeded_tuning(module, target, trials: int, logs: Path):
+    """`module` through the passes of TVM's `static_shape_tuning_pipeline`,
+    MetaSchedule's search seeded with `SEED`, its records kept in `logs`."""
+    # NOTE: TVM's pipeline tunes through `MetaScheduleTuneIRMod`, which seeds
+    # its search at random and takes no seed. On f16 ResNet-50 at batch 1 its
+    # tensor-core rule fails a compute-at for some seeds while generating a
+    # design space, and the error stops the run (#285), so the same passes
+    # run here with `tune_relax` seeded, as `ptxc tune` seeds its search.
+    import tvm
+    from tvm import relax
+    from tvm.s_tir import meta_schedule
+
+    lowered = tvm.transform.Sequential(
+        [
+            relax.transform.DecomposeOpsForInference(),
+            relax.transform.CanonicalizeBindings(),
+            relax.pipeline.zero_pipeline(),
+        ]
+    )(module)
+    meta_schedule.relax_integration.tune_relax(
+        lowered, {}, target, str(logs), max_trials_global=trials, seed=SEED
+    )
+    return relax.transform.MetaScheduleApplyDatabase(str(logs))(lowered)
 
 
 def measured_trials(logs: Path) -> int:

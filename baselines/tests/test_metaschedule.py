@@ -2,6 +2,7 @@
 compiles read, and the static shapes its importer needs."""
 
 import json
+from pathlib import Path
 
 import numpy as np
 import onnx
@@ -98,3 +99,30 @@ def test_measured_trials_count_the_tuning_records(tmp_path):
     (tmp_path / "database_tuning_record.json").write_text('{"a": 1}\n{"b": 2}\n\n{"c": 3}\n')
 
     assert metaschedule.measured_trials(tmp_path) == 3
+
+
+def test_tuning_seeds_metaschedule_s_search(tmp_path, monkeypatch):
+    import tvm
+    from tvm.relax.frontend.onnx import from_onnx
+    from tvm.s_tir import meta_schedule
+
+    a = helper.make_tensor_value_info("a", TensorProto.FLOAT, [4, 8])
+    b = helper.make_tensor_value_info("b", TensorProto.FLOAT, [8, 4])
+    c = helper.make_tensor_value_info("c", TensorProto.FLOAT, [4, 4])
+    graph = helper.make_graph([helper.make_node("MatMul", ["a", "b"], ["c"])], "g", [a, b], [c])
+    model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 17)])
+    seeds = []
+
+    def tune_relax(module, params, target, work_dir, max_trials_global, seed):
+        seeds.append(seed)
+        Path(work_dir).mkdir(parents=True)
+        meta_schedule.database.JSONDatabase(work_dir=work_dir)
+
+    monkeypatch.setattr(meta_schedule.relax_integration, "tune_relax", tune_relax)
+    target = tvm.target.Target(metaschedule.TARGET)
+
+    with target:
+        tuned = metaschedule.seeded_tuning(from_onnx(model), target, 8, tmp_path / "logs")
+
+    assert seeds == [metaschedule.SEED]
+    assert "main" in [var.name_hint for var in tuned.get_global_vars()]
