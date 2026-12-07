@@ -78,24 +78,24 @@ NT ones, so ptxc's int8 percentages are highest where cuBLAS is slowest.
 | Type | Layout | Problems | % of cuBLAS | % of best of 8 | Faster than cuBLAS | Slowest against cuBLAS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | f16 | NN | 32 | 80% | 77% | 3 of 32 | 1x768x768 (53%) |
-| f16 | NT | 32 | 76% | 73% | 2 of 32 | 4x2304x768 (49%) |
+| f16 | NT | 32 | 86% | 82% | 6 of 32 | 16x2304x768 (52%) |
 | f16 | TN | 32 | 78% | 74% | 4 of 32 | 1x2304x768 (37%) |
 | bf16 | NN | 32 | 80% | 77% | 3 of 32 | 1x768x768 (53%) |
-| bf16 | NT | 32 | 76% | 73% | 2 of 32 | 4x2304x768 (49%) |
-| bf16 | TN | 32 | 78% | 75% | 4 of 32 | 1x2304x768 (37%) |
+| bf16 | NT | 32 | 86% | 82% | 6 of 32 | 16x2304x768 (52%) |
+| bf16 | TN | 32 | 78% | 75% | 4 of 32 | 1x2304x768 (38%) |
 | e4m3 | NN | 32 | – | – | 0 of 0 | – |
-| e4m3 | NT | 32 | 77% | 76% | 0 of 30 | 16x768x768 (64%) |
+| e4m3 | NT | 32 | 79% | 78% | 3 of 30 | 4x3072x768 (42%) |
 | e4m3 | TN | 32 | – | – | 0 of 0 | – |
 | i8 | NN | 32 | 129% | 123% | 26 of 32 | 1x3072x768 (52%) |
-| i8 | NT | 32 | 98% | 85% | 12 of 32 | 4096x768x768 (61%) |
-| i8 | TN | 32 | 115% | 108% | 17 of 32 | 1x3072x768 (45%) |
-| f32 | NN | 32 | 56% | 53% | 1 of 32 | 4x2304x768 (18%) |
-| f32 | NT | 32 | 55% | 49% | 0 of 32 | 4x2304x768 (19%) |
-| f32 | TN | 32 | 55% | 51% | 0 of 32 | 1x2304x768 (18%) |
+| i8 | NT | 32 | 94% | 82% | 10 of 32 | 4x768x3072 (56%) |
+| i8 | TN | 32 | 115% | 108% | 17 of 32 | 1x3072x768 (46%) |
+| f32 | NN | 32 | 96% | 90% | 7 of 32 | 1x768x768 (71%) |
+| f32 | NT | 32 | 94% | 84% | 12 of 32 | 1000x1000x1000 (65%) |
+| f32 | TN | 32 | 98% | 90% | 9 of 32 | 8192x8192x8192 (68%) |
 
-f16 GEMMs with M, N and K at least 1024, geometric mean of cuBLAS's throughput: 90% (NN 90%, NT 89%, TN 90%).
+f16 GEMMs with M, N and K at least 1024, geometric mean of cuBLAS's throughput: 90% (NN 90%, NT 89%, TN 91%).
 
-Every case: [bench/results/2026-12-04-fac175f/gemm.md](bench/results/2026-12-04-fac175f/gemm.md).
+Every case: [bench/results/2026-12-06-4ec2a09/gemm.md](bench/results/2026-12-06-4ec2a09/gemm.md).
 <!-- bench:gemm:end -->
 
 ### ResNet-50's convolutions against cuDNN
@@ -112,7 +112,7 @@ over ptxc NCHW.
 | 8 | 23 | 28% | 59% | 2.76x | 0 of 23 | layer3-3x3 (14%) |
 | 32 | 23 | 32% | 64% | 2.75x | 0 of 23 | layer1-reduce (20%) |
 
-Every case: [bench/results/2026-12-04-fac175f/conv.md](bench/results/2026-12-04-fac175f/conv.md).
+Every case: [bench/results/2026-12-06-4ec2a09/conv.md](bench/results/2026-12-06-4ec2a09/conv.md).
 <!-- bench:conv:end -->
 
 ### Whole models against PyTorch eager and ONNX Runtime
@@ -125,22 +125,22 @@ copies to and from the host are timed apart.
 <!-- bench:models:begin -->
 | Model | Type | Batch | ptxc ms | PyTorch ms | ORT ms | vs PyTorch | vs ORT | ptxc samples/s | Copies ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| resnet50 | f32 | 1 | 9.36 | 2.91 | 2.65 | 0.31x | 0.28x | 107 | 0.07 |
-| resnet50 | f32 | 8 | 37.28 | 11.04 | 11.08 | 0.30x | 0.30x | 215 | 0.42 |
-| resnet50 | f32 | 32 | 139.81 | 49.65 | 51.70 | 0.36x | 0.37x | 229 | 1.60 |
-| resnet50 | f32 | 64 | 276.86 | 104.51 | 102.22 | 0.38x | 0.37x | 231 | 3.21 |
-| resnet50 | f16 | 1 | 1.28 | 1.63 | 4.49 | 1.27x | 3.49x | 778 | 0.04 |
-| resnet50 | f16 | 8 | 4.87 | 5.16 | 10.86 | 1.06x | 2.23x | 1,641 | 0.22 |
-| resnet50 | f16 | 32 | 17.54 | 23.33 | 35.05 | 1.33x | 2.00x | 1,824 | 0.81 |
-| resnet50 | f16 | 64 | 33.13 | 51.49 | 69.45 | 1.55x | 2.10x | 1,932 | 1.60 |
-| bert-base, 128 tokens | f32 | 1 | 4.12 | 4.17 | 3.49 | 1.01x | 0.85x | 243 | 0.06 |
-| bert-base, 128 tokens | f32 | 8 | 25.56 | 19.19 | 18.74 | 0.75x | 0.73x | 313 | 0.31 |
-| bert-base, 128 tokens | f32 | 32 | 100.45 | 81.71 | 79.52 | 0.81x | 0.79x | 319 | 1.04 |
-| bert-base, 128 tokens | f16 | 1 | 1.66 | 2.27 | 1.41 | 1.37x | 0.85x | 603 | 0.03 |
-| bert-base, 128 tokens | f16 | 8 | 10.51 | 7.17 | 6.79 | 0.68x | 0.65x | 761 | 0.18 |
-| bert-base, 128 tokens | f16 | 32 | 34.01 | 28.69 | 27.33 | 0.84x | 0.80x | 941 | 0.56 |
+| resnet50 | f32 | 1 | 8.28 | 2.91 | 2.65 | 0.35x | 0.32x | 121 | 0.07 |
+| resnet50 | f32 | 8 | 32.47 | 11.02 | 11.11 | 0.34x | 0.34x | 246 | 0.42 |
+| resnet50 | f32 | 32 | 121.10 | 49.69 | 51.74 | 0.41x | 0.43x | 264 | 1.60 |
+| resnet50 | f32 | 64 | 239.46 | 105.23 | 102.26 | 0.44x | 0.43x | 267 | 3.21 |
+| resnet50 | f16 | 1 | 1.28 | 1.65 | 4.49 | 1.29x | 3.51x | 781 | 0.04 |
+| resnet50 | f16 | 8 | 4.87 | 5.17 | 10.88 | 1.06x | 2.23x | 1,641 | 0.22 |
+| resnet50 | f16 | 32 | 17.54 | 23.35 | 35.09 | 1.33x | 2.00x | 1,825 | 0.82 |
+| resnet50 | f16 | 64 | 33.15 | 51.51 | 69.49 | 1.55x | 2.10x | 1,931 | 1.60 |
+| bert-base, 128 tokens | f32 | 1 | 3.70 | 4.17 | 3.50 | 1.13x | 0.95x | 270 | 0.06 |
+| bert-base, 128 tokens | f32 | 8 | 22.50 | 19.19 | 18.74 | 0.85x | 0.83x | 356 | 0.31 |
+| bert-base, 128 tokens | f32 | 32 | 88.95 | 81.72 | 79.52 | 0.92x | 0.89x | 360 | 1.05 |
+| bert-base, 128 tokens | f16 | 1 | 1.66 | 2.26 | 1.41 | 1.36x | 0.85x | 603 | 0.03 |
+| bert-base, 128 tokens | f16 | 8 | 10.52 | 7.17 | 6.79 | 0.68x | 0.65x | 761 | 0.18 |
+| bert-base, 128 tokens | f16 | 32 | 34.01 | 28.70 | 27.33 | 0.84x | 0.80x | 941 | 0.56 |
 
-Every case: [bench/results/2026-12-04-fac175f/models.md](bench/results/2026-12-04-fac175f/models.md).
+Every case: [bench/results/2026-12-06-4ec2a09/models.md](bench/results/2026-12-06-4ec2a09/models.md).
 <!-- bench:models:end -->
 
 ### Tuning against TVM's MetaSchedule
@@ -150,7 +150,22 @@ MetaSchedule tunes the same file for as many trials. Times are as above;
 tuning times are wall-clock, from the first trial to the last.
 
 <!-- bench:tuning:begin -->
-Tuned results arrive with the M5 exit run.
+| Model | Type | Batch | Default ms | Tuned ms | Speed-up | TVM ms | vs TVM | Trials | ptxc tuning s | TVM trials | TVM tuning s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| resnet50 | f32 | 1 | 8.28 | 2.76 | 3.00x | 3.14 | 1.14x | 1,000 | 51 | 1,029 | 804 |
+| resnet50 | f32 | 8 | 32.47 | 15.69 | 2.07x | 14.29 | 0.91x | 1,000 | 120 | 1,020 | 853 |
+| resnet50 | f32 | 32 | 121.10 | 54.62 | 2.22x | 54.98 | 1.01x | 1,000 | 382 | 1,024 | 1,050 |
+| resnet50 | f32 | 64 | 239.46 | 108.29 | 2.21x | 103.40 | 0.95x | 1,000 | 730 | 1,018 | 1,127 |
+| resnet50 | f16 | 1 | 1.28 | 0.82 | 1.57x | 1.48 | 1.82x | 1,000 | 72 | 1,027 | 966 |
+| resnet50 | f16 | 8 | 4.87 | 3.81 | 1.28x | 5.05 | 1.32x | 1,000 | 119 | 1,026 | 978 |
+| resnet50 | f16 | 32 | 17.54 | 14.30 | 1.23x | 16.89 | 1.18x | 1,000 | 305 | 1,024 | 986 |
+| resnet50 | f16 | 64 | 33.15 | 27.84 | 1.19x | 34.46 | 1.24x | 1,000 | 526 | 1,024 | 1,056 |
+| bert-base, 128 tokens | f32 | 1 | 3.70 | 3.03 | 1.22x | 5.02 | 1.66x | 1,000 | 46 | 1,016 | 957 |
+| bert-base, 128 tokens | f32 | 8 | 22.50 | 18.11 | 1.24x | 22.24 | 1.23x | 1,000 | 68 | 1,059 | 995 |
+| bert-base, 128 tokens | f32 | 32 | 88.95 | 73.27 | 1.21x | 87.11 | 1.19x | 1,000 | 217 | 1,055 | 1,031 |
+| bert-base, 128 tokens | f16 | 1 | 1.66 | 1.56 | 1.06x | 1.74 | 1.12x | 1,000 | 60 | 1,015 | 1,021 |
+| bert-base, 128 tokens | f16 | 8 | 10.52 | 7.54 | 1.40x | 5.16 | 0.68x | 1,000 | 96 | 1,057 | 1,070 |
+| bert-base, 128 tokens | f16 | 32 | 34.01 | 27.72 | 1.23x | 19.54 | 0.70x | 1,000 | 229 | 1,053 | 1,102 |
 <!-- bench:tuning:end -->
 
 ## Pipeline
