@@ -5,36 +5,34 @@ model, optimises and fuses its graph, schedules each fused kernel for the
 GPU, emits PTX directly, and runs the result through the CUDA driver API
 with a statically planned memory arena and CUDA graphs.
 
-**Status:** M4, ResNet-50 and BERT end to end, is done. ptxc compiles
-both models from ONNX in f32 and f16, stores convolution chains
-channels-last, plans every intermediate into one arena at compile time, and
-replays each model as one CUDA graph.
-- ResNet-50 in f16 scores 76.54% top-1 on 5,000 ImageNet validation
-  images, against PyTorch's 76.56%. It runs 1.06–1.55x as fast as PyTorch
-  eager and 2.0–3.5x as fast as ONNX Runtime with CUDA graphs.
-- BERT-base matches ONNX Runtime in f32 and PyTorch in f16, each within
-  its type's tolerance. At batch 1 it runs 1.01x (f32) and 1.37x (f16) as
-  fast as PyTorch eager.
-- Each target model's arena is as small as its live values allow, at a
-  batch of 8.
-- Channels-last makes ResNet-50's convolutions 2.75–2.89x faster than
-  NCHW, at 54–64% of cuDNN channels-last.
-- Products with B transposed caught up: int8 and E4M3 read it with
-  `ldmatrix` instead of a transposing kernel of their own
-  ([#176](https://github.com/willmccallion/ptxc/issues/176)), and f32
-  stages it without bank conflicts
-  ([#189](https://github.com/willmccallion/ptxc/issues/189)). int8 NT runs
-  at 98% of cuBLAS (from 25%), E4M3 NT at 77% (from 22%) and f32 NT at
-  55% (from 16%).
+**Status:** M5, the autotuner and cost model, is done. `ptxc tune`
+searches each model's kernels from sketch rules, checks every candidate
+on the GPU against the default schedule's outputs before timing it, and
+stores the best in a records file the compiler reads.
+- Tuning for 1,000 trials makes every model case faster than its default
+  schedules: ResNet-50 f32 2.07–3.00x, ResNet-50 f16 1.19–1.57x and
+  BERT-base 1.06–1.40x.
+- Against TVM's MetaSchedule tuning the same files for as many trials,
+  ptxc's tuned models are faster in 10 of 14 cases, and its tuning takes
+  46–730 s to MetaSchedule's 804–1,127 s.
+- The learned cost model ranks held-out records with a Kendall τ of
+  0.48–0.82, against 0.22–0.43 for the roofline model alone (−0.03 on
+  BERT f16 at batch 32).
+- New default schedules for the CUDA-core products lifted f32 GEMMs from
+  55–56% to 94–98% of cuBLAS.
+- From M4, ResNet-50 and BERT-base compile from ONNX in f32 and f16 and
+  replay as one CUDA graph each, from an arena planned at compile time.
+  ResNet-50 in f16 scores 76.54% top-1 on 5,000 ImageNet validation
+  images, against PyTorch's 76.56%, and BERT-base matches ONNX Runtime and
+  PyTorch within each type's tolerance.
 - Where ptxc loses, the [results](#results) show it:
-  - ResNet-50 in f32 runs at 0.28–0.38x of PyTorch and ONNX Runtime. Its
-    products run on CUDA cores, whose tiles M5 tunes
-    ([#180](https://github.com/willmccallion/ptxc/issues/180),
-    [#244](https://github.com/willmccallion/ptxc/issues/244),
-    [#245](https://github.com/willmccallion/ptxc/issues/245),
-    [#246](https://github.com/willmccallion/ptxc/issues/246)).
-  - BERT-base at batches 8 and 32 runs at 0.65–0.84x of both baselines,
-    and at batch 1 at 0.85x of ONNX Runtime.
+  - Tuned ResNet-50 in f32 at batches 8 to 64 runs at 0.70–0.97x of
+    PyTorch eager.
+  - Tuned BERT-base in f16 at batches 8 and 32 is about 1.4x slower than
+    MetaSchedule's, and at batch 8 slower than PyTorch eager and ONNX
+    Runtime.
+  - The default schedules, without a records file, are still well behind
+    on f32: ResNet-50 runs at 0.34–0.44x of PyTorch.
 - M2's correctness checks, from the ONNX node tests to fuzzing against ONNX
   Runtime, are described in [docs/TESTING.md](docs/TESTING.md).
 
@@ -63,7 +61,7 @@ See [the roadmap](docs/ROADMAP.md).
 
 ## Results
 
-M4's sweeps on an RTX 4060 Ti with its SM locked at 2295 MHz, timed as
+M5's sweeps on an RTX 4060 Ti with its SM locked at 2295 MHz, timed as
 [docs/BENCHMARKING.md](docs/BENCHMARKING.md) describes and rendered from
 the committed results by `ptxc-baselines render`. Percentages are of the
 baseline's throughput, as a geometric mean over the problems.
