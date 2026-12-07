@@ -1,0 +1,162 @@
+{
+  "schema": 1,
+  "suite": "tune",
+  "framework": {
+    "name": "ptxc",
+    "version": "0.1.0",
+    "commit": "4ec2a09b0c1e",
+    "dirty": false
+  },
+  "environment": {
+    "gpu": "NVIDIA GeForce RTX 4060 Ti",
+    "driver": "595.112.07"
+  },
+  "cases": [
+    {
+      "id": "models/resnet50/f32/b1",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f32",
+        "batch": 1
+      },
+      "trials": 1000,
+      "tuning_seconds": 51.019333889
+    },
+    {
+      "id": "models/resnet50/f32/b8",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f32",
+        "batch": 8
+      },
+      "trials": 1000,
+      "tuning_seconds": 120.074310213
+    },
+    {
+      "id": "models/resnet50/f32/b32",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f32",
+        "batch": 32
+      },
+      "trials": 1000,
+      "tuning_seconds": 381.866784295
+    },
+    {
+      "id": "models/resnet50/f32/b64",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f32",
+        "batch": 64
+      },
+      "trials": 1000,
+      "tuning_seconds": 729.768437461
+    },
+    {
+      "id": "models/resnet50/f16/b1",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f16",
+        "batch": 1
+      },
+      "trials": 1000,
+      "tuning_seconds": 71.626499342
+    },
+    {
+      "id": "models/resnet50/f16/b8",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f16",
+        "batch": 8
+      },
+      "trials": 1000,
+      "tuning_seconds": 118.77762122
+    },
+    {
+      "id": "models/resnet50/f16/b32",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f16",
+        "batch": 32
+      },
+      "trials": 1000,
+      "tuning_seconds": 305.345857957
+    },
+    {
+      "id": "models/resnet50/f16/b64",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f16",
+        "batch": 64
+      },
+      "trials": 1000,
+      "tuning_seconds": 525.611887939
+    },
+    {
+      "id": "models/bert-base/f32/b1",
+      "params": {
+        "model": "bert-base",
+        "dtype": "f32",
+        "batch": 1,
+        "sequence": 128
+      },
+      "trials": 1000,
+      "tuning_seconds": 45.654280916
+    },
+    {
+      "id": "models/bert-base/f32/b8",
+      "params": {
+        "model": "bert-base",
+        "dtype": "f32",
+        "batch": 8,
+        "sequence": 128
+      },
+      "trials": 1000,
+      "tuning_seconds": 67.692514372
+    },
+    {
+      "id": "models/bert-base/f32/b32",
+      "params": {
+        "model": "bert-base",
+        "dtype": "f32",
+        "batch": 32,
+        "sequence": 128
+      },
+      "trials": 1000,
+      "tuning_seconds": 216.809630495
+    },
+    {
+      "id": "models/bert-base/f16/b1",
+      "params": {
+        "model": "bert-base",
+        "dtype": "f16",
+        "batch": 1,
+        "sequence": 128
+      },
+      "trials": 1000,
+      "tuning_seconds": 60.171631643
+    },
+    {
+      "id": "models/bert-base/f16/b8",
+      "params": {
+        "model": "bert-base",
+        "dtype": "f16",
+        "batch": 8,
+        "sequence": 128
+      },
+      "trials": 1000,
+      "tuning_seconds": 96.351364363
+    },
+    {
+      "id": "models/bert-base/f16/b32",
+      "params": {
+        "model": "bert-base",
+        "dtype": "f16",
+        "batch": 32,
+        "sequence": 128
+      },
+      "trials": 1000,
+      "tuning_seconds": 228.963316802
+    }
+  ]
+}
