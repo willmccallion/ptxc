@@ -215,7 +215,10 @@ def run_bench_models(args: argparse.Namespace) -> Path:
 
 def run_tune_metaschedule(args: argparse.Namespace) -> Path:
     out = Path(args.out)
-    failed = metaschedule.run(out, args.only, args.trials)
+    try:
+        failed = metaschedule.run(out, args.only, args.trials)
+    except metaschedule.MissingHeaders as error:
+        sys.exit(str(error))
     if failed:
         sys.exit(f"{len(failed)} cases failed their checks:\n" + "\n".join(failed))
     return out

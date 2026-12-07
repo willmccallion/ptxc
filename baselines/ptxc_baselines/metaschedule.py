@@ -18,6 +18,10 @@ from .bench_models import ModelCase
 #: Where CUDA keeps an x86-64 Linux toolkit's per-target headers.
 CUDA_TARGET = "x86_64-linux"
 
+#: The variable the dev shell names CUDA's `crt` headers in, of the locked
+#: NVRTC's release.
+CRT_VARIABLE = "PTXC_CUDA_CRT"
+
 #: The RTX 4060 Ti's target: `sm_89`, and its block and warp limits.
 TARGET = {
     "kind": "cuda",
@@ -26,6 +30,10 @@ TARGET = {
     "max_shared_memory_per_block": 49152,
     "thread_warp_size": 32,
 }
+
+
+class MissingHeaders(RuntimeError):
+    """CUDA headers TVM's compiles need are not where the dev shell puts them."""
 
 
 @dataclass(frozen=True)
@@ -38,23 +46,37 @@ class Tuned:
     seconds: float
 
 
-def cuda_root(work: Path) -> Path:
-    """A CUDA root under `work` laid out as TVM's NVRTC compile looks for one,
-    its headers the pip CUDA packages': `include`, and the per-target
-    directory holding CCCL."""
+def crt_headers() -> Path:
+    """CUDA's `crt` headers, from the dev shell."""
+    found = os.environ.get(CRT_VARIABLE)
+    if found is None or not (Path(found) / "mma.h").is_file():
+        raise MissingHeaders(f"no CUDA crt headers at ${CRT_VARIABLE}: run inside `nix develop`")
+    return Path(found)
+
+
+def cuda_root(work: Path, crt: Path) -> Path:
+    """A CUDA root under `work` laid out as TVM's NVRTC compile looks for one:
+    the pip CUDA packages' headers as `include`, and beside them in the
+    per-target directory their CCCL and the `crt` headers at `crt`."""
     # NOTE: TVM finds headers through `CUDA_PATH`, or else beside `nvcc`,
     # and CCCL only under `targets/<triple>/include`. Nix keeps neither
     # beside its `nvcc`, so the pip packages' headers, of the CUDA the
-    # locked runtime is, stand in, linked into that layout.
+    # locked runtime is, stand in, linked into that layout. No pip package
+    # ships that release's `crt`, so the dev shell's comes in beside them.
     import nvidia
 
     headers = Path(next(iter(nvidia.__path__))) / "cu13" / "include"
     root = work / "cuda"
-    per_target = root / "targets" / CUDA_TARGET
+    per_target = root / "targets" / CUDA_TARGET / "include"
     per_target.mkdir(parents=True, exist_ok=True)
-    for link in [root / "include", per_target / "include"]:
+    links = {
+        root / "include": headers,
+        per_target / "cccl": headers / "cccl",
+        per_target / "crt": crt,
+    }
+    for link, target in links.items():
         if not link.is_symlink():
-            link.symlink_to(headers, target_is_directory=True)
+            link.symlink_to(target, target_is_directory=True)
     return root
 
 
@@ -159,8 +181,10 @@ def run_case(case: ModelCase, trials: int, work: Path) -> dict | str:
 
 def run(out: Path, only: str | None, trials: int) -> list[str]:
     """Tunes and times every selected case, writing the results under `out`
-    and each case's tuning logs beside them; the checks that failed."""
+    after each, so a run that stops keeps the cases before it, and each
+    case's tuning logs beside them; the checks that failed."""
     gpu.ensure_idle()
+    crt = crt_headers()
     import torch
 
     # PyTorch's CUDA runtime is the one TVM's CUDA module links against.
@@ -171,15 +195,21 @@ def run(out: Path, only: str | None, trials: int) -> list[str]:
     for index, case in enumerate(selected):
         print(f"[{index + 1}/{len(selected)}] {case.id}", flush=True)
         work = out / "metaschedule" / case.id.replace("/", "-")
-        os.environ["CUDA_PATH"] = str(cuda_root(work))
+        os.environ["CUDA_PATH"] = str(cuda_root(work, crt))
         ran = run_case(case, trials, work)
         if isinstance(ran, str):
             failed.append(f"{case.id}: {ran}")
             continue
         entries.append(ran)
+        write(out, entries)
+    return failed
+
+
+def write(out: Path, entries: list[dict]) -> None:
+    """The cases tuned so far written under `out`, with the harness's commit
+    as it is now."""
     import tvm
 
     framework = results.framework("tvm-metaschedule", tvm.__version__, paths.ROOT)
     environment = gpu.identity()
     results.write(out / "models-tvm-metaschedule.json", "models", framework, environment, entries)
-    return failed

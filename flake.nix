@@ -34,6 +34,10 @@
         # with; nixpkgs' rustc has no llvm-tools component.
         LLVM_PROFDATA = "${lib.getBin pkgs.rustc.llvmPackages.llvm}/bin/llvm-profdata";
         LLVM_COV = "${lib.getBin pkgs.rustc.llvmPackages.llvm}/bin/llvm-cov";
+        # TVM's tensor-core kernels include CUDA's `crt` headers, which no pip CUDA
+        # package of the locked NVRTC (13.0.88) ships; the baselines' MetaSchedule
+        # run links these, of the same release, beside the pip headers.
+        PTXC_CUDA_CRT = "${pkgs.cudaPackages_13_0.cuda_crt}/include/crt";
         # ptxc-cuda dlopens libcuda.so.1, which NixOS keeps in the driver's directory,
         # and ptxc-bench dlopens libcublas.so from its package.
         # uv's standalone Python looks for CA certificates where NixOS keeps none, so
