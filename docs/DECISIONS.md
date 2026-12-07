@@ -2781,6 +2781,11 @@ the old one.
   package of 13.0 ships, so the dev shell names nixpkgs' `cuda_crt` of
   the locked NVRTC's release (13.0.88) and the root links it beside CCCL
   (#283).
+  The pipeline's tuning pass seeds MetaSchedule at random and takes no
+  seed, and on f16 ResNet-50 at batch 1 some seeds make its tensor-core
+  rule fail while generating a design space, which stops the run; the
+  pipeline's passes run with `tune_relax` seeded with 0 instead, as
+  `ptxc tune` seeds its search (#285).
 
 ## D109. The benchmark harness tunes the models it times
 
