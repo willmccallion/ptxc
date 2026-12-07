@@ -1,22 +1,79 @@
 """MetaSchedule's setup that needs neither TVM nor a GPU: the CUDA root its
 compiles read, and the static shapes its importer needs."""
 
+import json
+
 import numpy as np
 import onnx
+import pytest
 from onnx import TensorProto, helper
 
-from ptxc_baselines import metaschedule
+from ptxc_baselines import bench_models, gpu, metaschedule
+from ptxc_baselines.bench_models import ModelCase
+
+
+def crt_directory(tmp_path):
+    crt = tmp_path / "crt"
+    crt.mkdir()
+    (crt / "mma.h").write_text("")
+    return crt
 
 
 def test_the_cuda_root_links_the_headers_where_tvm_looks_for_them(tmp_path):
-    root = metaschedule.cuda_root(tmp_path)
+    crt = crt_directory(tmp_path)
+
+    root = metaschedule.cuda_root(tmp_path / "work", crt)
 
     include = root / "include"
     per_target = root / "targets" / metaschedule.CUDA_TARGET / "include"
-    assert include.is_symlink() and per_target.is_symlink()
+    assert include.is_symlink()
     assert (include / "cuda_runtime.h").is_file()
     assert (per_target / "cccl" / "cuda" / "std" / "cstdint").is_file()
-    assert metaschedule.cuda_root(tmp_path) == root
+    assert (per_target / "crt" / "mma.h").is_file()
+    assert metaschedule.cuda_root(tmp_path / "work", crt) == root
+
+
+def test_the_crt_headers_come_from_the_dev_shell(tmp_path, monkeypatch):
+    crt = crt_directory(tmp_path)
+    monkeypatch.setenv(metaschedule.CRT_VARIABLE, str(crt))
+
+    assert metaschedule.crt_headers() == crt
+
+
+@pytest.mark.parametrize("value", [None, "missing", "empty"])
+def test_crt_headers_not_there_are_refused(tmp_path, monkeypatch, value):
+    (tmp_path / "empty").mkdir()
+    if value is None:
+        monkeypatch.delenv(metaschedule.CRT_VARIABLE, raising=False)
+    else:
+        monkeypatch.setenv(metaschedule.CRT_VARIABLE, str(tmp_path / value))
+
+    with pytest.raises(metaschedule.MissingHeaders, match="nix develop"):
+        metaschedule.crt_headers()
+
+
+def test_a_run_that_stops_keeps_the_cases_tuned_before_it(tmp_path, monkeypatch):
+    import torch
+
+    first, second = (ModelCase("resnet50", dtype, 1, None) for dtype in ["f32", "f16"])
+    monkeypatch.setenv(metaschedule.CRT_VARIABLE, str(crt_directory(tmp_path)))
+    monkeypatch.setattr(gpu, "ensure_idle", lambda: None)
+    monkeypatch.setattr(gpu, "identity", lambda: ("GPU", "driver"))
+    monkeypatch.setattr(torch.cuda, "init", lambda: None)
+    monkeypatch.setattr(bench_models, "cases", lambda: [first, second])
+
+    def run_case(case, trials, work):
+        if case is second:
+            raise RuntimeError("compile failed")
+        return {"id": case.id}
+
+    monkeypatch.setattr(metaschedule, "run_case", run_case)
+
+    with pytest.raises(RuntimeError, match="compile failed"):
+        metaschedule.run(tmp_path / "out", None, 8)
+
+    written = json.loads((tmp_path / "out" / "models-tvm-metaschedule.json").read_text())
+    assert written["cases"] == [{"id": first.id}]
 
 
 def test_an_input_s_symbolic_dimensions_take_the_case_s_sizes():

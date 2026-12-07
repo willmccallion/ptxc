@@ -2777,6 +2777,10 @@ the old one.
   `nvcc`, and CCCL under a toolkit's per-target directory; Nix keeps
   neither there, so a CUDA root of links to the pip packages' headers,
   CCCL pinned to the runtime's CUDA 13.0, stands in through `CUDA_PATH`.
+  Tensor-core kernels also include CUDA's `crt` headers, which no pip
+  package of 13.0 ships, so the dev shell names nixpkgs' `cuda_crt` of
+  the locked NVRTC's release (13.0.88) and the root links it beside CCCL
+  (#283).
 
 ## D109. The benchmark harness tunes the models it times
 
