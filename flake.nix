@@ -43,9 +43,12 @@
         # uv's standalone Python looks for CA certificates where NixOS keeps none, so
         # baselines' downloads (torchvision weights) need SSL_CERT_FILE; stdenv's setup
         # replaces the variable, so the hook sets it after.
+        # The release binaries (ptxc, ptxc-bench) run by name from the checkout the
+        # shell is entered in, as direnv enters it at the root.
         shellHook = ''
           export LD_LIBRARY_PATH="/run/opengl-driver/lib:${lib.getLib pkgs.cudaPackages.libcublas}/lib''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
           export SSL_CERT_FILE="${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt"
+          export PATH="$PWD/target/release:$PATH"
         '';
       };
     };
