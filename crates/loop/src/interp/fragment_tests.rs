@@ -20,7 +20,7 @@ use ptxc_core::{DType, Dim, ElementCount, HostTensor, Idx, Shape};
 use ptxc_target::{MmaInstruction, MmaShape, SmVersion, ThreadsPerBlock, preset};
 
 /// The shapes and types of the `sm_89` mma table.
-const INSTRUCTIONS: [([u64; 3], DType, DType); 6] = [
+pub(super) const INSTRUCTIONS: [([u64; 3], DType, DType); 6] = [
     ([16, 8, 16], DType::F16, DType::F32),
     ([16, 8, 16], DType::Bf16, DType::F32),
     ([16, 8, 32], DType::F8E4M3Fn, DType::F32),
@@ -29,7 +29,7 @@ const INSTRUCTIONS: [([u64; 3], DType, DType); 6] = [
     ([16, 8, 32], DType::U8, DType::I32),
 ];
 
-fn instruction(
+pub(super) fn instruction(
     ([m, n, k], multiplicands, accumulator): ([u64; 3], DType, DType),
 ) -> MmaInstruction {
     let shape = MmaShape { m: Dim::new(m), n: Dim::new(n), k: Dim::new(k) };
@@ -39,27 +39,27 @@ fn instruction(
 /// A small integer at row `row`, column `column`: in `-4..=4`, or `0..=8`
 /// for an unsigned type, so every multiplicand type holds it and every sum
 /// of products is exact.
-fn entry(dtype: DType, row: u64, column: u64, salt: u64) -> i64 {
+pub(super) fn entry(dtype: DType, row: u64, column: u64, salt: u64) -> i64 {
     let value = i64::try_from((3 * row + 5 * column + salt) % 9).unwrap();
     if dtype == DType::U8 { value } else { value - 4 }
 }
 
 /// `entries` as values of `dtype`.
-fn as_values(dtype: DType, entries: &[i64]) -> Vec<Value> {
+pub(super) fn as_values(dtype: DType, entries: &[i64]) -> Vec<Value> {
     let value = |&entry: &i64| {
         if dtype.is_float() { Value::Float(int_to_f64(entry)) } else { Value::Int(entry) }
     };
     entries.iter().map(value).collect()
 }
 
-fn tensor(dtype: DType, dims: [u64; 2], entries: &[i64]) -> HostTensor {
+pub(super) fn tensor(dtype: DType, dims: [u64; 2], entries: &[i64]) -> HostTensor {
     let shape = Shape::new(dims.map(Dim::new).to_vec()).unwrap();
     HostTensor::new(shape, data(&as_values(dtype, entries), dtype)).unwrap()
 }
 
 /// `rows × columns` entries of `dtype`, row by row, the one at (r, c)
 /// from `at(r, c)`.
-fn matrix(rows: u64, columns: u64, at: impl Fn(u64, u64) -> i64) -> Vec<i64> {
+pub(super) fn matrix(rows: u64, columns: u64, at: impl Fn(u64, u64) -> i64) -> Vec<i64> {
     (0..rows)
         .flat_map(|row| (0..columns).map(move |column| (row, column)))
         .map(|(row, column)| at(row, column))

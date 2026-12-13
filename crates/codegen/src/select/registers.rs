@@ -10,7 +10,9 @@ use super::memory::Place;
 use super::vector::{first_element, vector_run};
 use super::{CodegenError, Selector};
 use crate::ast::{B32, BinaryOp, Class, CvtMode, PtxType, Reg, RegClass, Signedness, Value, Var};
-use ptxc_loop::{BufferId, Expr, ExprId, ForKind, FragmentTile, LoweredKernel, MemScope, Stmt};
+use ptxc_loop::{
+    BufferId, Expr, ExprId, ForKind, FragmentTile, LoweredKernel, MemScope, Stmt, ValueExpr,
+};
 use std::collections::HashSet;
 
 /// The bytes one register of an array holds, and of a vector access.
@@ -119,6 +121,7 @@ impl Computed<'_> {
             Stmt::FragmentFill { fragment, .. } | Stmt::FragmentLoad { fragment, .. } => {
                 self.tile(*fragment);
             }
+            Stmt::FragmentUpdate { fragment, value, .. } => self.update(*fragment, value),
             Stmt::Mma { a, b, accumulator, .. } => {
                 for operand in [a, b, accumulator] {
                     self.tile(*operand);
@@ -128,12 +131,24 @@ impl Computed<'_> {
                 self.tile(*fragment);
                 self.statement(body);
             }
+            Stmt::FragmentReduceRows { source, rows: other, .. }
+            | Stmt::FragmentPack { source, target: other } => {
+                self.tile(*source);
+                self.tile(*other);
+            }
         }
     }
 
     fn access(&mut self, buffer: BufferId, index: ExprId) {
         if !matches!(self.kernel.exprs().get(index), Expr::Const(_)) {
             let _new = self.buffers.insert(buffer);
+        }
+    }
+
+    fn update(&mut self, fragment: FragmentTile, value: &ValueExpr) {
+        self.tile(fragment);
+        for (read, at) in value.loads() {
+            self.access(read, at);
         }
     }
 

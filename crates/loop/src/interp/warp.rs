@@ -21,17 +21,27 @@ pub(super) const fn warp_of(thread: usize) -> usize {
     thread / WARP
 }
 
+/// An element a `FragmentEach` or `FragmentUpdate` is at: its fragment,
+/// its position in the buffer, and its row and column in the tile.
+#[derive(Clone, Copy)]
+pub(super) struct AtElement {
+    pub(super) buffer: BufferId,
+    pub(super) position: i64,
+    pub(super) row: u64,
+    pub(super) column: u64,
+}
+
 /// One warp's tile of a fragment buffer: its shape and where it starts.
 #[derive(Clone, Copy)]
-struct Placed {
-    buffer: BufferId,
-    shape: FragmentShape,
+pub(super) struct Placed {
+    pub(super) buffer: BufferId,
+    pub(super) shape: FragmentShape,
     start: i64,
 }
 
 impl Placed {
     /// The position of row `row`, column `column` in the buffer.
-    fn position(self, row: u64, column: u64) -> Result<i64, RunError> {
+    pub(super) fn position(self, row: u64, column: u64) -> Result<i64, RunError> {
         row.checked_mul(self.shape.columns.get())
             .and_then(|offset| offset.checked_add(column))
             .and_then(|offset| i64::try_from(offset).ok())
@@ -39,8 +49,23 @@ impl Placed {
             .ok_or(RunError::Index)
     }
 
+    /// The element at row `row`, column `column`.
+    pub(super) fn element(self, row: u64, column: u64) -> Result<AtElement, RunError> {
+        Ok(AtElement { buffer: self.buffer, position: self.position(row, column)?, row, column })
+    }
+
+    /// The same shape of tile `count` tiles further into the buffer.
+    pub(super) fn after(self, count: u64) -> Result<Self, RunError> {
+        let tile = self.shape.rows.get().checked_mul(self.shape.columns.get());
+        let skipped = tile.and_then(|tile| tile.checked_mul(count));
+        let start = skipped
+            .and_then(|skipped| i64::try_from(skipped).ok())
+            .and_then(|skipped| self.start.checked_add(skipped));
+        Ok(Self { start: start.ok_or(RunError::Index)?, ..self })
+    }
+
     /// Every position of the tile with its row and column, row by row.
-    fn elements(self) -> impl Iterator<Item = (u64, u64)> {
+    pub(super) fn elements(self) -> impl Iterator<Item = (u64, u64)> {
         let columns = self.shape.columns.get();
         (0..self.shape.rows.get())
             .flat_map(move |row| (0..columns).map(move |column| (row, column)))
@@ -164,7 +189,7 @@ impl Block<'_, '_> {
                 let as_index = |value: u64| i64::try_from(value).map_err(|_| RunError::Index);
                 block.set_var(lead, row_var, as_index(row)?);
                 block.set_var(lead, column_var, as_index(column)?);
-                block.elements.push((placed.buffer, placed.position(row, column)?));
+                block.elements.push(placed.element(row, column)?);
                 let ran = block.exec(body, &[lead]);
                 let _done = block.elements.pop();
                 ran?;
@@ -175,8 +200,8 @@ impl Block<'_, '_> {
 
     /// The element of `fragment` the innermost `FragmentEach` over it is at.
     pub(super) fn element(&mut self, fragment: BufferId, thread: usize) -> Result<Value, RunError> {
-        let found = self.elements.iter().rev().find(|(buffer, _)| *buffer == fragment);
-        let Some(&(_, position)) = found else {
+        let found = self.elements.iter().rev().find(|at| at.buffer == fragment);
+        let Some(&AtElement { position, .. }) = found else {
             let name = self.grid.kernel.buffers()[fragment].name.clone();
             return Err(RunError::Invalid(VerifyError::ElementOutsideEach(name)));
         };
@@ -184,7 +209,7 @@ impl Block<'_, '_> {
     }
 
     /// The warp led by `lead`'s tile of `fragment`.
-    fn placed(&self, fragment: FragmentTile, lead: usize) -> Result<Placed, RunError> {
+    pub(super) fn placed(&self, fragment: FragmentTile, lead: usize) -> Result<Placed, RunError> {
         let found = &self.grid.kernel.buffers()[fragment.buffer];
         let MemScope::Fragment(shape) = found.scope else {
             return Err(RunError::Invalid(VerifyError::NotFragment(found.name.clone())));

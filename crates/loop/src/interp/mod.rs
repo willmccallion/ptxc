@@ -12,8 +12,10 @@ mod grid;
 mod memory;
 mod ops;
 mod race;
+mod rows;
 mod shuffle;
 mod tensors;
+mod update;
 mod value;
 mod warp;
 
@@ -174,6 +176,8 @@ fn outputs(
 
 #[cfg(test)]
 mod async_tests;
+#[cfg(test)]
+mod fragment_math_tests;
 #[cfg(test)]
 mod fragment_tests;
 #[cfg(test)]

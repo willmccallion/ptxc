@@ -90,7 +90,10 @@ fn collect_mmas(stmt: &Stmt, mmas: &mut Vec<(MmaInstruction, [FragmentTile; 3])>
         | Stmt::AsyncCommit
         | Stmt::AsyncWait { .. }
         | Stmt::FragmentFill { .. }
-        | Stmt::FragmentLoad { .. } => {}
+        | Stmt::FragmentLoad { .. }
+        | Stmt::FragmentReduceRows { .. }
+        | Stmt::FragmentUpdate { .. }
+        | Stmt::FragmentPack { .. } => {}
     }
 }
 

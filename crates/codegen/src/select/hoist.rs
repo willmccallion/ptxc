@@ -46,6 +46,7 @@ fn bound_vars(stmt: &Stmt, bound: &mut HashSet<VarId>) {
             bound.extend([*row, *column]);
             bound_vars(body, bound);
         }
+        Stmt::FragmentUpdate { row, column, .. } => bound.extend([*row, *column]),
         Stmt::If { then, otherwise, .. } => {
             bound_vars(then, bound);
             if let Some(otherwise) = otherwise {
@@ -61,6 +62,8 @@ fn bound_vars(stmt: &Stmt, bound: &mut HashSet<VarId>) {
         | Stmt::AsyncWait { .. }
         | Stmt::FragmentFill { .. }
         | Stmt::FragmentLoad { .. }
+        | Stmt::FragmentReduceRows { .. }
+        | Stmt::FragmentPack { .. }
         | Stmt::Mma { .. } => {}
     }
 }
@@ -98,6 +101,12 @@ fn statement_roots(stmt: &Stmt, roots: &mut Vec<ExprId>) {
             roots.extend([fragment.tile, *origin]);
         }
         Stmt::Mma { a, b, accumulator, .. } => roots.extend([a.tile, b.tile, accumulator.tile]),
+        Stmt::FragmentReduceRows { source, rows: other, .. }
+        | Stmt::FragmentPack { source, target: other } => roots.extend([source.tile, other.tile]),
+        Stmt::FragmentUpdate { fragment, value, .. } => {
+            roots.push(fragment.tile);
+            value_roots(value, roots);
+        }
         Stmt::FragmentEach { fragment, body, .. } => {
             roots.push(fragment.tile);
             statement_roots(body, roots);
@@ -113,6 +122,10 @@ fn value_roots(value: &ValueExpr, roots: &mut Vec<ExprId>) {
             return;
         }
         ValueExpr::Const(_) | ValueExpr::Element(_) => return,
+        ValueExpr::Aligned(tile) => {
+            roots.push(tile.tile);
+            return;
+        }
         ValueExpr::Unary(_, operand) | ValueExpr::Cast { value: operand, .. } => vec![operand],
         ValueExpr::Binary(_, lhs, rhs) => vec![lhs, rhs],
         ValueExpr::Select { condition, then, otherwise } => vec![condition, then, otherwise],

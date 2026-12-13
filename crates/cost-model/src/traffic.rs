@@ -59,6 +59,10 @@ impl Totals {
     }
 }
 
+/// The shuffles and combines a lane adds to its part of a row reduction:
+/// one each with the lanes 1 and 2 apart.
+const ROW_SHUFFLES: f64 = 2.0;
+
 /// Counts one thread's work through a kernel's statements.
 struct Counter<'k> {
     kernel: &'k LoweredKernel,
@@ -113,11 +117,26 @@ impl Counter<'_> {
                 let elements = self.fragment_elements(*fragment) / WARP_LANES;
                 self.statement(body, times * elements);
             }
+            Stmt::FragmentUpdate { fragment, value, .. } => {
+                let elements = self.fragment_elements(*fragment) / WARP_LANES;
+                self.value(value, times * elements);
+            }
+            Stmt::FragmentPack { target, .. } => self.per_element(*target, 0.0, times),
+            Stmt::FragmentReduceRows { source, .. } => {
+                self.per_element(*source, ROW_SHUFFLES, times);
+            }
             Stmt::Barrier
             | Stmt::AsyncCommit
             | Stmt::AsyncWait { .. }
             | Stmt::FragmentFill { .. } => {}
         }
+    }
+
+    /// Adds one operation for each of a lane's elements of `tile`, and
+    /// `extra` more, as a pack converts and a row reduction combines.
+    fn per_element(&mut self, tile: FragmentTile, extra: f64, times: f64) {
+        let elements = self.fragment_elements(tile) / WARP_LANES;
+        self.totals.flops = (elements + extra).mul_add(times, self.totals.flops);
     }
 
     /// Adds the larger of an `If`'s two branches: one of them runs.
@@ -184,6 +203,7 @@ fn operations(value: &ValueExpr) -> f64 {
         ValueExpr::Load { .. }
         | ValueExpr::Const(_)
         | ValueExpr::Element(_)
+        | ValueExpr::Aligned(_)
         | ValueExpr::Index { .. } => 0.0,
         ValueExpr::Cast { value, .. } => operations(value),
         ValueExpr::Unary(_, operand) => 1.0 + operations(operand),
