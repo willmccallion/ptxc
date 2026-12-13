@@ -3199,4 +3199,5 @@ the old one.
   batch 4 and sequence 1024, and scores every token once. A window's
   log-probabilities are 4 KB where its logits are 206 MB, and ptxc's side
   computes the same from its own logits as each part runs. PyTorch scores
-  the split at 29.951 in f32 and 29.960 in f16.
+  the split at 29.951 in f32 and 29.960 in f16; `ptxc check-model gpt2`
+  scores 29.951 (0.000% off) and 29.961 (+0.006%), in about two minutes.

@@ -1,0 +1,346 @@
+//! A language model's likelihood of a text: the log-probability its logits
+//! give each next token, and the perplexity those make (D123).
+
+use ptxc_core::float::F16;
+use ptxc_core::{DType, HostTensor, TensorData};
+use std::fmt;
+
+/// The natural log of the probability a model gives a token.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LogProb(f64);
+
+/// The negative log-probabilities summed over the tokens scored so far.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct CrossEntropy {
+    nats: f64,
+    tokens: u64,
+}
+
+impl CrossEntropy {
+    /// Adds each of `log_probs`.
+    pub(crate) fn add(&mut self, log_probs: &[LogProb]) {
+        for log_prob in log_probs {
+            self.nats -= log_prob.0;
+            self.tokens += 1;
+        }
+    }
+
+    /// How many tokens have been scored.
+    pub(crate) const fn tokens(self) -> u64 {
+        self.tokens
+    }
+
+    /// The exponential of the mean negative log-probability, if any token
+    /// has been scored.
+    pub(crate) fn perplexity(self) -> Option<Perplexity> {
+        // Through u32, which f64 holds exactly: a text's tokens number fewer.
+        let tokens = u32::try_from(self.tokens).map(f64::from).ok()?;
+        (self.tokens > 0).then(|| Perplexity((self.nats / tokens).exp()))
+    }
+}
+
+/// How many tokens, on average, a model's predictions are as unsure as a
+/// uniform choice among.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub(crate) struct Perplexity(f64);
+
+impl Perplexity {
+    /// How far `self` is from `reference`, as a fraction of it.
+    pub(crate) fn relative_to(self, reference: Self) -> RelativeDifference {
+        RelativeDifference(self.0 / reference.0 - 1.0)
+    }
+}
+
+impl fmt::Display for Perplexity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:.4}", self.0)
+    }
+}
+
+/// A difference as a fraction of the value it is measured against.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub(crate) struct RelativeDifference(f64);
+
+impl RelativeDifference {
+    /// The difference `percent` per cent.
+    pub(crate) const fn percent(percent: f64) -> Self {
+        Self(percent / 100.0)
+    }
+
+    /// Whether the difference, either way, is at most `bound`; a NaN never
+    /// is.
+    pub(crate) fn within(self, bound: Self) -> bool {
+        self.0.abs() <= bound.0
+    }
+}
+
+/// Signed, as `+0.006%`; with `{:#}`, its size alone, as a bound reads.
+impl fmt::Display for RelativeDifference {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let percent = self.0 * 100.0;
+        if f.alternate() { write!(f, "{:.1}%", percent.abs()) } else { write!(f, "{percent:+.3}%") }
+    }
+}
+
+/// Why log-probabilities cannot be read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LikelihoodError {
+    /// The logits are not `[windows, tokens, vocabulary]`, or the token ids
+    /// not `[windows, tokens]` of the same windows and tokens.
+    Shapes {
+        /// The logits' extents.
+        logits: Vec<u64>,
+        /// The token ids' extents.
+        ids: Vec<u64>,
+    },
+    /// The logits or log-probabilities are not floats.
+    NotFloat(DType),
+    /// The token ids are not `i64`.
+    NotTokens(DType),
+    /// A token id is outside the vocabulary.
+    NotAToken {
+        /// The id.
+        id: i64,
+        /// The vocabulary's size.
+        vocabulary: usize,
+    },
+}
+
+impl fmt::Display for LikelihoodError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Shapes { logits, ids } => {
+                write!(f, "logits of extents {logits:?} do not score token ids of extents {ids:?}")
+            }
+            Self::NotFloat(dtype) => write!(f, "values of type {dtype:?} are not floats"),
+            Self::NotTokens(dtype) => write!(f, "token ids of type {dtype:?} are not i64"),
+            Self::NotAToken { id, vocabulary } => {
+                write!(f, "token id {id} is outside the vocabulary of {vocabulary}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for LikelihoodError {}
+
+/// The log-probability `logits`, `[windows, tokens, vocabulary]`, give each
+/// window's every next token in `ids`, `[windows, tokens]`: the last token
+/// of each window has none. Each row's log-softmax is taken in f64.
+pub(crate) fn next_token_log_probs(
+    logits: &HostTensor,
+    ids: &HostTensor,
+) -> Result<Vec<LogProb>, LikelihoodError> {
+    let TensorData::I64(tokens) = ids.data() else {
+        return Err(LikelihoodError::NotTokens(ids.dtype()));
+    };
+    let (length, vocabulary) = window_extents(logits, ids)?;
+    match logits.data() {
+        TensorData::F32(values) => scored(values, tokens, (length, vocabulary), f64::from),
+        TensorData::F16(values) => scored(values, tokens, (length, vocabulary), F16::to_f64),
+        other => Err(LikelihoodError::NotFloat(other.dtype())),
+    }
+}
+
+/// The log-probabilities a reference caches, one per scored token.
+pub(crate) fn cached_log_probs(cached: &HostTensor) -> Result<Vec<LogProb>, LikelihoodError> {
+    let TensorData::F32(values) = cached.data() else {
+        return Err(LikelihoodError::NotFloat(cached.dtype()));
+    };
+    Ok(values.iter().map(|&value| LogProb(f64::from(value))).collect())
+}
+
+/// The tokens of each window and the vocabulary's size, where `logits` and
+/// `ids` agree on the windows and tokens.
+fn window_extents(
+    logits: &HostTensor,
+    ids: &HostTensor,
+) -> Result<(usize, usize), LikelihoodError> {
+    let extents = |tensor: &HostTensor| -> Vec<u64> {
+        tensor.shape().dims().iter().map(|dim| dim.get()).collect()
+    };
+    let (logits, ids) = (extents(logits), extents(ids));
+    let agreed = match (logits.as_slice(), ids.as_slice()) {
+        ([windows, length, vocabulary], [id_windows, id_length])
+            if windows == id_windows && length == id_length =>
+        {
+            usize::try_from(*length).ok().zip(usize::try_from(*vocabulary).ok())
+        }
+        _ => None,
+    };
+    agreed
+        .filter(|&(length, vocabulary)| length > 0 && vocabulary > 0)
+        .ok_or(LikelihoodError::Shapes { logits, ids })
+}
+
+/// Each next token's log-probability from `logits`, rows of `vocabulary`
+/// scores for each of a window's `length` tokens, widened by `widen`.
+fn scored<T: Copy>(
+    logits: &[T],
+    tokens: &[i64],
+    (length, vocabulary): (usize, usize),
+    widen: impl Fn(T) -> f64,
+) -> Result<Vec<LogProb>, LikelihoodError> {
+    let rows = logits.chunks_exact(vocabulary).enumerate();
+    let predicting = rows.filter(|(position, _)| (position + 1) % length != 0);
+    predicting
+        .map(|(position, row)| {
+            let id = tokens[position + 1];
+            let target = usize::try_from(id)
+                .ok()
+                .filter(|&target| target < vocabulary)
+                .ok_or(LikelihoodError::NotAToken { id, vocabulary })?;
+            Ok(log_softmax_at(row, target, &widen))
+        })
+        .collect()
+}
+
+/// `row`'s log-softmax at `target`, in f64, its maximum subtracted first so
+/// no exponential overflows.
+fn log_softmax_at<T: Copy>(row: &[T], target: usize, widen: &impl Fn(T) -> f64) -> LogProb {
+    let max = row.iter().map(|&value| widen(value)).fold(f64::NEG_INFINITY, f64::max);
+    let sum: f64 = row.iter().map(|&value| (widen(value) - max).exp()).sum();
+    LogProb(widen(row[target]) - max - sum.ln())
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "test code: a panic is a test failure")]
+
+    use super::{
+        CrossEntropy, LikelihoodError, LogProb, RelativeDifference, cached_log_probs,
+        next_token_log_probs,
+    };
+    use ptxc_core::float::F16;
+    use ptxc_core::{Dim, HostTensor, Shape, TensorData};
+
+    fn tensor(dims: &[u64], data: TensorData) -> HostTensor {
+        let shape = Shape::new(dims.iter().map(|&dim| Dim::new(dim)).collect()).unwrap();
+        HostTensor::new(shape, data).unwrap()
+    }
+
+    /// One window of three tokens over a vocabulary of two, where each
+    /// position's logits favour token 1 by `ln 3`.
+    fn favouring_one() -> (Vec<f32>, HostTensor) {
+        let favour = 3.0_f32.ln();
+        let logits = [0.0, favour].repeat(3);
+        (logits, tensor(&[1, 3], TensorData::I64(vec![0, 1, 0])))
+    }
+
+    fn values(log_probs: &[LogProb]) -> Vec<f64> {
+        log_probs.iter().map(|log_prob| log_prob.0).collect()
+    }
+
+    fn assert_close(actual: &[f64], expected: &[f64], tolerance: f64) {
+        assert_eq!(actual.len(), expected.len());
+        for (actual, expected) in actual.iter().zip(expected) {
+            assert!((actual - expected).abs() <= tolerance, "{actual} != {expected}");
+        }
+    }
+
+    #[test]
+    fn each_token_but_the_last_of_a_window_predicts_the_next() {
+        let (logits, ids) = favouring_one();
+        let logits = tensor(&[1, 3, 2], TensorData::F32(logits));
+
+        let log_probs = next_token_log_probs(&logits, &ids).unwrap();
+
+        assert_close(&values(&log_probs), &[0.75_f64.ln(), 0.25_f64.ln()], 1e-7);
+    }
+
+    #[test]
+    fn half_precision_logits_are_widened_before_the_log_softmax() {
+        let (logits, ids) = favouring_one();
+        let halves = logits.iter().map(|&value| F16::from_f32(value)).collect();
+        let logits = tensor(&[1, 3, 2], TensorData::F16(halves));
+
+        let log_probs = next_token_log_probs(&logits, &ids).unwrap();
+
+        assert_close(&values(&log_probs), &[0.75_f64.ln(), 0.25_f64.ln()], 1e-3);
+    }
+
+    #[test]
+    fn large_logits_do_not_overflow_the_exponentials() {
+        let logits = tensor(&[1, 2, 2], TensorData::F32(vec![1000.0, 1000.0, 0.0, 0.0]));
+        let ids = tensor(&[1, 2], TensorData::I64(vec![0, 1]));
+
+        let log_probs = next_token_log_probs(&logits, &ids).unwrap();
+
+        assert_close(&values(&log_probs), &[0.5_f64.ln()], 1e-12);
+    }
+
+    #[test]
+    fn windows_are_scored_apart() {
+        let logits = tensor(&[2, 2, 2], TensorData::F32(vec![0.0; 8]));
+        let ids = tensor(&[2, 2], TensorData::I64(vec![0, 1, 1, 0]));
+
+        let log_probs = next_token_log_probs(&logits, &ids).unwrap();
+
+        assert_eq!(log_probs.len(), 2);
+    }
+
+    #[test]
+    fn logits_of_other_windows_than_the_ids_are_refused() {
+        let logits = tensor(&[2, 3, 2], TensorData::F32(vec![0.0; 12]));
+        let ids = tensor(&[1, 3], TensorData::I64(vec![0; 3]));
+
+        let error = next_token_log_probs(&logits, &ids).unwrap_err();
+
+        assert_eq!(error, LikelihoodError::Shapes { logits: vec![2, 3, 2], ids: vec![1, 3] });
+    }
+
+    #[test]
+    fn a_token_outside_the_vocabulary_is_refused() {
+        let logits = tensor(&[1, 2, 2], TensorData::F32(vec![0.0; 4]));
+        let ids = tensor(&[1, 2], TensorData::I64(vec![0, 2]));
+
+        let error = next_token_log_probs(&logits, &ids).unwrap_err();
+
+        assert_eq!(error, LikelihoodError::NotAToken { id: 2, vocabulary: 2 });
+    }
+
+    #[test]
+    fn ids_that_are_not_i64_are_refused() {
+        let logits = tensor(&[1, 2, 2], TensorData::F32(vec![0.0; 4]));
+        let ids = tensor(&[1, 2], TensorData::I32(vec![0, 1]));
+
+        let error = next_token_log_probs(&logits, &ids).unwrap_err();
+
+        assert_eq!(error, LikelihoodError::NotTokens(ptxc_core::DType::I32));
+    }
+
+    #[test]
+    fn perplexity_is_the_exponential_of_the_mean_cross_entropy() {
+        let cached = tensor(&[1, 2], TensorData::F32(vec![0.25_f32.ln(), 0.25_f32.ln()]));
+        let mut entropy = CrossEntropy::default();
+
+        entropy.add(&cached_log_probs(&cached).unwrap());
+
+        let perplexity = entropy.perplexity().unwrap();
+        assert_eq!(entropy.tokens(), 2);
+        assert_close(&[perplexity.0], &[4.0], 1e-6);
+    }
+
+    #[test]
+    fn nothing_scored_has_no_perplexity() {
+        assert_eq!(CrossEntropy::default().perplexity(), None);
+    }
+
+    #[test]
+    fn a_difference_is_within_its_bound_either_way_and_a_nan_never_is() {
+        let bound = RelativeDifference::percent(0.5);
+        let (low, high) = (super::Perplexity(99.6), super::Perplexity(100.6));
+        let reference = super::Perplexity(100.0);
+
+        assert!(low.relative_to(reference).within(bound));
+        assert!(!high.relative_to(reference).within(bound));
+        assert!(!super::Perplexity(f64::NAN).relative_to(reference).within(bound));
+    }
+
+    #[test]
+    fn a_difference_reads_signed_and_a_bound_by_its_size() {
+        let difference = super::Perplexity(29.9613).relative_to(super::Perplexity(29.9595));
+
+        assert_eq!(difference.to_string(), "+0.006%");
+        assert_eq!(format!("{:#}", RelativeDifference::percent(0.5)), "0.5%");
+    }
+}

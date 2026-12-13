@@ -11,8 +11,10 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 mod parts;
+mod windows;
 
 pub use parts::ImageParts;
+pub use windows::{TextWindows, WINDOW};
 
 /// The seed of a random input set's generator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,6 +220,9 @@ pub enum Tool {
     /// PyTorch on the GPU, running the module the target model was
     /// exported from.
     PyTorch(Export),
+    /// PyTorch on the GPU, running the module a language model was exported
+    /// from, as the log-probability it gives each next token (D123).
+    PyTorchLogProbs(Export),
 }
 
 impl Tool {
@@ -226,6 +231,7 @@ impl Tool {
         match self {
             Self::OnnxRuntime => "ort-",
             Self::PyTorch(_) => "torch-",
+            Self::PyTorchLogProbs(_) => "log-probs-torch-",
         }
     }
 
@@ -239,6 +245,10 @@ impl Tool {
             )),
             Self::PyTorch(export) => baselines_command(&format!(
                 "reference --tool torch --model {} --inputs {inputs}",
+                export.name()
+            )),
+            Self::PyTorchLogProbs(export) => baselines_command(&format!(
+                "reference --tool torch-log-probs --model {} --inputs {inputs}",
                 export.name()
             )),
         }

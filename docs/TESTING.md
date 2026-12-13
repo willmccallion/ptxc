@@ -35,6 +35,7 @@ ptxc conformance --backend interp            # M1
 ptxc conformance --backend gpu               # M2 onwards
 ptxc fuzz --backend gpu --seed 1 --cases 10000
 ptxc check-model resnet50 --dtype f16        # M4 onwards
+ptxc check-model gpt2 --dtype f16            # M6 onwards
 ```
 
 GPU tests are compiled only with the `gpu` feature. Without it, they don't
@@ -244,7 +245,8 @@ not checked element by element: its outputs must stray from the f32
 model's reference no further than ONNX Runtime's run of the same QDQ file
 does, within 25%, at the median and the 99th percentile (D121).
 
-`ptxc check-model` checks M4's accuracy bounds on the GPU (D89):
+`ptxc check-model` checks M4's and M6's accuracy bounds on the GPU (D89,
+D123):
 
 - **ResNet-50:** top-1 on D25's 5,000 validation images, in parts of 100,
   against PyTorch's on the same preprocessed images, with how often the two
@@ -252,6 +254,10 @@ does, within 25%, at the median and the 99th percentile (D121).
   compared in whole images.
 - **BERT-base:** its outputs on 256 fixed sequences, within the per-dtype
   tolerance of PyTorch's.
+- **GPT-2:** its perplexity on WikiText-2's test split, in 280 windows of
+  1024 tokens in parts of 4, within 0.5% of PyTorch's on the same windows.
+  Each next token's log-probability is taken in f64 from ptxc's logits as
+  each part runs, and PyTorch's are cached.
 
 The validation images come from Hugging Face's `ILSVRC/imagenet-1k`
 (accept ImageNet's terms there first), downloaded into
@@ -265,6 +271,15 @@ uv run --project baselines ptxc-baselines random --model bert-base --batch 256 -
 uv run --project baselines ptxc-baselines reference --tool torch --model bert-base-f16 --inputs bert-base-batch256-sequence128-seed0
 cargo run --release -p ptxc-cli -- check-model resnet50 --dtype f16
 cargo run --release -p ptxc-cli -- check-model bert-base --dtype f16
+```
+
+GPT-2's windows come from the pinned WikiText-2 download:
+
+```
+cargo xtask fetch wikitext2                                            # data/datasets/wikitext-2/
+uv run --project baselines ptxc-baselines wikitext --batch 4
+uv run --project baselines ptxc-baselines reference --tool torch-log-probs --model gpt2-f16 --inputs wikitext-2-test-window1024-batch4
+cargo run --release -p ptxc-cli -- check-model gpt2 --dtype f16
 ```
 
 The fuzz cases are checked against ONNX Runtime the same way:

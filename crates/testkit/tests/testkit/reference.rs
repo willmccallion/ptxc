@@ -5,8 +5,8 @@ use ptxc_onnx::tensor_to_bytes;
 use ptxc_testkit::compare::{Tolerance, compare};
 use ptxc_testkit::data::{DataError, Export, Precision, workspace_root};
 use ptxc_testkit::reference::{
-    ImageParts, ImageSource, InputSet, ReferenceError, Seed, Tool, input_set_id, inputs, reference,
-    reference_under,
+    ImageParts, ImageSource, InputSet, ReferenceError, Seed, TextWindows, Tool, WINDOW,
+    input_set_id, inputs, reference, reference_under,
 };
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
@@ -310,4 +310,51 @@ fn a_set_in_parts_imports_with_a_part_s_batch() {
 
     assert_eq!(options.symbolic_dims.get("batch"), Some(&Dim::new(100)));
     assert_eq!(options.symbolic_dims.len(), 1);
+}
+
+#[test]
+fn log_probabilities_are_read_apart_from_pytorch_s_outputs() {
+    let temp = tempfile::tempdir().unwrap();
+    let (model, directory) = cached_model(temp.path());
+    let root = temp.path().join("reference");
+    cache_output(&directory, "torch-2.14.1+cu130");
+    let gpt2 = Export { model: "gpt2", precision: Precision::F32 };
+
+    let missing = reference_under(&root, Tool::PyTorchLogProbs(gpt2), &model, &fixture());
+    cache_output(&directory, "log-probs-torch-2.14.1+cu130");
+    let log_probs = reference_under(&root, Tool::PyTorchLogProbs(gpt2), &model, &fixture());
+    let outputs = reference_under(&root, Tool::PyTorch(gpt2), &model, &fixture());
+
+    let Err(ReferenceError::Missing(DataError::NotFetched { fetch, .. })) = missing else {
+        panic!("{missing:?}")
+    };
+    assert!(fetch.contains("reference --tool torch-log-probs --model gpt2 "), "{fetch}");
+    assert_eq!(log_probs.unwrap().len(), 1);
+    assert_eq!(outputs.unwrap().len(), 1);
+}
+
+/// WikiText-2's windows in parts of 4.
+const WIKITEXT_PARTS: TextWindows = TextWindows { batch: NonZeroU64::new(4).unwrap() };
+
+#[test]
+fn text_windows_are_named_made_and_imported_as_the_baselines_cli_writes_them() {
+    let options = WIKITEXT_PARTS.import_options();
+
+    assert_eq!(WIKITEXT_PARTS.name(), "wikitext-2-test-window1024-batch4");
+    assert_eq!(
+        WIKITEXT_PARTS.command(),
+        "uv run --project baselines ptxc-baselines wikitext --batch 4"
+    );
+    assert_eq!(options.symbolic_dims.get("batch"), Some(&Dim::new(4)));
+    assert_eq!(options.symbolic_dims.get("sequence"), Some(&WINDOW));
+}
+
+#[test]
+fn a_missing_window_part_names_the_command_that_makes_the_set() {
+    let unmade = TextWindows { batch: NonZeroU64::new(7).unwrap() };
+
+    let Err(DataError::NotFetched { path, fetch }) = unmade.parts() else { panic!() };
+
+    assert!(path.ends_with("wikitext-2-test-window1024-batch7/part-000"), "{}", path.display());
+    assert_eq!(fetch, unmade.command());
 }
