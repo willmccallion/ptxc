@@ -9,5 +9,6 @@ mod rewrite;
 pub use fusion::{GreedyPartitioner, OneNodePerGroup, Partitioner};
 pub use pass::{Pass, PassError, PassManager, PassReport, PipelineError};
 pub use passes::{
-    Canonicalize, ChooseLayouts, ConstFold, Cse, Dce, FoldQdq, FuseAttention, Simplify,
+    Canonicalize, CausalAttention, ChooseLayouts, ConstFold, Cse, Dce, FoldQdq, FuseAttention,
+    Simplify,
 };

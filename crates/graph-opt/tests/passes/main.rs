@@ -3,6 +3,7 @@
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code: a panic is a test failure")]
 
 mod canonicalize;
+mod causal_attention;
 mod const_fold;
 mod cse;
 mod dce;

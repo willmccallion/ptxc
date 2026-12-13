@@ -2,7 +2,8 @@
 //! pass in debug builds and in tests.
 
 use crate::passes::{
-    Canonicalize, ChooseLayouts, ConstFold, Cse, Dce, FoldQdq, FuseAttention, Simplify,
+    Canonicalize, CausalAttention, ChooseLayouts, ConstFold, Cse, Dce, FoldQdq, FuseAttention,
+    Simplify,
 };
 use ptxc_core::SizeError;
 use ptxc_graph::{CycleError, Graph, RewriteError, VerifyError};
@@ -90,6 +91,7 @@ impl PassManager {
     pub fn standard() -> Self {
         Self::new(vec![
             Box::new(FuseAttention),
+            Box::new(CausalAttention),
             Box::new(Simplify),
             Box::new(FoldQdq),
             Box::new(ConstFold),

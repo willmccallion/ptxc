@@ -7,6 +7,7 @@ use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
 use ptxc_testkit::families;
 use ptxc_testkit::lowered::{LoweredError, run_lowered};
+use ptxc_testkit::softmax_sum::{Hiding, half_attention};
 
 /// Cases drawn per family.
 const CASES_PER_FAMILY: usize = 24;
@@ -39,13 +40,15 @@ fn every_family_matches_the_interpreter_on_the_gpu() {
 
 #[test]
 fn half_precision_attention_on_tensor_cores_matches_the_interpreter_on_the_gpu() {
-    let (_, (graph, inputs)) = ptxc_testkit::softmax_sum::half_attention();
-    let mut tensorized = false;
+    for hiding in [Hiding::Mask, Hiding::Causal] {
+        let (_, (graph, inputs)) = half_attention(hiding);
+        let mut tensorized = false;
 
-    let ran = run_lowered(graph, &inputs, |kernel, arguments| {
-        tensorized |= ptxc_loop::print_kernel(kernel).contains("reduce_rows");
-        match_interpreter(kernel, arguments, "half-precision attention")
-    });
+        let ran = run_lowered(graph, &inputs, |kernel, arguments| {
+            tensorized |= ptxc_loop::print_kernel(kernel).contains("reduce_rows");
+            match_interpreter(kernel, arguments, "half-precision attention")
+        });
 
-    assert!(ran.is_ok() && tensorized, "{ran:?}");
+        assert!(ran.is_ok() && tensorized, "{hiding:?}: {ran:?}");
+    }
 }
