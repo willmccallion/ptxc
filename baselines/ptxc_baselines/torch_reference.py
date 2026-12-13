@@ -1,7 +1,10 @@
 """PyTorch's reference outputs: the module a target model was exported from,
 run on the GPU on an input set, cached beside ONNX Runtime's as
-`torch-<version>/` under the exported file's key (TESTING.md)."""
+`torch-<version>/` under the exported file's key (TESTING.md). For GPT-2's
+perplexity, each next token's log-probability is cached instead, as
+`log-probs-torch-<version>/` (D123)."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -49,9 +52,50 @@ def run_module(module: torch.nn.Module, tensors: list[np.ndarray], device: str) 
     return [output.cpu().numpy() for output in outputs]
 
 
+def log_probs(module: torch.nn.Module, windows: np.ndarray, device: str) -> np.ndarray:
+    """The log-probability `module`, a language model's logits, gives each
+    window's every next token: `[windows, window - 1]`, computed in f64 and
+    rounded to f32, which ptxc's tensors hold. Windows run one at a time,
+    so only one window's f64 log-softmax is ever held."""
+    module = module.to(device)
+    rows = []
+    with torch.no_grad():
+        for window in torch.from_numpy(np.array(windows)).to(device):
+            logits = module(window[None])[0, :-1].double()
+            chosen = torch.log_softmax(logits, dim=-1).gather(-1, window[1:, None])
+            rows.append(chosen[:, 0].float().cpu().numpy())
+    return np.stack(rows)
+
+
+#: What a reference computes from the exported module and the set's
+#: tensors: its outputs, and their names.
+Compute = Callable[[models.Export, list[np.ndarray]], tuple[list[np.ndarray], list[str]]]
+
+
 def cache(name: str, inputs: Path) -> Path:
     """Computes and caches PyTorch's outputs for the exported model `name`,
     such as `resnet50-f16`, on the input set in `inputs`, on GPU 0."""
+
+    def outputs(spec: models.Export, tensors: list[np.ndarray]):
+        return run_module(spec.module, tensors, "cuda"), spec.output_names
+
+    return cache_computed(name, inputs, "torch-", outputs)
+
+
+def cache_log_probs(name: str, inputs: Path) -> Path:
+    """Computes and caches the log-probability the exported language model
+    `name`, such as `gpt2-f16`, gives each next token of the windows in
+    `inputs`, on GPU 0."""
+
+    def outputs(spec: models.Export, tensors: list[np.ndarray]):
+        return [log_probs(spec.module, tensors[0], "cuda")], ["log_probs"]
+
+    return cache_computed(name, inputs, "log-probs-torch-", outputs)
+
+
+def cache_computed(name: str, inputs: Path, prefix: str, compute: Compute) -> Path:
+    """Caches what `compute` makes of the exported model `name`'s module on
+    the input set in `inputs`, as `<prefix><PyTorch's version>/`."""
     if not torch.cuda.is_available():
         raise RuntimeError("PyTorch's references run on the GPU, and PyTorch sees none")
     model = model_path(name)
@@ -59,8 +103,9 @@ def cache(name: str, inputs: Path) -> Path:
         raise FileNotFoundError(f"{model} does not exist: export {name} first")
     spec = models.exported(name)
     numerics = configure_numerics()
-    out = tool_dir(model, inputs, f"torch-{torch.__version__}")
-    write_outputs(out, run_module(spec.module, read_set(inputs), "cuda"))
+    out = tool_dir(model, inputs, f"{prefix}{torch.__version__}")
+    outputs, output_names = compute(spec, read_set(inputs))
+    write_outputs(out, outputs)
     tool = {
         "tool": "pytorch",
         "version": torch.__version__,
@@ -70,5 +115,5 @@ def cache(name: str, inputs: Path) -> Path:
         "module": name,
         "numerics": numerics,
     }
-    write_manifest(out, tool | provenance(model, inputs, spec.output_names))
+    write_manifest(out, tool | provenance(model, inputs, output_names))
     return out

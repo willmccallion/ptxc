@@ -36,6 +36,23 @@ def test_a_module_with_one_output_gives_a_list_of_one():
     np.testing.assert_array_equal(outputs[0], [0.0, 2.0])
 
 
+class Bigram(torch.nn.Module):
+    """Logits that favour the token after each one, over a vocabulary of 3."""
+
+    def forward(self, ids):
+        return torch.nn.functional.one_hot((ids + 1) % 3, 3).to(torch.float16) * 2
+
+
+def test_each_next_token_s_log_probability_comes_back_in_f32():
+    windows = np.array([[0, 1, 2], [0, 2, 1]], dtype=np.int64)
+
+    chosen = torch_reference.log_probs(Bigram(), windows, "cpu")
+
+    favoured, other = 2 - np.log(np.exp(2) + 2), -np.log(np.exp(2) + 2)
+    assert (chosen.shape, chosen.dtype) == ((2, 2), np.float32)
+    np.testing.assert_allclose(chosen, [[favoured, favoured], [other, other]], rtol=1e-7)
+
+
 def test_numerics_accumulate_in_f32_without_tf32_and_deterministically():
     settings = torch_reference.configure_numerics()
 
@@ -85,3 +102,33 @@ def test_the_cache_sits_beside_onnx_runtime_s_with_its_numerics(tmp_path, monkey
     assert manifest["outputs"] == ["logits"]
     logits = numpy_helper.to_array(onnx.load_tensor(str(out / "output_0.pb")))
     assert (logits.shape, logits.dtype) == ((4, 10), np.float32)
+
+
+def test_log_probabilities_are_cached_apart_from_the_outputs(tmp_path, monkeypatch):
+    model = tmp_path / "gpt2" / "model.onnx"
+    model.parent.mkdir()
+    model.write_bytes(b"an exported model")
+    windows = np.array([[0, 1, 2]], dtype=np.int64)
+    set_id = inputs.write_set(tmp_path / "set", [windows], {})
+    monkeypatch.setattr(reference, "REFERENCE", tmp_path / "reference")
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "get_device_name", lambda index: "test GPU")
+    monkeypatch.setattr(torch_reference, "model_path", lambda name: model)
+    monkeypatch.setattr(
+        torch_reference.models,
+        "exported",
+        lambda name: torch_reference.models.Export(Bigram(), (), ["input_ids"], ["logits"], []),
+    )
+    on_the_cpu = torch_reference.log_probs
+    monkeypatch.setattr(
+        torch_reference, "log_probs", lambda module, ids, _: on_the_cpu(module, ids, "cpu")
+    )
+
+    out = torch_reference.cache_log_probs("gpt2", tmp_path / "set")
+
+    sha = reference.model_sha256(model)
+    assert out == tmp_path / "reference" / sha / set_id / f"log-probs-torch-{torch.__version__}"
+    manifest = json.loads((out / reference.MANIFEST).read_text())
+    assert manifest["outputs"] == ["log_probs"]
+    chosen = numpy_helper.to_array(onnx.load_tensor(str(out / "output_0.pb")))
+    assert (chosen.shape, chosen.dtype) == ((1, 2), np.float32)

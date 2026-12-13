@@ -17,6 +17,7 @@ from . import (
     reference,
     render_tables,
     torch_reference,
+    wikitext,
 )
 
 #: Each image source: its directory, the set name's prefix, and how to get it.
@@ -55,6 +56,10 @@ def parse(argv: list[str]) -> argparse.Namespace:
         "imagenet-val", help="extract D25's validation images from the Hugging Face shards"
     )
     val.add_argument("--snapshot", default=str(paths.IMAGENET_1K), help="the downloaded shards")
+    text = commands.add_parser(
+        "wikitext", help="make GPT-2's perplexity set from WikiText-2's test split, in parts"
+    )
+    text.add_argument("--batch", type=int, default=4, help="the windows in each part")
     random = commands.add_parser("random", help="make a seeded random input set for a target model")
     random.add_argument("--model", required=True, choices=sorted(models.MODELS))
     random.add_argument("--batch", type=int, default=1)
@@ -72,8 +77,9 @@ def parse(argv: list[str]) -> argparse.Namespace:
     ort.add_argument(
         "--tool",
         default="ort",
-        choices=["ort", "torch"],
-        help="ONNX Runtime on the CPU, or PyTorch on the GPU running the exported module",
+        choices=["ort", "torch", "torch-log-probs"],
+        help="ONNX Runtime on the CPU, PyTorch on the GPU running the exported module, or "
+        "PyTorch's log-probability of each next token, for GPT-2's perplexity",
     )
     fuzz = commands.add_parser(
         "fuzz-reference",
@@ -173,6 +179,19 @@ def run_imagenet_val(args: argparse.Namespace) -> Path:
     return paths.IMAGENET_VAL
 
 
+def run_wikitext(args: argparse.Namespace) -> Path:
+    if not paths.WIKITEXT_2.is_file():
+        sys.exit(f"{paths.WIKITEXT_2} does not exist: run `cargo xtask fetch wikitext2`")
+    ids = wikitext.token_ids(wikitext.joined_text(paths.WIKITEXT_2))
+    rows = wikitext.windows(ids, wikitext.WINDOW)
+    out = paths.INPUTS / f"wikitext-2-test-window{wikitext.WINDOW}-batch{args.batch}"
+    try:
+        wikitext.write_parts(out, rows, args.batch)
+    except ValueError as error:
+        sys.exit(str(error))
+    return out
+
+
 def run_random(args: argparse.Namespace) -> Path:
     out = paths.INPUTS / f"{args.model}-batch{args.batch}-sequence{args.sequence}-seed{args.seed}"
     tensors = inputs.random_inputs(args.model, args.batch, args.sequence, args.seed)
@@ -197,6 +216,8 @@ def run_reference(args: argparse.Namespace) -> Path:
     def cache(part: Path) -> Path:
         if args.tool == "torch":
             return torch_reference.cache(args.model, part)
+        if args.tool == "torch-log-probs":
+            return torch_reference.cache_log_probs(args.model, part)
         return reference.cache(model, part)
 
     return [cache(part) for part in inputs.parts(inputs_dir)][-1]
@@ -253,6 +274,7 @@ COMMANDS = {
     "quantize": run_quantize,
     "images": run_images,
     "imagenet-val": run_imagenet_val,
+    "wikitext": run_wikitext,
     "random": run_random,
     "reference": run_reference,
     "fuzz-reference": run_fuzz_reference,

@@ -3168,3 +3168,35 @@ the old one.
   quantizes the non-products. ptxc strays 0.197 and 0.909, and 0.025 and
   0.112: D121's check passes.
 - **Supersedes:** D120's FP8 bullet.
+
+## D123. GPT-2's perplexity is scored on whole 1024-token windows
+
+- **Context:** M6's exit holds GPT-2's perplexity on WikiText-2's test
+  split within 0.5% of PyTorch's (#69). Perplexity needs each next token's
+  log-probability, and GPT-2's logits over its 50,257-token vocabulary for
+  the split's 287,644 tokens are 58 GB in f32, too large a reference to
+  cache.
+- **Options:**
+  - for the windows: Hugging Face's sliding window, which gives each token
+    up to 1024 tokens of context and runs the split twice over at a stride
+    of 512; or whole windows of GPT-2's context, each scored apart;
+  - for the reference: PyTorch's logits, or its log-probabilities.
+- **Choice:**
+  - `cargo xtask fetch wikitext2` downloads the raw test split from Hugging
+    Face's `Salesforce/wikitext` at a pinned revision. `ptxc-baselines
+    wikitext --batch 4` joins its rows by blank lines, as Hugging Face's
+    perplexity guide does, tokenizes them with GPT-2's tokenizer at the
+    model's pinned revision, and cuts the tokens into 280 windows of 1024,
+    dropping the last 924. The windows are written in parts of 4, each an
+    input set.
+  - `reference --tool torch-log-probs` runs the exported module on the GPU
+    one window at a time and caches the log-probability of each window's
+    every next token, 1,023 a window, as `log-probs-torch-<version>/`:
+    computed in f64 and rounded to f32, as ptxc's tensors have no f64.
+  - The perplexity is the exponential of the mean negative log-probability
+    over the 286,440 predictions.
+- **Reason:** whole windows are one shape, so ptxc compiles GPT-2 once, at
+  batch 4 and sequence 1024, and scores every token once. A window's
+  log-probabilities are 4 KB where its logits are 206 MB, and ptxc's side
+  computes the same from its own logits as each part runs. PyTorch scores
+  the split at 29.951 in f32 and 29.960 in f16.
