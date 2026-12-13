@@ -13,6 +13,7 @@ from . import (
     metaschedule,
     models,
     paths,
+    quantize,
     reference,
     render_tables,
     torch_reference,
@@ -35,6 +36,12 @@ def parse(argv: list[str]) -> argparse.Namespace:
     export = commands.add_parser("export", help="export a target model to data/models/<name>/")
     export.add_argument("--model", required=True, choices=sorted(models.MODELS))
     export.add_argument("--dtype", default="f32", choices=sorted(models.DTYPES))
+    quantized = commands.add_parser(
+        "quantize",
+        help="quantize an exported model to QDQ with ONNX Runtime, as data/models/<model>-<dtype>/",
+    )
+    quantized.add_argument("--model", required=True, choices=quantize.QUANTIZABLE)
+    quantized.add_argument("--dtype", required=True, choices=sorted(quantize.SCHEMES))
     images = commands.add_parser(
         "images", help="make an input set of preprocessed images for ResNet-50"
     )
@@ -102,6 +109,12 @@ def run_export(args: argparse.Namespace) -> Path:
     path = paths.model_path(models.dtype_suffixed(args.model, args.dtype))
     models.export(models.in_dtype(models.MODELS[args.model](), args.dtype), path)
     return path
+
+
+def run_quantize(args: argparse.Namespace) -> Path:
+    if not paths.model_path(args.model).exists():
+        sys.exit(f"export {args.model} first: `ptxc-baselines export --model {args.model}`")
+    return quantize.quantize(args.model, args.dtype)
 
 
 def select_images(source: str, directory: Path, count: int) -> list[str]:
@@ -178,7 +191,8 @@ def run_reference(args: argparse.Namespace) -> Path:
     """Caches the tool's outputs for each set in `args.inputs`, one per part
     of a set made in parts, and returns where the last were cached."""
     inputs_dir = Path(args.inputs) if Path(args.inputs).is_dir() else paths.INPUTS / args.inputs
-    model = paths.model_path(args.model) if models.target_of(args.model) else Path(args.model)
+    exported = models.target_of(args.model) or quantize.is_quantized(args.model)
+    model = paths.model_path(args.model) if exported else Path(args.model)
 
     def cache(part: Path) -> Path:
         if args.tool == "torch":
@@ -236,6 +250,7 @@ def run_render(args: argparse.Namespace) -> Path:
 
 COMMANDS = {
     "export": run_export,
+    "quantize": run_quantize,
     "images": run_images,
     "imagenet-val": run_imagenet_val,
     "random": run_random,

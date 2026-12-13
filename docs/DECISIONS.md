@@ -3095,3 +3095,28 @@ the old one.
   to honour it. On GPT-2 in f16 at a locked 2295 MHz the skip takes 2.382
   and 14.61 ms at batches 1 and 8 against 2.416 and 14.94 ms without it,
   1.4 and 2.2% faster, and it grows with the sequence.
+||||||| parent of c7a6a7c (Quantize the target models to QDQ with ONNX Runtime)
+
+## D120. Quantized models come from ONNX Runtime's static QDQ quantizer
+
+- **Context:** M6 compares ptxc's int8 and FP8 models with TensorRT's
+  explicit quantization on the same QDQ files (#68). Something must make
+  them, reproducibly, and calibrate them on data the accuracy checks never
+  read.
+- **Choice:** `ptxc-baselines quantize --model <m> --dtype <int8|fp8>`
+  runs ORT's `quantize_static` in the QDQ format on the f32 export, after
+  its preprocessing (without ORT's symbolic shape inference, which stops
+  at BERT's dynamic dimensions), and writes `data/models/<m>-<dtype>/`.
+  - int8: activations and weights `QInt8`, weights per output channel,
+    min-max calibration, ORT's default set of ops.
+  - FP8: E4M3 activations and weights per tensor, the distribution
+    calibration ORT requires for FP8, and only `Conv`, `MatMul` and `Gemm`
+    quantized: FP8 is a tensor-core type, and ORT's FP8 calibration has no
+    statistics for BERT's other ops.
+  - ResNet-50 calibrates on 64 evenly spaced ImageNetV2 images, none of
+    D25's validation images; BERT-base on 32 random sequences of seed 1,
+    no input set's; both in batches of 8.
+- **Reason:** ORT's quantizer is what the ONNX ecosystem uses, and its QDQ
+  files are what TensorRT's explicit quantization reads, so both compilers
+  see the same scales. ptxc compiles all four models (ResNet-50 int8 to 59
+  kernels, BERT-base int8 to 325).

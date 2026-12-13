@@ -225,6 +225,15 @@ uv run --project baselines ptxc-baselines reference --tool torch --model gpt2-f1
 cargo test --release -p ptxc-runtime --features gpu --test gpu -- --ignored models::
 ```
 
+The int8 and FP8 QDQ models are quantized from the f32 exports with ONNX
+Runtime's quantizer (D120), calibrated on ImageNetV2 images and random
+sequences no check reads:
+
+```
+uv run --project baselines ptxc-baselines quantize --model resnet50 --dtype int8   # data/models/resnet50-int8/
+uv run --project baselines ptxc-baselines quantize --model bert-base --dtype fp8   # data/models/bert-base-fp8/
+```
+
 `ptxc check-model` checks M4's accuracy bounds on the GPU (D89):
 
 - **ResNet-50:** top-1 on D25's 5,000 validation images, in parts of 100,
