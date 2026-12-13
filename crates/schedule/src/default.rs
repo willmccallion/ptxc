@@ -2,12 +2,15 @@
 //! product, or a convolution as an implicit GEMM, is tiled on tensor cores
 //! where the target has an `mma` for its types and on CUDA cores
 //! otherwise, an injective stage spreads over blocks of threads, a softmax
-//! sum gives each row a thread, and any other reduction gives each output element a thread if it reduces no
+//! sum is tiled on tensor cores as FlashAttention-2 tiles attention where
+//! its tiles divide it and gives each row a thread elsewhere, and any other
+//! reduction gives each output element a thread if it reduces no
 //! more values than a warp has, and each output row a block whose threads
 //! combine through shared memory if it reduces more. Each is a rule at
 //! its default point; the rules that apply are a workload's sketches.
 
 use crate::rule::{RuleError, ScheduleRule, Sketch};
+use crate::rules::flash::{self, FlashAttention};
 use crate::rules::products::{CudaCoreProduct, TensorCoreProduct};
 use crate::rules::softmax::is_softmax_sum;
 use crate::rules::warp_gemv::{self, WarpGemv};
@@ -17,10 +20,11 @@ use ptxc_target::Target;
 use std::sync::Arc;
 
 /// Every rule, in the order the defaults prefer them.
-const RULES: [&dyn ScheduleRule; 7] = [
+const RULES: [&dyn ScheduleRule; 8] = [
     &WarpGemv,
     &TensorCoreProduct,
     &CudaCoreProduct,
+    &FlashAttention,
     &THREAD_PER_ROW,
     &THREAD_PER_OUTPUT,
     &BLOCK_PER_ROW,
@@ -53,8 +57,9 @@ pub fn default_sketch(compute: &Arc<ComputeDef>, target: &Target) -> Sketch {
 }
 
 /// The rule `compute` takes with no tuning record: the first of the tiled
-/// rules that applies; a thread per row for a softmax sum; for any other
-/// reduction, a thread per output where
+/// rules that applies; for a softmax sum, FlashAttention-2's tiles on
+/// tensor cores where they divide it and a thread per row elsewhere; for
+/// any other reduction, a thread per output where
 /// it reduces no more values than a warp has (D73) and a block per row
 /// where it reduces more; and the elementwise rule for the rest.
 fn default_rule(compute: &ComputeDef, target: &Target) -> &'static dyn ScheduleRule {
@@ -64,6 +69,9 @@ fn default_rule(compute: &ComputeDef, target: &Target) -> &'static dyn ScheduleR
     let tiled = [&TensorCoreProduct as &dyn ScheduleRule, &CudaCoreProduct];
     if let Some(rule) = tiled.into_iter().find(|rule| rule.applies(compute, target)) {
         return rule;
+    }
+    if flash::is_default(compute, target) {
+        return &FlashAttention;
     }
     if is_softmax_sum(compute) {
         return &THREAD_PER_ROW;

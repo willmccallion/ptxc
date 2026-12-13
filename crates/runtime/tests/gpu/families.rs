@@ -36,3 +36,16 @@ fn every_family_matches_the_interpreter_on_the_gpu() {
         assert!(compared > 0, "{}: the interpreter rejected every case", family.name);
     }
 }
+
+#[test]
+fn half_precision_attention_on_tensor_cores_matches_the_interpreter_on_the_gpu() {
+    let (_, (graph, inputs)) = ptxc_testkit::softmax_sum::half_attention();
+    let mut tensorized = false;
+
+    let ran = run_lowered(graph, &inputs, |kernel, arguments| {
+        tensorized |= ptxc_loop::print_kernel(kernel).contains("reduce_rows");
+        match_interpreter(kernel, arguments, "half-precision attention")
+    });
+
+    assert!(ran.is_ok() && tensorized, "{ran:?}");
+}

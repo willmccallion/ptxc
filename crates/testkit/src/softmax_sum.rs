@@ -10,8 +10,12 @@
     reason = "test builders panic on cases they build wrong (D52)"
 )]
 
+use crate::families::cases::single_node;
 use ptxc_core::float::{Bf16, F16, Overflow};
 use ptxc_core::{DType, Dim, HostTensor, Idx, Shape, TensorData};
+use ptxc_graph::{
+    AttentionAttrs, AttentionLayout, AttentionMask, Causality, F32Attr, Graph, Op, Presence,
+};
 use ptxc_loop::{
     BinaryOp, ComputeBuilder, ComputeDef, ComputeName, LoopId, Open, Primitive, ReduceOp, Scalar,
     Schedule, SplitFactor, TensorExpr, TensorName, TensorParamId, ThreadAxis, VarName,
@@ -243,4 +247,41 @@ pub fn tensorize(nest: &FlashNest) -> Primitive {
 /// Q, K and V each staged at the key steps.
 pub const fn at_key_steps(nest: &FlashNest) -> [LoopId; 3] {
     [nest.key_steps; 3]
+}
+
+/// `dims` of f16, each element in `[-1, 1)` from its position and `salt`,
+/// as halves hold exactly.
+fn halves(dims: &[u64], salt: u64) -> HostTensor {
+    let count: u64 = dims.iter().product();
+    let element = |at: u64| {
+        let steps = u16::try_from((at * 37 + salt * 11) % 64).unwrap();
+        F16::from_f32(f32::from(steps) / 32.0 - 1.0)
+    };
+    HostTensor::new(shape(dims), TensorData::F16((0..count).map(element).collect())).unwrap()
+}
+
+/// BERT's attention in miniature: a graph of one f16 `Attention` over
+/// `[batch, heads, sequence, size]` with an additive mask hiding every
+/// 13th key of each batch, its inputs, and those extents.
+pub fn half_attention() -> ([u64; 4], (Graph, Vec<HostTensor>)) {
+    let attrs = AttentionAttrs {
+        layout: AttentionLayout::Heads,
+        mask: AttentionMask::Additive,
+        causality: Causality::Full,
+        past: Presence::Absent,
+        present: Presence::Absent,
+        nonpad_lengths: Presence::Absent,
+        qk_output: None,
+        scale: F32Attr::new(0.125),
+        softcap: None,
+        softmax_precision: DType::F32,
+    };
+    let extents = [2, 2, 64, 64];
+    let [batch, _, sequence, _] = extents;
+    let hidden = |at: u64| F16::from_f32(if at.is_multiple_of(13) { -10_000.0 } else { 0.0 });
+    let mask = TensorData::F16((0..batch * sequence).map(hidden).collect());
+    let mask = HostTensor::new(shape(&[batch, 1, 1, sequence]), mask).unwrap();
+    let mut inputs: Vec<HostTensor> = (0..3).map(|salt| halves(&extents, salt)).collect();
+    inputs.push(mask);
+    (extents, (single_node(Op::Attention(attrs), &inputs), inputs))
 }

@@ -8,6 +8,8 @@ use ptxc_core::ElementCount;
 use ptxc_testkit::compare::Tolerance;
 use ptxc_testkit::families::attention::attention_cases;
 use ptxc_testkit::families::cases::single_node;
+use ptxc_testkit::lowered::run_lowered;
+use ptxc_testkit::softmax_sum::half_attention;
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(crate::cases(1024)))]
@@ -20,4 +22,20 @@ proptest! {
         let tolerance = |dtype| Tolerance::for_dtype(dtype).for_reduction(length);
         check_within(graph, &inputs, tolerance).map_err(TestCaseError::fail)?;
     }
+}
+
+#[test]
+fn attention_whose_tiles_divide_it_runs_on_tensor_cores_and_agrees_with_the_reference() {
+    let ([_, _, sequence, size], (graph, inputs)) = half_attention();
+    let mut tensorized = false;
+
+    let lowered = run_lowered(graph.clone(), &inputs, |kernel, arguments| {
+        tensorized |= ptxc_loop::print_kernel(kernel).contains("reduce_rows");
+        ptxc_loop::run(kernel, arguments)
+    });
+
+    assert!(lowered.is_ok() && tensorized, "{lowered:?}");
+    let length = ElementCount::new(sequence * size);
+    let tolerance = |dtype| Tolerance::for_dtype(dtype).for_reduction(length);
+    check_within(graph, &inputs, tolerance).unwrap();
 }
