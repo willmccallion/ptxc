@@ -2802,3 +2802,32 @@ the old one.
   depends on `ptxc-autotune` for it.
 - **Reason:** the same cases, the same harness, and one file per run that
   `render` can refuse if dirty, as it refuses the others.
+
+## D110. Attention is matched as a declarative rewrite of the exported chain
+
+- **Context:** BERT's and GPT-2's exports write attention as plain ops:
+  `MatMul(Q, Kᵀ)`, a `Mul` by a constant, an optional `Add` of a mask, a
+  `Softmax` over the keys and a `MatMul` with V (#288). Fusing it needs it
+  whole, as one `Attention` node.
+- **Options:**
+  - a hand-written matcher walking up from each `Softmax`, as ONNX
+    Runtime's attention fusion does;
+  - rewrite rules as data, a pattern of the chain and a template building
+    the node, as the algebraic and QDQ rules are (D83, D84).
+- **Choice:** the rules. `masked-attention` and `attention` match the
+  chain with and without the mask and build `Attention` in the heads
+  layout: K is `Kᵀ` transposed back, which simplification merges into the
+  transpose that split K's heads, and the scale is the `Mul`'s constant,
+  which must hold one float element. The softmax must run over the last
+  axis and each intermediate be read by the chain alone, so nothing is
+  computed twice; the fused op's type rule checks the shapes. The engine
+  now skips a replacement whose type differs from the value it replaces,
+  rather than failing the pass.
+  `FuseAttention` stays out of the standard pipeline until `Attention`
+  lowers as one stage (#289): on BERT-base its four unfused stages (D48)
+  take 358 kernels where the unfused chain, its scaling and mask fused
+  into the products' epilogues, takes 334. Fused, BERT-base still matches
+  PyTorch on its 256 sequences in f32 and f16.
+- **Reason:** the chain is a fixed tree of single-output ops, which the
+  pattern language matches as it is, and a rule refused at any check
+  leaves the graph as it was.

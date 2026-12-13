@@ -4,7 +4,7 @@ use super::pattern::{Bindings, Capture, Pattern};
 use super::template::{Template, dequantized_params};
 use ptxc_core::float::{Bf16, F16};
 use ptxc_core::{Affine, DType, Granularity, QuantParams, Scale, TensorData, ZeroPoint};
-use ptxc_graph::{F32Attr, Graph, Op, Orientation, Use, ValueDef, ValueId};
+use ptxc_graph::{F32Attr, Graph, Op, Orientation, SoftmaxKind, Use, ValueDef, ValueId};
 
 /// A rewrite: where `lhs` matches and `guard` holds, the matched value's
 /// readers read `rhs` instead.
@@ -59,6 +59,8 @@ pub(crate) enum Guard {
         /// The weights' dequantization.
         weights: Capture,
     },
+    /// The value is a `Softmax` over its last axis.
+    LastAxisSoftmax(Capture),
     /// Every guard holds.
     All(Vec<Self>),
 }
@@ -114,6 +116,9 @@ impl Guard {
                     _ => false,
                 }
             }
+            Self::LastAxisSoftmax(capture) => {
+                value(capture).is_some_and(|softmax| is_last_axis_softmax(graph, softmax))
+            }
             Self::All(guards) => guards.iter().all(|guard| guard.holds(graph, bindings)),
         }
     }
@@ -154,6 +159,14 @@ fn is_identity_transpose(graph: &Graph, value: ValueId) -> bool {
         }
         _ => false,
     })
+}
+
+/// Whether `value` is the output of a `Softmax` over its last axis.
+fn is_last_axis_softmax(graph: &Graph, value: ValueId) -> bool {
+    let Some(node) = graph.producer(value).and_then(|node| graph.node(node)) else { return false };
+    let Op::Softmax(attrs) = node.op() else { return false };
+    let rank = graph.value(value).ty().shape().dims().len();
+    attrs.kind == SoftmaxKind::Softmax && attrs.axis.index() + 1 == rank
 }
 
 /// Whether `value` is the output of a `Gemm` reading its operands in

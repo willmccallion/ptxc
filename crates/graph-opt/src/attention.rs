@@ -1,6 +1,28 @@
 //! Matches attention subgraphs and replaces them with the fused attention op.
 
-use ptxc_graph::{F32Attr, Graph, ValueId};
+use ptxc_core::{DType, TensorData};
+use ptxc_graph::{
+    AttentionAttrs, AttentionLayout, AttentionMask, Causality, F32Attr, Graph, Presence, ValueDef,
+    ValueId,
+};
+
+/// The fused op a matched chain becomes: heads laid out `(batch, heads,
+/// sequence, head size)`, no cache or extra outputs, and the softmax in
+/// f32, as ptxc computes every softmax (D43).
+pub(crate) const fn fused_attention(scale: F32Attr, mask: AttentionMask) -> AttentionAttrs {
+    AttentionAttrs {
+        layout: AttentionLayout::Heads,
+        mask,
+        causality: Causality::Full,
+        past: Presence::Absent,
+        present: Presence::Absent,
+        nonpad_lengths: Presence::Absent,
+        qk_output: None,
+        scale,
+        softcap: None,
+        softmax_precision: DType::F32,
+    }
+}
 
 /// The factor a `Mul` scales attention's scores by: the value of `factor`
 /// if it is a constant holding one float element (f32, f16 or bf16), of any
@@ -10,8 +32,22 @@ use ptxc_graph::{F32Attr, Graph, ValueId};
 /// BERT's export scales `Q * K^T` by `1/√64` this way, and the fused op
 /// takes the factor as its `scale`.
 pub(crate) fn score_scale(graph: &Graph, factor: ValueId) -> Option<F32Attr> {
-    let _ = (graph, factor);
-    todo!("exercise: #288")
+    let ValueDef::Constant(constant) = graph.value(factor).def() else { return None };
+    let value = match graph.constant(constant).data() {
+        TensorData::F32(values) => only(values)?,
+        TensorData::F16(values) => only(values)?.to_f32(),
+        TensorData::Bf16(values) => only(values)?.to_f32(),
+        _ => return None,
+    };
+    Some(F32Attr::new(value))
+}
+
+/// The one element of `values`, if it has exactly one.
+const fn only<T: Copy>(values: &[T]) -> Option<T> {
+    match values {
+        [value] => Some(*value),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
