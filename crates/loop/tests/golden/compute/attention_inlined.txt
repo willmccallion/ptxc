@@ -1,0 +1,7 @@
+compute double_attention(%q: f32[3, 2], %k: f32[4, 2], %x: f32[4, 5]) {
+  %row = spatial 3
+  %e = spatial 5
+  %key = reduce 4
+  %d = reduce 2
+  %y: f32[3, 5] = softmax_sum[%key](mul(0.5:f32, sum[%d](mul(%q[%row, %d], %k[%key, %d]))), mul(2.0:f32, %x[%key, %e]))
+}

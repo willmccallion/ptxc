@@ -83,6 +83,21 @@ pub enum TensorExpr {
         /// The value compared.
         body: Box<Self>,
     },
+    /// `value` weighted by the softmax of `logit` along `axis`, summed:
+    /// `sum over k of exp(logit_k - m) * value_k / sum over k of
+    /// exp(logit_k - m)`, `m` the largest logit, in f32. Attention's output
+    /// is one, its logit a scaled product of query and key and its value an
+    /// element of V, computed in one pass as FlashAttention-2's online
+    /// softmax does.
+    SoftmaxSum {
+        /// The axis the softmax runs along, attention's keys.
+        axis: IterVarId,
+        /// The f32 score of each position along `axis`, which may hold one
+        /// `Reduce` over other axes: the product of query and key.
+        logit: Box<Self>,
+        /// The f32 value each position contributes.
+        value: Box<Self>,
+    },
 }
 
 impl TensorExpr {
@@ -100,13 +115,15 @@ impl TensorExpr {
             Self::Binary(_, lhs, rhs) => vec![lhs, rhs],
             Self::Select { condition, then, otherwise } => vec![condition, then, otherwise],
             Self::Reduce { body, .. } | Self::ArgReduce { body, .. } => vec![body],
+            Self::SoftmaxSum { logit, value, .. } => vec![logit, value],
         }
     }
 
-    /// The one reduction node in `self`, if it holds one (D40).
+    /// The one reduction node in `self`, if it holds one (D40): a softmax
+    /// sum, not the product in its logit (D111).
     pub fn reduction(&self) -> Option<&Self> {
         match self {
-            Self::Reduce { .. } | Self::ArgReduce { .. } => Some(self),
+            Self::Reduce { .. } | Self::ArgReduce { .. } | Self::SoftmaxSum { .. } => Some(self),
             Self::Load { .. } | Self::Const(_) | Self::Index { .. } => None,
             Self::Unary(_, value) | Self::Cast { value, .. } => value.reduction(),
             Self::Binary(_, lhs, rhs) => lhs.reduction().or_else(|| rhs.reduction()),

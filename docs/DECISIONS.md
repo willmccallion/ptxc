@@ -2831,3 +2831,34 @@ the old one.
 - **Reason:** the chain is a fixed tree of single-output ops, which the
   pattern language matches as it is, and a rule refused at any check
   leaves the graph as it was.
+
+## D111. Attention's output is one reduction, a softmax sum
+
+- **Context:** fusing attention (#289) means computing
+  `Y = softmax(Q Kᵀ) V` without storing the scores, as FlashAttention-2
+  does: one pass over the keys keeping each row's running maximum `m`, its
+  running sum `l` of `exp(score - m)` and its running output, each scaled
+  by `exp(m_old - m_new)` when the maximum grows. D40 allows one plain
+  reduction per definition, and this is neither a plain reduction nor one
+  alone: each score is itself a sum over the head size.
+- **Options:**
+  - keep the stages of D48 and place them in one kernel with
+    `compute_at`, which the loop IR does not have, and which still
+    computes the softmax in two passes;
+  - a general reduction over a tuple of accumulators with a user-defined
+    combine, as TVM's `comm_reducer` is, which every schedule rule and
+    lowering would then have to understand;
+  - one new reduction, the softmax-weighted sum.
+- **Choice:** the softmax sum. `TensorExpr::SoftmaxSum { axis, logit,
+  value }` is `sum over k of exp(logit_k - m) * value_k / sum over k of
+  exp(logit_k - m)`, `m` the largest logit, in f32. It is the
+  definition's one reduction (D40 otherwise holds). Its logit may hold
+  one `Reduce` over other axes, the product of query and key, whose body
+  reads the softmax's axis; its value holds none. It prints as
+  `softmax_sum[%key](logit, value)`. `rfactor` does not split it, and
+  validation refuses it until lowering builds it.
+- **Reason:** the node says what attention computes, not how, so the
+  online recurrence is lowering's choice and the tiling is a schedule
+  rule's (#290), as for every other reduction. One fixed form keeps the
+  rest of the loop IR's reductions as they are: a generic tuple reducer
+  would buy nothing until a second op needs one.

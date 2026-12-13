@@ -23,6 +23,7 @@ mod schedule_rules;
 mod schedule_support;
 mod simplify_properties;
 mod simplify_rules;
+mod softmax_sum;
 mod swizzle;
 mod tensorize;
 mod tensorize_errors;

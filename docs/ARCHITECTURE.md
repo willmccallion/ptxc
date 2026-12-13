@@ -300,6 +300,7 @@ pub enum TensorExpr {
     Select { condition: Box<TensorExpr>, then: Box<TensorExpr>, otherwise: Box<TensorExpr> },
     Reduce { op: ReduceOp, axes: Vec<IterVarId>, body: Box<TensorExpr> },          // Sum, Prod, Max, Min
     ArgReduce { kind: ArgKind, tie: TieBreak, axis: IterVarId, body: Box<TensorExpr> },
+    SoftmaxSum { axis: IterVarId, logit: Box<TensorExpr>, value: Box<TensorExpr> }, // attention's output (D111)
 }
 ```
 
@@ -313,7 +314,8 @@ from an index tensor, so index arithmetic never reads data directly; the
 other direction, an index read as data, is `TensorExpr::Index`, which masks
 running sums and triangles. An arg-reduction over an empty axis gives 0.
 A definition is one stage: at most one reduction, and then exactly one
-output; every load not indexed through a gather stays within its tensor over
+output; a softmax sum's logit may hold one more, the product of query and
+key (D111); every load not indexed through a gather stays within its tensor over
 the iteration domain (D40), unless it is padded: a window's read of a
 convolution's or pool's input gives its padding where it leaves the input,
 as Halide's `constant_exterior` does (D71).

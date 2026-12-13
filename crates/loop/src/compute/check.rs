@@ -1,6 +1,7 @@
 //! Type-checks a compute definition's outputs: element types, loads, index
-//! variables, the scope of the one reduction axis set, and that every load
-//! stays within its tensor over the iteration domain.
+//! variables, the scope of the one reduction axis set (and of the product in
+//! a softmax sum's logit), and that every load stays within its tensor over
+//! the iteration domain.
 
 use super::compute_def::{IndexVar, TensorParam};
 use super::error::ComputeError;
@@ -11,6 +12,16 @@ use super::types;
 use crate::expr::{ExprArena, ExprId, Interval, VarId, VarRanges};
 use ptxc_core::{Axis, DType, Dim, IndexVec, Rank};
 use std::collections::HashSet;
+use std::mem;
+
+/// Where a reduction being checked sits.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Nesting {
+    /// Outside every other reduction: the definition's one (D40).
+    Outermost,
+    /// In a softmax sum's logit, which may hold one product (D111).
+    InLogit,
+}
 
 /// Checks outputs one by one, remembering which reduction axes are taken.
 pub(super) struct Checker<'a> {
@@ -22,6 +33,8 @@ pub(super) struct Checker<'a> {
     /// The definition's reduction and its element type, once checked: an
     /// output may read it again, as the same expression.
     reduction: Option<(TensorExpr, DType)>,
+    /// Where a reduction met next would sit.
+    nesting: Nesting,
     ranges: VarRanges,
 }
 
@@ -43,7 +56,16 @@ impl<'a> Checker<'a> {
                 ranges.insert(var, range);
             }
         }
-        Self { exprs, vars, iter_vars, inputs, reduced: HashSet::new(), reduction: None, ranges }
+        Self {
+            exprs,
+            vars,
+            iter_vars,
+            inputs,
+            reduced: HashSet::new(),
+            reduction: None,
+            nesting: Nesting::Outermost,
+            ranges,
+        }
     }
 
     /// Whether the outputs read a reduction.
@@ -103,7 +125,8 @@ impl<'a> Checker<'a> {
                 if let Some(dtype) = self.repeated(expr) {
                     return Ok(dtype);
                 }
-                let inner = self.bind_axes(axes, scope)?;
+                let nesting = mem::replace(&mut self.nesting, Nesting::Outermost);
+                let inner = self.bind_axes(axes, scope, nesting)?;
                 let dtype = types::reduce(*op, self.dtype(body, &inner)?)?;
                 Ok(self.remember(expr, dtype))
             }
@@ -111,14 +134,43 @@ impl<'a> Checker<'a> {
                 if let Some(dtype) = self.repeated(expr) {
                     return Ok(dtype);
                 }
-                let inner = self.bind_axes(&[*axis], scope)?;
+                let inner = self.bind_axes(&[*axis], scope, Nesting::Outermost)?;
                 let dtype = self.dtype(body, &inner)?;
                 if !types::arg_comparable(dtype) {
                     return Err(ComputeError::UnsupportedDType { op: kind.name(), dtype });
                 }
                 Ok(self.remember(expr, DType::I64))
             }
+            TensorExpr::SoftmaxSum { axis, logit, value } => {
+                if let Some(dtype) = self.repeated(expr) {
+                    return Ok(dtype);
+                }
+                self.softmax_sum(*axis, (logit, value), scope)?;
+                Ok(self.remember(expr, DType::F32))
+            }
         }
+    }
+
+    /// Checks a softmax sum over `axis`: an f32 logit, which may hold one
+    /// reduction, and an f32 value, which holds none (D111).
+    fn softmax_sum(
+        &mut self,
+        axis: IterVarId,
+        (logit, value): (&TensorExpr, &TensorExpr),
+        scope: &[IterVarId],
+    ) -> Result<(), ComputeError> {
+        let inner = self.bind_axes(&[axis], scope, Nesting::Outermost)?;
+        self.nesting = Nesting::InLogit;
+        let logit = self.dtype(logit, &inner);
+        self.nesting = Nesting::Outermost;
+        // The logit's product is its own: the value may not read it again.
+        self.reduction = None;
+        for dtype in [logit?, self.dtype(value, &inner)?] {
+            if dtype != DType::F32 {
+                return Err(ComputeError::UnsupportedDType { op: "softmax_sum", dtype });
+            }
+        }
+        Ok(())
     }
 
     /// The element type of a load of `tensor` at `index`, `padding` outside
@@ -161,16 +213,18 @@ impl<'a> Checker<'a> {
     }
 
     /// `scope` with `axes` added, after checking this is the definition's
-    /// only reduction and each axis is a reduction axis, listed once.
+    /// only reduction, or the product in its logit, and each axis is a
+    /// reduction axis, listed once.
     fn bind_axes(
         &mut self,
         axes: &[IterVarId],
         scope: &[IterVarId],
+        nesting: Nesting,
     ) -> Result<Vec<IterVarId>, ComputeError> {
         if axes.is_empty() {
             return Err(ComputeError::EmptyReduce);
         }
-        if self.has_reduction() {
+        if nesting == Nesting::Outermost && self.has_reduction() {
             return Err(ComputeError::MultipleReductions);
         }
         for &axis in axes {
