@@ -1,6 +1,7 @@
 //! `ValueExpr`: typed scalar computations on data, kept apart from index expressions.
 
 use super::buffer::{Buffer, BufferId};
+use super::fragment::FragmentTile;
 use crate::compute::{BinaryOp, Scalar, UnaryOp};
 use crate::expr::ExprId;
 use ptxc_core::float::Overflow;
@@ -53,6 +54,11 @@ pub enum ValueExpr {
         /// The value converted.
         value: Box<Self>,
     },
+    /// The element of `tile` beside the one the innermost `FragmentEach`
+    /// or `FragmentUpdate` is at: at its row, and at its column where the
+    /// tile has more than one. Code generation requires the lane holding
+    /// that element to hold this one too.
+    Aligned(FragmentTile),
     /// `then` where `condition` holds, `otherwise` elsewhere; both are
     /// evaluated.
     Select {
@@ -69,7 +75,9 @@ impl ValueExpr {
     /// The element type, for a well-typed expression over `buffers`.
     pub fn dtype(&self, buffers: &IndexVec<BufferId, Buffer>) -> DType {
         match self {
-            Self::Load { buffer, .. } | Self::Element(buffer) => buffers[*buffer].dtype,
+            Self::Load { buffer, .. }
+            | Self::Element(buffer)
+            | Self::Aligned(FragmentTile { buffer, .. }) => buffers[*buffer].dtype,
             Self::Const(scalar) => scalar.dtype(),
             Self::Index { dtype, .. } | Self::Cast { to: dtype, .. } => *dtype,
             Self::Unary(UnaryOp::Not | UnaryOp::IsNaN | UnaryOp::IsInf(_), _) => DType::Bool,
@@ -90,7 +98,7 @@ impl ValueExpr {
     pub fn loads(&self) -> Vec<(BufferId, ExprId)> {
         match self {
             Self::Load { buffer, index } => vec![(*buffer, *index)],
-            Self::Const(_) | Self::Index { .. } | Self::Element(_) => Vec::new(),
+            Self::Const(_) | Self::Index { .. } | Self::Element(_) | Self::Aligned(_) => Vec::new(),
             Self::Unary(_, value) | Self::Cast { value, .. } => value.loads(),
             Self::Binary(_, lhs, rhs) => {
                 [lhs, rhs].iter().flat_map(|operand| operand.loads()).collect()
@@ -105,7 +113,9 @@ impl ValueExpr {
     /// Whether the expression loads from `buffer` anywhere in it.
     pub fn reads(&self, buffer: BufferId) -> bool {
         match self {
-            Self::Load { buffer: read, .. } | Self::Element(read) => *read == buffer,
+            Self::Load { buffer: read, .. }
+            | Self::Element(read)
+            | Self::Aligned(FragmentTile { buffer: read, .. }) => *read == buffer,
             Self::Const(_) | Self::Index { .. } => false,
             Self::Unary(_, value) | Self::Cast { value, .. } => value.reads(buffer),
             Self::Binary(_, lhs, rhs) => lhs.reads(buffer) || rhs.reads(buffer),

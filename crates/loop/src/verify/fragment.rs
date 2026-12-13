@@ -113,7 +113,7 @@ impl Scope<'_> {
 
     /// The shape of `fragment`'s tiles, of a fragment allocated here, the
     /// tile one of those it holds.
-    fn fragment(&self, fragment: FragmentTile) -> Result<FragmentShape, VerifyError> {
+    pub(super) fn fragment(&self, fragment: FragmentTile) -> Result<FragmentShape, VerifyError> {
         let found = &self.kernel.buffers()[fragment.buffer];
         let MemScope::Fragment(shape) = found.scope else {
             return Err(VerifyError::NotFragment(found.name.clone()));
@@ -133,7 +133,7 @@ impl Scope<'_> {
     }
 
     /// The element type of `fragment`'s buffer.
-    fn dtype(&self, fragment: FragmentTile) -> DType {
+    pub(super) fn dtype(&self, fragment: FragmentTile) -> DType {
         self.kernel.buffers()[fragment.buffer].dtype
     }
 

@@ -6,10 +6,11 @@ use super::memory::Memory;
 use super::ops;
 use super::race::{GlobalWriters, PhaseLog};
 use super::value::{Value, wrap};
-use super::warp::warp_of;
+use super::warp::{AtElement, warp_of};
 use crate::expr::{ExprId, VarId};
 use crate::schedule::ThreadAxis;
 use crate::stmt::{BufferId, Condition, KernelVar, LoweredKernel, MemScope, Stmt, ValueExpr};
+use ptxc_core::Dim;
 use std::collections::{BTreeSet, HashMap};
 
 /// One thread's variables and local buffers.
@@ -34,9 +35,9 @@ pub(super) struct Block<'g, 'k> {
     shared: HashMap<BufferId, Memory>,
     /// Each warp's fragments, by warp and buffer.
     fragments: HashMap<(usize, BufferId), Memory>,
-    /// The element each enclosing `FragmentEach` is at: its fragment and
-    /// position, innermost last.
-    pub(super) elements: Vec<(BufferId, i64)>,
+    /// The element each enclosing `FragmentEach` or `FragmentUpdate` is at,
+    /// innermost last.
+    pub(super) elements: Vec<AtElement>,
     /// The copies the threads have started and not landed.
     pub(super) copies: InFlight,
     pub(super) phase: PhaseLog,
@@ -129,17 +130,7 @@ impl Block<'_, '_> {
     pub(super) fn exec(&mut self, stmt: &Stmt, active: &[usize]) -> Result<(), RunError> {
         match stmt {
             Stmt::Seq(stmts) => stmts.iter().try_for_each(|stmt| self.exec(stmt, active)),
-            Stmt::For { var, extent, body, .. } => {
-                for value in 0..extent.get() {
-                    for &thread in active {
-                        let _previous = self.threads[thread]
-                            .vars
-                            .insert(*var, i64::try_from(value).unwrap_or(i64::MAX));
-                    }
-                    self.exec(body, active)?;
-                }
-                Ok(())
-            }
+            Stmt::For { var, extent, body, .. } => self.run_loop(*var, *extent, body, active),
             Stmt::If { condition, then, otherwise } => {
                 let (taken, failed) = self.split_on(*condition, active)?;
                 self.exec(then, &taken)?;
@@ -181,7 +172,32 @@ impl Block<'_, '_> {
             Stmt::FragmentEach { fragment, row, column, body } => {
                 self.each_element(*fragment, [*row, *column], body, active)
             }
+            Stmt::FragmentReduceRows { op, source, rows } => {
+                self.reduce_rows(*op, [*source, *rows], active)
+            }
+            Stmt::FragmentUpdate { fragment, row, column, value } => {
+                self.update(*fragment, [*row, *column], value, active)
+            }
+            Stmt::FragmentPack { source, target } => self.pack([*source, *target], active),
         }
+    }
+
+    /// `body` once for each value of `var` from 0 to `extent - 1`.
+    fn run_loop(
+        &mut self,
+        var: VarId,
+        extent: Dim,
+        body: &Stmt,
+        active: &[usize],
+    ) -> Result<(), RunError> {
+        for value in 0..extent.get() {
+            for &thread in active {
+                let _previous =
+                    self.threads[thread].vars.insert(var, i64::try_from(value).unwrap_or(i64::MAX));
+            }
+            self.exec(body, active)?;
+        }
+        Ok(())
     }
 
     /// Binds `var`, in each active thread, to the integer at `index` of
@@ -324,7 +340,7 @@ impl Block<'_, '_> {
     }
 
     /// `value` for one thread, each operation rounded to its type.
-    fn value(&mut self, value: &ValueExpr, thread: usize) -> Result<Value, RunError> {
+    pub(super) fn value(&mut self, value: &ValueExpr, thread: usize) -> Result<Value, RunError> {
         let buffers = self.grid.kernel.buffers();
         Ok(match value {
             ValueExpr::Load { buffer, index } => {
@@ -333,6 +349,7 @@ impl Block<'_, '_> {
             }
             ValueExpr::Const(scalar) => Value::of_scalar(*scalar),
             ValueExpr::Element(fragment) => self.element(*fragment, thread)?,
+            ValueExpr::Aligned(tile) => self.aligned(*tile, thread)?,
             ValueExpr::Index { index, dtype } => {
                 wrap(i128::from(self.index(*index, thread)?), *dtype)
             }

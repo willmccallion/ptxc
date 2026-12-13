@@ -130,17 +130,9 @@ impl KernelPrinter<'_> {
                 let _infallible = writeln!(out, "{pad}alloc {typed} {scope} {{");
                 self.close(out, body, depth);
             }
-            Stmt::Let { var, value, body } => {
-                let _infallible = write!(out, "{pad}let %{} = ", self.name(*var));
-                self.index(out, *value);
-                out.push_str(" {\n");
-                self.close(out, body, depth);
-            }
+            Stmt::Let { var, value, body } => self.binding(out, (*var, None, *value), body, depth),
             Stmt::LoadIndex { var, buffer, index, body } => {
-                let _infallible = write!(out, "{pad}let %{} = ", self.name(*var));
-                self.access(out, *buffer, *index);
-                out.push_str(" {\n");
-                self.close(out, body, depth);
+                self.binding(out, (*var, Some(*buffer), *index), body, depth);
             }
             Stmt::Store { buffer, index, value } => self.store(out, &pad, (*buffer, *index), value),
             Stmt::Barrier => {
@@ -170,7 +162,33 @@ impl KernelPrinter<'_> {
             Stmt::FragmentEach { fragment, row, column, body } => {
                 self.each(out, depth, (*fragment, [*row, *column]), body);
             }
+            Stmt::FragmentReduceRows { op, source, rows } => {
+                self.reduce_rows(out, &pad, *op, [*source, *rows]);
+            }
+            Stmt::FragmentUpdate { fragment, row, column, value } => {
+                self.update(out, &pad, (*fragment, [*row, *column]), value);
+            }
+            Stmt::FragmentPack { source, target } => self.pack(out, &pad, [*source, *target]),
         }
+    }
+
+    /// `let %var = index { body }`, or `let %var = %buffer[index] { body }`
+    /// for an index loaded from `buffer`.
+    fn binding(
+        &self,
+        out: &mut String,
+        (var, buffer, index): (VarId, Option<BufferId>, ExprId),
+        body: &Stmt,
+        depth: usize,
+    ) {
+        let pad = "  ".repeat(depth);
+        let _infallible = write!(out, "{pad}let %{} = ", self.name(var));
+        match buffer {
+            Some(buffer) => self.access(out, buffer, index),
+            None => self.index(out, index),
+        }
+        out.push_str(" {\n");
+        self.close(out, body, depth);
     }
 
     /// Where `buffer` lives, with a shared buffer's swizzle and a
@@ -220,12 +238,17 @@ impl KernelPrinter<'_> {
         let _infallible = writeln!(out, "{}}}", "  ".repeat(depth));
     }
 
-    fn value(&self, out: &mut String, value: &ValueExpr) {
+    pub(super) fn value(&self, out: &mut String, value: &ValueExpr) {
         match value {
             ValueExpr::Load { buffer, index } => self.access(out, *buffer, *index),
             ValueExpr::Element(fragment) => {
                 let _infallible =
                     write!(out, "element(%{})", self.kernel.buffers()[*fragment].name);
+            }
+            ValueExpr::Aligned(tile) => {
+                out.push_str("aligned(");
+                self.access(out, tile.buffer, tile.tile);
+                out.push(')');
             }
             ValueExpr::Const(scalar) => {
                 let _infallible = write!(out, "{scalar}");

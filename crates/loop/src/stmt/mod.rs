@@ -13,7 +13,7 @@ pub use swizzle::{Fold, Swizzle};
 pub use value_expr::ValueExpr;
 pub(crate) use value_expr::is_predicate;
 
-use crate::compute::Scalar;
+use crate::compute::{ReduceOp, Scalar};
 use crate::expr::{ExprId, VarId};
 use ptxc_core::Dim;
 use ptxc_target::MmaInstruction;
@@ -183,6 +183,49 @@ pub enum Stmt {
         /// The `m × n` accumulator, read and written.
         accumulator: FragmentTile,
     },
+    /// Combines each row of `source`'s tile into that row of `rows`, a
+    /// one-column fragment of as many rows: `rows[r] = op(rows[r], op over
+    /// every column c of source[r, c])`, as FlashAttention-2 takes each
+    /// row's maximum and sum of its scores; the whole warp executes it at
+    /// once. The interpreter sums exactly and rounds once; the lanes
+    /// combine their parts their own way, so the two agree exactly where
+    /// the sum is exact in any order, as `Mma`'s do (D114).
+    FragmentReduceRows {
+        /// How the elements combine.
+        op: ReduceOp,
+        /// The tile reduced.
+        source: FragmentTile,
+        /// Each row's running result, read and written.
+        rows: FragmentTile,
+    },
+    /// Sets each element of `fragment`'s tile to `value`, which reads the
+    /// element as `ValueExpr::Element(fragment.buffer)`, its place as `row`
+    /// and `column`, and the elements beside it in other fragments as
+    /// `ValueExpr::Aligned`, as FlashAttention-2 exponentiates its scores
+    /// and rescales its accumulators in registers; the whole warp executes
+    /// it at once.
+    FragmentUpdate {
+        /// The fragment's tile, read and written.
+        fragment: FragmentTile,
+        /// The element's row.
+        row: VarId,
+        /// The element's column.
+        column: VarId,
+        /// Each element's new value.
+        value: ValueExpr,
+    },
+    /// Sets `target`'s `m × k` tile from `source`'s `m × n` tiles side by
+    /// side, from `source.tile` on: `target[r, c] = source[tile + c / n][r,
+    /// c % n]`, converted to `target`'s type, as FlashAttention-2 hands its
+    /// probabilities from one `mma`'s accumulator to the next one's
+    /// multiplicand without leaving registers; the whole warp executes it
+    /// at once.
+    FragmentPack {
+        /// The first of the tiles packed.
+        source: FragmentTile,
+        /// The tile set.
+        target: FragmentTile,
+    },
     /// Runs `body` once for each element of `fragment`'s tile, with `row`
     /// and `column` its position and `ValueExpr::Element` its value. The
     /// warp's lanes share the elements as code generation chooses, so each
@@ -237,6 +280,9 @@ impl Stmt {
             | Self::Barrier
             | Self::FragmentFill { .. }
             | Self::FragmentLoad { .. }
+            | Self::FragmentReduceRows { .. }
+            | Self::FragmentUpdate { .. }
+            | Self::FragmentPack { .. }
             | Self::AsyncCopy { .. }
             | Self::AsyncCommit
             | Self::AsyncWait { .. } => false,
@@ -265,6 +311,13 @@ impl Stmt {
             | Self::ShuffleDown { source, .. } => *source == buffer,
             Self::Mma { a, b, accumulator, .. } => {
                 [a, b, accumulator].iter().any(|operand| operand.buffer == buffer)
+            }
+            Self::FragmentReduceRows { source, rows: other, .. }
+            | Self::FragmentPack { source, target: other } => {
+                source.buffer == buffer || other.buffer == buffer
+            }
+            Self::FragmentUpdate { fragment, value, .. } => {
+                fragment.buffer == buffer || value.reads(buffer)
             }
             Self::FragmentEach { fragment, body, .. } => {
                 fragment.buffer == buffer || body.reads(buffer)

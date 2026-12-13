@@ -1,9 +1,9 @@
 //! The fragment statements as text.
 
 use super::kernel::KernelPrinter;
-use crate::compute::Scalar;
+use crate::compute::{ReduceOp, Scalar};
 use crate::expr::VarId;
-use crate::stmt::{BufferId, FragmentTile, Stmt, TileAccess, TileOrder};
+use crate::stmt::{BufferId, FragmentTile, Stmt, TileAccess, TileOrder, ValueExpr};
 use ptxc_target::MmaInstruction;
 use std::fmt::Write;
 
@@ -47,6 +47,41 @@ impl KernelPrinter<'_> {
             self.fragment(a),
             self.fragment(b),
         );
+    }
+
+    /// `%rows[t] = reduce_rows<reduce_max>(%s[t], %rows[t])`.
+    pub(super) fn reduce_rows(
+        &self,
+        out: &mut String,
+        pad: &str,
+        op: ReduceOp,
+        [source, rows]: [FragmentTile; 2],
+    ) {
+        let rows = self.fragment(rows);
+        let source = self.fragment(source);
+        let _infallible =
+            writeln!(out, "{pad}{rows} = reduce_rows<{}>({source}, {rows})", op.name());
+    }
+
+    /// `%f[t] = update (%row, %column) value`.
+    pub(super) fn update(
+        &self,
+        out: &mut String,
+        pad: &str,
+        (fragment, [row, column]): (FragmentTile, [VarId; 2]),
+        value: &ValueExpr,
+    ) {
+        let (row, column) = (self.name(row), self.name(column));
+        let _infallible =
+            write!(out, "{pad}{} = update (%{row}, %{column}) ", self.fragment(fragment));
+        self.value(out, value);
+        out.push('\n');
+    }
+
+    /// `%target[t] = pack(%source[t])`.
+    pub(super) fn pack(&self, out: &mut String, pad: &str, [source, target]: [FragmentTile; 2]) {
+        let (source, target) = (self.fragment(source), self.fragment(target));
+        let _infallible = writeln!(out, "{pad}{target} = pack({source})");
     }
 
     /// `each %f[t] as (%row, %column) { body }`.

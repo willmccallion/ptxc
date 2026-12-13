@@ -434,6 +434,9 @@ pub enum Stmt {
     FragmentLoad { fragment: FragmentTile, source: BufferId, at: TileAccess }, // from shared memory
     Mma { instruction: MmaInstruction, a: FragmentTile, b: FragmentTile, accumulator: FragmentTile },
     FragmentEach { fragment: FragmentTile, row: VarId, column: VarId, body: Box<Stmt> }, // ValueExpr::Element
+    FragmentReduceRows { op: ReduceOp, source: FragmentTile, rows: FragmentTile },     // rows[r] = op(rows[r], source[r, ..]) (D114)
+    FragmentUpdate { fragment: FragmentTile, row: VarId, column: VarId, value: ValueExpr }, // reads ValueExpr::Aligned
+    FragmentPack { source: FragmentTile, target: FragmentTile },                        // accumulators to a multiplicand
     AsyncCopy { target: BufferId, target_index: ExprId, source: BufferId, source_index: ExprId,
                 run: Dim, bounds: Vec<Condition> },                   // cp.async: global to shared, zero where a bound fails
     AsyncCommit,                                                        // closes the thread's group of copies

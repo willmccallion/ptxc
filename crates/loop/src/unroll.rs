@@ -55,12 +55,10 @@ impl Unroller {
             Stmt::Alloc { buffer, body } => {
                 Stmt::Alloc { buffer: *buffer, body: Box::new(self.stmt(body)) }
             }
-            Stmt::LoadIndex { var, buffer, index, body } => Stmt::LoadIndex {
-                var: *var,
-                buffer: *buffer,
-                index: self.index(*index),
-                body: Box::new(self.stmt(body)),
-            },
+            Stmt::LoadIndex { var, buffer, index, body } => {
+                let (index, body) = (self.index(*index), Box::new(self.stmt(body)));
+                Stmt::LoadIndex { var: *var, buffer: *buffer, index, body }
+            }
             Stmt::Store { buffer, index, value } => {
                 Stmt::Store { buffer: *buffer, index: self.index(*index), value: self.value(value) }
             }
@@ -69,14 +67,7 @@ impl Unroller {
                 self.shuffle((*target, *target_index), (*source, *source_index), *offset)
             }
             Stmt::AsyncCopy { target, target_index, source, source_index, run, bounds } => {
-                Stmt::AsyncCopy {
-                    target: *target,
-                    target_index: self.index(*target_index),
-                    source: *source,
-                    source_index: self.index(*source_index),
-                    run: *run,
-                    bounds: bounds.iter().map(|&bound| self.condition(bound)).collect(),
-                }
+                self.async_copy([(*target, *target_index), (*source, *source_index)], *run, bounds)
             }
             Stmt::AsyncCommit => Stmt::AsyncCommit,
             Stmt::AsyncWait { pending } => Stmt::AsyncWait { pending: *pending },
@@ -87,18 +78,46 @@ impl Unroller {
                 let at = TileAccess { origin: self.index(at.origin), ..*at };
                 Stmt::FragmentLoad { fragment: self.tile(*fragment), source: *source, at }
             }
-            Stmt::Mma { instruction, a, b, accumulator } => Stmt::Mma {
-                instruction: *instruction,
-                a: self.tile(*a),
-                b: self.tile(*b),
-                accumulator: self.tile(*accumulator),
+            Stmt::Mma { instruction, a, b, accumulator } => {
+                let [a, b, accumulator] = [*a, *b, *accumulator].map(|tile| self.tile(tile));
+                Stmt::Mma { instruction: *instruction, a, b, accumulator }
+            }
+            Stmt::FragmentReduceRows { op, source, rows } => Stmt::FragmentReduceRows {
+                op: *op,
+                source: self.tile(*source),
+                rows: self.tile(*rows),
             },
-            Stmt::FragmentEach { fragment, row, column, body } => Stmt::FragmentEach {
+            Stmt::FragmentUpdate { fragment, row, column, value } => Stmt::FragmentUpdate {
                 fragment: self.tile(*fragment),
                 row: *row,
                 column: *column,
-                body: Box::new(self.stmt(body)),
+                value: self.value(value),
             },
+            Stmt::FragmentPack { source, target } => {
+                Stmt::FragmentPack { source: self.tile(*source), target: self.tile(*target) }
+            }
+            Stmt::FragmentEach { fragment, row, column, body } => {
+                let (fragment, body) = (self.tile(*fragment), Box::new(self.stmt(body)));
+                Stmt::FragmentEach { fragment, row: *row, column: *column, body }
+            }
+        }
+    }
+
+    /// An `AsyncCopy` of `run` elements between `ends`, under `bounds`,
+    /// with the current values substituted.
+    fn async_copy(
+        &mut self,
+        [(target, target_index), (source, source_index)]: [(BufferId, ExprId); 2],
+        run: Dim,
+        bounds: &[Condition],
+    ) -> Stmt {
+        Stmt::AsyncCopy {
+            target,
+            target_index: self.index(target_index),
+            source,
+            source_index: self.index(source_index),
+            run,
+            bounds: bounds.iter().map(|&bound| self.condition(bound)).collect(),
         }
     }
 
@@ -178,6 +197,7 @@ impl Unroller {
             }
             ValueExpr::Const(scalar) => ValueExpr::Const(*scalar),
             ValueExpr::Element(fragment) => ValueExpr::Element(*fragment),
+            ValueExpr::Aligned(tile) => ValueExpr::Aligned(self.tile(*tile)),
             ValueExpr::Index { index, dtype } => {
                 ValueExpr::Index { index: self.index(*index), dtype: *dtype }
             }

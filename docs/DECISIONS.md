@@ -2922,3 +2922,44 @@ the old one.
   linear in the sequence; every attention case of the op family agrees
   with the reference interpreter in every option, and BERT-base fused
   matches PyTorch on its 256 sequences in f32 and f16.
+
+## D114. Fragments compute in registers: row reductions, updates and packs
+
+- **Context:** FlashAttention-2 keeps each warp's scores in the `mma`
+  accumulator's registers (#290): it takes each row's maximum and sum
+  there, exponentiates the scores and rescales the output accumulator
+  element by element, and passes the probabilities to the second `mma`
+  as its multiplicand without a trip through shared memory. The loop IR's
+  fragments could only be filled, loaded, multiplied and read element by
+  element for an epilogue (D58).
+- **Options:**
+  - stage the scores through shared memory and compute the softmax with
+    plain threads, which needs no new fragment operations but moves every
+    score twice;
+  - general per-lane access to a fragment's registers, which would put
+    the lane layout, known only to code generation (D58), into the IR;
+  - three logical operations on whole tiles, with code generation
+    choosing how lanes carry them out.
+- **Choice:** the logical operations, each run by the whole warp:
+  - `FragmentReduceRows` combines each row of a tile into a one-column
+    fragment of per-row values, `rows[r] = op(rows[r], op over c of
+    source[r, c])`;
+  - `FragmentUpdate` sets each element of a tile from an expression of
+    the element, its row and column, loads, and `ValueExpr::Aligned`: the
+    element beside it in another fragment, at its row and its column, or
+    at its row alone in a one-column fragment;
+  - `FragmentPack` lays `m × n` accumulator tiles side by side as one
+    `m × k` multiplicand tile, converted to its type.
+
+  The interpreter sums a row exactly and rounds once, as it does an
+  `mma`, so the two agree exactly where the sum is exact in any order.
+  The verifier checks shapes, types, tile bounds and that an aligned
+  read sits in a loop or update over a fragment it lines up with. Code
+  generation selects them with the first kernels that use them, the
+  tensorized softmax sum (#290); until then it refuses them by name.
+- **Reason:** each operation is what FlashAttention-2 does to a tile, and
+  none names a lane, so the IR stays free of layouts. Code generation can
+  carry each out in the lanes that hold the elements: a row's elements
+  sit in one group of four lanes, which two butterfly shuffles combine,
+  and an `m16n8` accumulator's lanes hold exactly the elements of the
+  `m16k16` multiplicand they pack into.

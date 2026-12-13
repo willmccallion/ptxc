@@ -13,6 +13,7 @@ mod async_copy;
 mod error;
 mod facts;
 mod fragment;
+mod fragment_math;
 mod shuffle;
 
 /// Checks the rules code generation relies on in `kernel`.
@@ -117,6 +118,11 @@ impl Scope<'_> {
             Stmt::FragmentEach { fragment, row, column, body } => {
                 self.each(*fragment, [*row, *column], body)
             }
+            Stmt::FragmentReduceRows { source, rows, .. } => self.reduce_rows([*source, *rows]),
+            Stmt::FragmentUpdate { fragment, row, column, value } => {
+                self.update(*fragment, [*row, *column], value)
+            }
+            Stmt::FragmentPack { source, target } => self.pack([*source, *target]),
         }
     }
 
@@ -258,6 +264,7 @@ impl Scope<'_> {
             }
             ValueExpr::Const(scalar) => Ok(scalar.dtype()),
             ValueExpr::Element(fragment) => self.element(*fragment),
+            ValueExpr::Aligned(tile) => self.aligned(*tile),
             ValueExpr::Index { index, dtype } => self.index(*index).map(|()| *dtype),
             ValueExpr::Unary(op, operand) => Ok(types::unary(*op, self.value(operand)?)?),
             ValueExpr::Binary(op, lhs, rhs) => {

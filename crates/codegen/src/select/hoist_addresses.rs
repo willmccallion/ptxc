@@ -90,7 +90,10 @@ fn accesses(stmt: &Stmt, found: &mut Vec<Access>) {
         | Stmt::AsyncCommit
         | Stmt::AsyncWait { .. }
         | Stmt::FragmentFill { .. }
+        | Stmt::FragmentReduceRows { .. }
+        | Stmt::FragmentPack { .. }
         | Stmt::Mma { .. } => {}
+        Stmt::FragmentUpdate { value, .. } => value_accesses(value, found),
     }
 }
 
@@ -101,7 +104,10 @@ fn value_accesses(value: &ValueExpr, found: &mut Vec<Access>) {
             found.push(Access::Element(*buffer, *index));
             return;
         }
-        ValueExpr::Const(_) | ValueExpr::Element(_) | ValueExpr::Index { .. } => return,
+        ValueExpr::Const(_)
+        | ValueExpr::Element(_)
+        | ValueExpr::Aligned(_)
+        | ValueExpr::Index { .. } => return,
         ValueExpr::Unary(_, operand) | ValueExpr::Cast { value: operand, .. } => vec![operand],
         ValueExpr::Binary(_, lhs, rhs) => vec![lhs, rhs],
         ValueExpr::Select { condition, then, otherwise } => vec![condition, then, otherwise],

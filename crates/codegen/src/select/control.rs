@@ -3,7 +3,9 @@
 use super::{CodegenError, Selector, hoist};
 use crate::ast::{B64, Compare, CvtMode, PtxType, Reg, Signedness, Special, Value};
 use ptxc_core::Dim;
-use ptxc_loop::{Condition, ExprId, ForKind, Interval, KernelVar, Stmt, ThreadAxis, VarId};
+use ptxc_loop::{
+    BufferId, Condition, ExprId, ForKind, Interval, KernelVar, Stmt, ThreadAxis, ValueExpr, VarId,
+};
 
 const fn special(axis: ThreadAxis) -> Special {
     match axis {
@@ -59,12 +61,7 @@ impl Selector<'_> {
                 let _previous = self.vars.insert(*var, loaded);
                 self.statement(body)
             }
-            Stmt::Store { buffer, index, value } => {
-                let value = self.value(value)?;
-                self.store(*buffer, *index, value)?;
-                self.known.forget_reads_of(*buffer);
-                Ok(())
-            }
+            Stmt::Store { buffer, index, value } => self.store_value(*buffer, *index, value),
             Stmt::Barrier => {
                 self.builder.barrier();
                 self.known.forget_values();
@@ -95,7 +92,25 @@ impl Selector<'_> {
             Stmt::FragmentEach { fragment, row, column, body } => {
                 self.each_element(*fragment, [*row, *column], body)
             }
+            Stmt::FragmentReduceRows { .. }
+            | Stmt::FragmentUpdate { .. }
+            | Stmt::FragmentPack { .. } => {
+                Err(CodegenError::Unsupported { op: "arithmetic on fragments (#290)" })
+            }
         }
+    }
+
+    /// Stores `value` at `index` of `buffer`.
+    fn store_value(
+        &mut self,
+        buffer: BufferId,
+        index: ExprId,
+        value: &ValueExpr,
+    ) -> Result<(), CodegenError> {
+        let value = self.value(value)?;
+        self.store(buffer, index, value)?;
+        self.known.forget_reads_of(buffer);
+        Ok(())
     }
 
     /// `then`, skipped where `condition` fails.
