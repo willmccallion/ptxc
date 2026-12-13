@@ -30,6 +30,9 @@ IMAGENET_1K = DATA / "datasets" / "imagenet-1k"
 #: `cargo xtask fetch imagenetv2` downloads: `<class>/<name>.jpeg`.
 IMAGENET_V2 = DATA / "datasets" / "imagenetv2"
 
+#: WikiText-2's raw test split, which `cargo xtask fetch wikitext2` downloads.
+WIKITEXT_2 = DATA / "datasets" / "wikitext-2" / "test.parquet"
+
 #: The 5,000 validation file names used (D25): every tenth image.
 IMAGENET_LIST = Path(__file__).resolve().parent / "imagenet_val_5000.txt"
 
