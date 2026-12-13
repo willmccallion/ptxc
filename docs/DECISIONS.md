@@ -3041,3 +3041,28 @@ the old one.
   short of blocks either way. An f32 stage a thread per row is a third
   slower than the unfused chain (D113), so f32 attention stays unfused.
   BERT-base matches PyTorch on its 256 sequences in f32 and f16.
+
+## D118. A causal mask computed from constants becomes causal attention
+
+- **Context:** GPT-2's export computes its causal mask in the graph: a
+  `Where` over comparisons of ranges and cumulative sums built from the
+  input's shape, adding 0 to each visible key and `torch.finfo(dtype).min`
+  to each hidden one. The attention matcher (D110) fuses it as an additive
+  mask, so the fused stage reads a `[batch, 1, sequence, sequence]` mask
+  and computes every key, where `Causality::Causal` says which keys are
+  hidden without one and lets the kernel skip them (#291).
+- **Options:** match the mask's ops as a pattern, which ties the rule to
+  one exporter's version; or evaluate the mask and recognise its values.
+- **Choice:** `CausalAttention`, after `FuseAttention` in the standard
+  pipeline, evaluates the additive mask of each fused attention in the
+  heads layout without a cache, where the mask is computed from constants
+  alone (import makes the input's shape one), with the reference
+  interpreter, as constant folding does. Where, over every leading index,
+  it adds 0 to each key at or before its query and the type's lowest value
+  or negative infinity to each after, over a square attention, the node
+  becomes causal attention without the mask, which dead-code elimination
+  then removes.
+- **Reason:** recognising the values holds for any way an exporter writes
+  the mask. The two compute the same: every row sees its own key, so a
+  hidden key's exponential underflows to 0 against the row's maximum
+  either way. On GPT-2's export all twelve attentions become causal.

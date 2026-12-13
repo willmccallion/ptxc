@@ -260,14 +260,27 @@ fn halves(dims: &[u64], salt: u64) -> HostTensor {
     HostTensor::new(shape(dims), TensorData::F16((0..count).map(element).collect())).unwrap()
 }
 
-/// BERT's attention in miniature: a graph of one f16 `Attention` over
-/// `[batch, heads, sequence, size]` with an additive mask hiding every
-/// 13th key of each batch, its inputs, and those extents.
-pub fn half_attention() -> ([u64; 4], (Graph, Vec<HostTensor>)) {
+/// How a `half_attention` hides keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hiding {
+    /// BERT's way: an additive mask hiding every 13th key of each batch.
+    Mask,
+    /// GPT-2's way: each query sees its own key and those before it.
+    Causal,
+}
+
+/// BERT's or GPT-2's attention in miniature: a graph of one f16
+/// `Attention` over `[batch, heads, sequence, size]` hiding keys as
+/// `hiding` says, its inputs, and those extents.
+pub fn half_attention(hiding: Hiding) -> ([u64; 4], (Graph, Vec<HostTensor>)) {
+    let (mask, causality) = match hiding {
+        Hiding::Mask => (AttentionMask::Additive, Causality::Full),
+        Hiding::Causal => (AttentionMask::None, Causality::Causal),
+    };
     let attrs = AttentionAttrs {
         layout: AttentionLayout::Heads,
-        mask: AttentionMask::Additive,
-        causality: Causality::Full,
+        mask,
+        causality,
         past: Presence::Absent,
         present: Presence::Absent,
         nonpad_lengths: Presence::Absent,
@@ -282,6 +295,8 @@ pub fn half_attention() -> ([u64; 4], (Graph, Vec<HostTensor>)) {
     let mask = TensorData::F16((0..batch * sequence).map(hidden).collect());
     let mask = HostTensor::new(shape(&[batch, 1, 1, sequence]), mask).unwrap();
     let mut inputs: Vec<HostTensor> = (0..3).map(|salt| halves(&extents, salt)).collect();
-    inputs.push(mask);
+    if hiding == Hiding::Mask {
+        inputs.push(mask);
+    }
     (extents, (single_node(Op::Attention(attrs), &inputs), inputs))
 }

@@ -224,7 +224,7 @@ them, lowering gives a reshape a copy stage like any other op.
   which folding frees, or 4 KiB, whichever is more; otherwise each of its
   nodes is weighed alone (D85). It never materialises a broadcast, widens
   a weight's type or copies a weight another node still reads. The standard
-  passes fuse attention, then simplify, then fold quantization, then fold constants, then
+  passes fuse attention, then recognise causal masks, then simplify, then fold quantization, then fold constants, then
   canonicalise, then eliminate common subexpressions, then dead code, then
   choose layouts.
 - **QDQ folding** (`rules/qdq.rs`, D86) turns a `Dequantize → MatMul` chain
@@ -258,7 +258,10 @@ them, lowering gives a reshape a copy stage like any other op.
 - The attention matcher (`FuseAttention`, D110) rewrites the chain
   `softmax(Q Kᵀ * scale + mask) V` into one `Attention` node, first in the
   standard pipeline, so the partitioner sees attention whole. It fuses
-  half precision alone, whose stage runs on tensor cores (D117).
+  half precision alone, whose stage runs on tensor cores (D117). After it,
+  `CausalAttention` evaluates a fused attention's mask where constants
+  alone compute it, as GPT-2's export does, and makes a causal one
+  causality instead (D118).
 
 ### Reference interpreter (`ptxc-interp`)
 
