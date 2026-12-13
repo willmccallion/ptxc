@@ -44,17 +44,7 @@ impl ImageParts {
 
     /// Each part's directory, in order; all of them must exist.
     pub fn parts(&self) -> Result<Vec<PathBuf>, DataError> {
-        let directory = inputs_root()?.join(self.name());
-        (0..self.count.get() / self.batch)
-            .map(|part| {
-                let path = directory.join(format!("part-{part:03}"));
-                if path.is_dir() {
-                    Ok(path)
-                } else {
-                    Err(DataError::NotFetched { path, fetch: self.command() })
-                }
-            })
-            .collect()
+        part_directories(&self.name(), self.count.get() / self.batch, &self.command())
     }
 
     /// The true classes of the images in `part`, one of [`Self::parts`].
@@ -71,4 +61,24 @@ impl ImageParts {
         let symbolic_dims = [("batch".to_owned(), Dim::new(self.batch.get()))].into();
         ImportOptions { symbolic_dims, ..ImportOptions::default() }
     }
+}
+
+/// The first `count` parts' directories of the set `name`, `part-<k>/` in
+/// order; all of them must exist, or else `command` makes them.
+pub(super) fn part_directories(
+    name: &str,
+    count: u64,
+    command: &str,
+) -> Result<Vec<PathBuf>, DataError> {
+    let directory = inputs_root()?.join(name);
+    (0..count)
+        .map(|part| {
+            let path = directory.join(format!("part-{part:03}"));
+            if path.is_dir() {
+                Ok(path)
+            } else {
+                Err(DataError::NotFetched { path, fetch: command.to_owned() })
+            }
+        })
+        .collect()
 }

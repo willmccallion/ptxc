@@ -3,7 +3,9 @@
 //! from (TESTING.md, D89).
 
 mod imagenet;
+mod likelihood;
 mod outputs;
+mod perplexity;
 mod score;
 mod tally;
 
@@ -21,7 +23,7 @@ use std::process::ExitCode;
 /// The exit code when the model's accuracy is outside its bounds.
 const OUTSIDE_BOUNDS: u8 = 1;
 
-/// Checks `args.model` in `args.dtype`, and fails outside M4's bounds.
+/// Checks `args.model` in `args.dtype`, and fails outside its bounds.
 pub(crate) fn run(args: &CheckModelArgs) -> anyhow::Result<ExitCode> {
     ui::section("Check model");
     let precision = match args.dtype {
@@ -31,6 +33,7 @@ pub(crate) fn run(args: &CheckModelArgs) -> anyhow::Result<ExitCode> {
     let passed = match args.model {
         TargetModel::Resnet50 => imagenet::check(precision)?,
         TargetModel::BertBase => outputs::check(precision)?,
+        TargetModel::Gpt2 => perplexity::check(precision)?,
     };
     ui::stat("Result", if passed { "PASS" } else { "FAIL" });
     Ok(if passed { ExitCode::SUCCESS } else { ExitCode::from(OUTSIDE_BOUNDS) })
