@@ -34,7 +34,7 @@ impl Replacement {
     }
 
     /// The type of the value the replacement gives.
-    pub(super) fn ty(&self, graph: &Graph) -> TensorType {
+    pub(crate) fn ty(&self, graph: &Graph) -> TensorType {
         match self {
             Self::Existing(value) => graph.value(*value).ty().clone(),
             Self::Node { ty, .. } => ty.clone(),
