@@ -254,8 +254,10 @@ them, lowering gives a reshape a copy stage like any other op.
   readers' loads, a product taking only transposes and a convolution none.
   A transpose stays apart from an 8-bit operand whose depth it would stride
   (D94).
-  `OneNodePerGroup` runs each node alone, for tests and comparison. The
-  attention matcher (M6) runs first and claims whole attention subgraphs.
+  `OneNodePerGroup` runs each node alone, for tests and comparison.
+- The attention matcher (`FuseAttention`, D110) rewrites the chain
+  `softmax(Q Kᵀ * scale + mask) V` into one `Attention` node before
+  simplification, so the partitioner sees attention whole.
 
 ### Reference interpreter (`ptxc-interp`)
 

@@ -4,9 +4,10 @@ mod quantized;
 mod replacement;
 
 use super::pattern::{Bindings, Capture};
+use crate::attention::{fused_attention, score_scale};
 use ptxc_core::float::{Bf16, F16};
 use ptxc_core::{Axis, DType, Dim, HostTensor, Shape, TensorData};
-use ptxc_graph::{Graph, Op, TensorType, TransposeAttrs};
+use ptxc_graph::{AttentionMask, Graph, Op, TensorType, TransposeAttrs};
 
 pub(crate) use quantized::{ProductOperand, QuantizedTemplate, dequantized_params};
 pub(crate) use replacement::Replacement;
@@ -53,6 +54,14 @@ pub(crate) enum OpTemplate {
     },
     /// A quantized op on the grids of captured quantization nodes.
     Quantized(QuantizedTemplate),
+    /// Fused attention scaling its scores by the constant `scale` holds,
+    /// with the mask operand `mask`.
+    Attention {
+        /// The scores' constant factor.
+        scale: Capture,
+        /// The mask operand.
+        mask: AttentionMask,
+    },
 }
 
 impl Template {
@@ -109,6 +118,10 @@ impl OpTemplate {
                 }))
             }
             Self::Quantized(quantized) => quantized.resolve(graph, bindings),
+            Self::Attention { scale, mask } => {
+                let scale = score_scale(graph, *bindings.get(scale)?)?;
+                Some(Op::Attention(fused_attention(scale, *mask)))
+            }
         }
     }
 }

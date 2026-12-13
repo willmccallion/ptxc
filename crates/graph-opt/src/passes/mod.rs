@@ -5,6 +5,7 @@ mod const_fold;
 mod cse;
 mod dce;
 mod fold_qdq;
+mod fuse_attention;
 mod layout;
 mod simplify;
 
@@ -13,6 +14,7 @@ pub use const_fold::ConstFold;
 pub use cse::Cse;
 pub use dce::Dce;
 pub use fold_qdq::FoldQdq;
+pub use fuse_attention::FuseAttention;
 pub use layout::ChooseLayouts;
 pub use simplify::Simplify;
 

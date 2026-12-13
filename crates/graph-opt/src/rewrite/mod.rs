@@ -10,4 +10,4 @@ mod template;
 pub(crate) use engine::RewriteEngine;
 pub(crate) use greedy::GreedyEngine;
 pub(crate) use rule::RewriteRule;
-pub(crate) use rules::{algebraic, canonical, qdq};
+pub(crate) use rules::{algebraic, attention, canonical, qdq};
