@@ -209,7 +209,7 @@ uv run --project baselines ptxc-baselines reference --model resnet50 --inputs im
 cargo test --release -p ptxc-testkit --test models -- --ignored
 ```
 
-ResNet-50 and BERT-base are also exported in f16 and checked against
+ResNet-50, BERT-base and GPT-2 are also exported in f16 and checked against
 PyTorch running the halved modules on the GPU, with f32 accumulation and
 no TF32 (D88). The interpreter is checked by the same `models` tests, the
 compiled programs on the GPU by `ptxc-runtime`'s:
@@ -220,6 +220,8 @@ uv run --project baselines ptxc-baselines images --source imagenetv2 --count 16 
 uv run --project baselines ptxc-baselines reference --tool torch --model resnet50-f16 --inputs imagenetv2-16-f16
 uv run --project baselines ptxc-baselines export --model bert-base --dtype f16
 uv run --project baselines ptxc-baselines reference --tool torch --model bert-base-f16 --inputs bert-base-batch1-sequence128-seed0
+uv run --project baselines ptxc-baselines export --model gpt2 --dtype f16
+uv run --project baselines ptxc-baselines reference --tool torch --model gpt2-f16 --inputs gpt2-batch1-sequence128-seed0
 cargo test --release -p ptxc-runtime --features gpu --test gpu -- --ignored models::
 ```
 

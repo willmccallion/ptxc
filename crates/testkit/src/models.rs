@@ -136,3 +136,11 @@ pub const GPT2: ModelCheck = ModelCheck {
     tool: Tool::OnnxRuntime,
     longest_reduction: ElementCount::new(3072),
 };
+
+const GPT2_F16_EXPORT: Export = Export { model: "gpt2", precision: Precision::F16 };
+
+/// GPT-2 in f16 on the f32 model's token ids, against PyTorch running the
+/// halved module on the GPU: its attention fused, causal and on tensor
+/// cores (D117, D118).
+pub const GPT2_F16: ModelCheck =
+    ModelCheck { export: GPT2_F16_EXPORT, tool: Tool::PyTorch(GPT2_F16_EXPORT), ..GPT2 };
