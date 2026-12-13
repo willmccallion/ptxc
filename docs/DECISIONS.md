@@ -3142,3 +3142,29 @@ the old one.
   (BERT-base) from f32, against ONNX Runtime's 0.103 and 0.482, and 0.069
   and 0.280: the same distance, rounded differently. ResNet-50's 16 top-1
   classes match ONNX Runtime's.
+
+## D122. FP8 models are scaled by each product input's absolute maximum
+
+- **Context:** D120's FP8 models come from ONNX Runtime's FP8 scheme, which
+  scales each tensor by its standard deviation rather than its range, so
+  the weights' outliers saturate: ResNet-50's first convolution gets a
+  scale of 0.000387, and ORT's own run of its FP8 ResNet-50 agrees with f32's top-1
+  class on none of 16 images. A check against ORT's run of such a model
+  holds ptxc to a broken reference.
+- **Options:** ORT's FP8 scheme with another calibration method (it
+  accepts only `Distribution` for FP8); NVIDIA's FP8 recipe, as TensorRT
+  Model Optimizer applies it: per-tensor E4M3 scales equal to the tensor's
+  absolute maximum over 448, E4M3's largest value.
+- **Choice:** `ptxc-baselines quantize --dtype fp8` inserts the QDQ pairs
+  itself (`baselines/ptxc_baselines/fp8.py`): only `Conv`, `MatMul` and
+  `Gemm` inputs are quantized, each tensor once. A weight is stored in
+  E4M3 and dequantized. An activation's maximum comes from ORT's min-max
+  calibrator, on D120's calibration data.
+- **Reason:** it is the scaling TensorRT's FP8 path expects, so the files
+  compare the two compilers fairly, and it keeps the models accurate.
+  ORT's run of the FP8 ResNet-50 agrees with f32's top-1 on 13 of 16
+  images (int8: 15) and strays 0.198 and 0.896 from f32 (median, p99);
+  BERT-base strays 0.023 and 0.111, less than its int8 model, which also
+  quantizes the non-products. ptxc strays 0.197 and 0.909, and 0.025 and
+  0.112: D121's check passes.
+- **Supersedes:** D120's FP8 bullet.

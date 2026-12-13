@@ -8,6 +8,7 @@ dependencies = [
     "apache-tvm==0.27.0.post1",
     "apache-tvm-ffi==0.1.14.post1",
     "cloudpickle==3.1.1",
+    "ml-dtypes==0.7.0",
     "numpy==2.5.5",
     "nvidia-cuda-cccl==13.0.85",
     "onnx==1.22.0",

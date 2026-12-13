@@ -157,3 +157,9 @@ pub const RESNET50_INT8: ModelCheck = quantized(RESNET50, Precision::Int8);
 
 /// BERT-base in int8 QDQ on random token ids.
 pub const BERT_BASE_INT8: ModelCheck = quantized(BERT_BASE, Precision::Int8);
+
+/// ResNet-50 in FP8 E4M3 QDQ on 16 ImageNetV2 images.
+pub const RESNET50_FP8: ModelCheck = quantized(RESNET50, Precision::Fp8);
+
+/// BERT-base in FP8 E4M3 QDQ on random token ids.
+pub const BERT_BASE_FP8: ModelCheck = quantized(BERT_BASE, Precision::Fp8);

@@ -5,7 +5,10 @@
 //! outputs differ by a few quantization steps; what the check holds them
 //! to is how far each strays from the model it approximates.
 
-use crate::models::{BERT_BASE, BERT_BASE_INT8, ModelCheck, RESNET50, RESNET50_INT8, ReferenceRun};
+use crate::models::{
+    BERT_BASE, BERT_BASE_FP8, BERT_BASE_INT8, ModelCheck, RESNET50, RESNET50_FP8, RESNET50_INT8,
+    ReferenceRun,
+};
 use crate::reference::ReferenceError;
 use ptxc_core::{HostTensor, TensorData};
 use std::fmt;
@@ -31,6 +34,14 @@ pub const RESNET50_INT8_ACCURACY: QuantizedCheck =
 /// BERT-base in int8 QDQ against its f32 export.
 pub const BERT_BASE_INT8_ACCURACY: QuantizedCheck =
     QuantizedCheck { quantized: BERT_BASE_INT8, float: BERT_BASE };
+
+/// ResNet-50 in FP8 E4M3 QDQ against its f32 export.
+pub const RESNET50_FP8_ACCURACY: QuantizedCheck =
+    QuantizedCheck { quantized: RESNET50_FP8, float: RESNET50 };
+
+/// BERT-base in FP8 E4M3 QDQ against its f32 export.
+pub const BERT_BASE_FP8_ACCURACY: QuantizedCheck =
+    QuantizedCheck { quantized: BERT_BASE_FP8, float: BERT_BASE };
 
 /// The median and 99th percentile of an output's absolute errors.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -30,23 +30,27 @@ def batches() -> list[list[np.ndarray]]:
     return [[rng.standard_normal((2, 8), dtype=np.float32)] for _ in range(3)]
 
 
-def test_each_scheme_quantizes_the_product_to_qdq(tmp_path):
-    source = tmp_path / "model.onnx"
+def test_int8_quantizes_the_product_to_qdq(tmp_path):
+    source, out = tmp_path / "model.onnx", tmp_path / "int8" / "model.onnx"
     product_model(source)
-    for kind, scheme in quantize.SCHEMES.items():
-        out = tmp_path / kind / "model.onnx"
 
-        quantize.quantize_file(source, out, scheme, batches())
+    quantize.quantize_int8(source, out, batches())
 
-        ops = Counter(node.op_type for node in onnx.load(str(out)).graph.node)
-        assert ops["MatMul"] == 1, kind
-        assert ops["QuantizeLinear"] >= 1 and ops["DequantizeLinear"] >= 2, (kind, ops)
-        assert not list(out.parent.glob("*prepared*")), kind
+    ops = Counter(node.op_type for node in onnx.load(str(out)).graph.node)
+    assert ops["MatMul"] == 1
+    assert ops["QuantizeLinear"] >= 1 and ops["DequantizeLinear"] >= 2, ops
+    assert not list(out.parent.glob("*prepared*"))
 
 
-def test_fp8_quantizes_the_products_alone_and_int8_its_weights_per_channel():
-    assert quantize.SCHEMES["fp8"].ops == quantize.PRODUCTS
-    assert quantize.SCHEMES["int8"].per_channel and not quantize.SCHEMES["fp8"].per_channel
+def test_fp8_quantizes_the_product_to_qdq(tmp_path):
+    source, out = tmp_path / "model.onnx", tmp_path / "fp8" / "model.onnx"
+    product_model(source)
+
+    quantize.quantize_fp8(source, out, batches())
+
+    ops = Counter(node.op_type for node in onnx.load(str(out)).graph.node)
+    assert ops == Counter(MatMul=1, QuantizeLinear=1, DequantizeLinear=2)
+    assert not list(out.parent.glob("*prepared*"))
 
 
 def test_quantized_names_are_the_model_suffixed_with_the_type():
