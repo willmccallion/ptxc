@@ -12,6 +12,7 @@ pub mod models;
 pub mod onnx_tests;
 pub mod pipelined;
 pub mod ptxas;
+pub mod quantized;
 pub mod reference;
 pub mod shrink;
 pub mod softmax_sum;

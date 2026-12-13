@@ -61,14 +61,21 @@ pub(crate) fn baselines_command(arguments: &str) -> String {
     format!("uv run --project baselines ptxc-baselines {arguments}")
 }
 
-/// The element type a target model is exported in, and its input sets
-/// made in: all of its weights, float inputs and float outputs.
+/// The element type a target model is made in.
+///
+/// An export's weights, float inputs and float outputs, and its input
+/// sets, are all of it; a QDQ model quantizes the f32 export to it, its
+/// inputs and outputs staying f32 (D120).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Precision {
     /// The model as trained.
     F32,
     /// The model halved, as `module.half()` makes it.
     F16,
+    /// The f32 export quantized to int8 QDQ.
+    Int8,
+    /// The f32 export quantized to FP8 E4M3 QDQ.
+    Fp8,
 }
 
 impl Precision {
@@ -77,6 +84,8 @@ impl Precision {
         match self {
             Self::F32 => "f32",
             Self::F16 => "f16",
+            Self::Int8 => "int8",
+            Self::Fp8 => "fp8",
         }
     }
 
@@ -85,7 +94,7 @@ impl Precision {
     pub fn suffixed(self, name: &str) -> String {
         match self {
             Self::F32 => name.to_owned(),
-            Self::F16 => format!("{name}-{}", self.name()),
+            Self::F16 | Self::Int8 | Self::Fp8 => format!("{name}-{}", self.name()),
         }
     }
 
@@ -93,8 +102,14 @@ impl Precision {
     pub(crate) fn option(self) -> String {
         match self {
             Self::F32 => String::new(),
-            Self::F16 => format!(" --dtype {}", self.name()),
+            Self::F16 | Self::Int8 | Self::Fp8 => format!(" --dtype {}", self.name()),
         }
+    }
+
+    /// Whether `ptxc-baselines quantize` makes a model of this precision,
+    /// rather than `export`.
+    const fn is_quantized(self) -> bool {
+        matches!(self, Self::Int8 | Self::Fp8)
     }
 }
 
@@ -113,9 +128,10 @@ impl Export {
         self.precision.suffixed(self.model)
     }
 
-    /// The command that exports it.
+    /// The command that makes it: `export`, or `quantize` for a QDQ model.
     pub fn command(self) -> String {
-        baselines_command(&format!("export --model {}{}", self.model, self.precision.option()))
+        let verb = if self.precision.is_quantized() { "quantize" } else { "export" };
+        baselines_command(&format!("{verb} --model {}{}", self.model, self.precision.option()))
     }
 }
 

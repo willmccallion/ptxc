@@ -231,8 +231,16 @@ sequences no check reads:
 
 ```
 uv run --project baselines ptxc-baselines quantize --model resnet50 --dtype int8   # data/models/resnet50-int8/
-uv run --project baselines ptxc-baselines quantize --model bert-base --dtype fp8   # data/models/bert-base-fp8/
+uv run --project baselines ptxc-baselines quantize --model bert-base --dtype int8  # data/models/bert-base-int8/
+uv run --project baselines ptxc-baselines reference --model resnet50-int8 --inputs imagenetv2-16
+uv run --project baselines ptxc-baselines reference --model bert-base-int8 --inputs bert-base-batch1-sequence128-seed0
+cargo test --release -p ptxc-runtime --features gpu --test gpu -- --ignored models::int8
 ```
+
+Two compilers round requantization differently, so a quantized model is
+not checked element by element: its outputs must stray from the f32
+model's reference no further than ONNX Runtime's run of the same QDQ file
+does, within 25%, at the median and the 99th percentile (D121).
 
 `ptxc check-model` checks M4's accuracy bounds on the GPU (D89):
 
