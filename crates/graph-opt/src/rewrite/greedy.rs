@@ -73,6 +73,9 @@ fn first_applicable<'r>(
             return None;
         }
         let replacement = rule.rhs.resolve(graph, &bindings)?;
+        if replacement.ty(graph) != *graph.value(output).ty() {
+            return None;
+        }
         Some(Applicable { rule, output, bindings, replacement })
     })
 }
@@ -134,6 +137,22 @@ graph(%x: f32[2, 3]) {
 
     fn node(op: Op, operands: Vec<Template>) -> Template {
         Template::Node { op: OpTemplate::Exact(op), operands }
+    }
+
+    #[test]
+    fn a_rule_whose_replacement_changes_the_type_does_not_apply_and_the_next_rule_does() {
+        let text = "graph(%x: f32[3]) {\n  %0 = neg %x : f32[3]\n  return %0\n}\n";
+        let mut graph = parse(text, &[]).unwrap();
+        let x = Template::Captured(Capture("x"));
+        let to_f16 = Op::Cast(CastAttrs::new(DType::F16, Overflow::Saturate));
+        let rules = [
+            from_negation("retyped", node(to_f16, vec![x.clone()])),
+            from_negation("absolute", node(Op::Unary(UnaryOp::Abs), vec![x])),
+        ];
+
+        let applied = GreedyEngine.apply(&mut graph, &rules).unwrap();
+
+        assert_eq!(applied, ["absolute"]);
     }
 
     #[test]
