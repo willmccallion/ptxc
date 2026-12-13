@@ -172,12 +172,13 @@ A tolerance is never loosened to make a single test pass.
 
 | Model | Data | Metric | Reference | Pass |
 |---|---|---|---|---|
-| ResNet-50 | ImageNet validation subset (fixed list of 5,000 images) | top-1 | PyTorch, same weights and preprocessing | within 0.1 points (f16); within the budget for each quantized dtype |
+| ResNet-50 | ImageNet validation subset (fixed list of 5,000 images) | top-1 | PyTorch, same weights and preprocessing | within 0.1 points (f16); quantized: see below |
 | BERT-base | fixed set of 256 sequences | final hidden states and pooled output | PyTorch | per-dtype tolerance |
 | GPT-2 124M | WikiText-2 test split | perplexity | PyTorch | within 0.5% |
 | MLP | random inputs | outputs | interpreter and PyTorch | per-dtype tolerance |
 
-Accuracy budgets for the quantized models are set when QDQ models land (M6).
+A quantized model's budget is its distance from the f32 model: no further
+than ONNX Runtime's run of the same QDQ file, within 25% (D121).
 
 ## Reference outputs and caching
 
