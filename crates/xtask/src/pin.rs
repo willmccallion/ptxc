@@ -4,9 +4,9 @@
 /// The ONNX release tag.
 pub(crate) const ONNX_TAG: &str = "v1.22.0";
 
-/// An archive's exact size in bytes.
+/// A download's exact size in bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ArchiveSize(pub(crate) u64);
+pub(crate) struct DownloadSize(pub(crate) u64);
 
 /// How an archive is packed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,35 +17,56 @@ pub(crate) enum Packing {
     Tar,
 }
 
-/// A downloadable archive, its expected SHA-256, how it is packed, and the
-/// directory inside it that is unpacked.
+/// What a download holds, and what of it is kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Contents {
+    /// An archive, of which the directory `prefix` is unpacked.
+    Archive { packing: Packing, prefix: &'static str },
+    /// One file, kept as `name`.
+    File { name: &'static str },
+}
+
+/// A download, its expected SHA-256, and what of it is kept.
 #[derive(Debug)]
-pub(crate) struct PinnedArchive {
+pub(crate) struct PinnedDownload {
     pub(crate) url: &'static str,
     /// Lowercase hex.
     pub(crate) sha256: &'static str,
-    /// The archive's exact size; the download stops past it.
-    pub(crate) size: ArchiveSize,
-    pub(crate) packing: Packing,
-    pub(crate) prefix: &'static str,
+    /// The download's exact size; it stops past it.
+    pub(crate) size: DownloadSize,
+    pub(crate) contents: Contents,
 }
 
 /// ONNX's source distribution on PyPI, which never replaces a published file.
-pub(crate) const ONNX_SDIST: PinnedArchive = PinnedArchive {
+pub(crate) const ONNX_SDIST: PinnedDownload = PinnedDownload {
     url: "https://files.pythonhosted.org/packages/04/19/8ea73a64b368b75fe339771a20a02bc61ea1f551484c9e3d9d0bfbd0450f/onnx-1.22.0.tar.gz",
     sha256: "ef40c0aaf0b643857ea9306fc7eddce17eaf9fb0407e4801f1fc5758443a38e0",
-    size: ArchiveSize(12_024_721),
-    packing: Packing::TarGz,
-    prefix: "onnx-1.22.0/onnx/backend/test/data/node",
+    size: DownloadSize(12_024_721),
+    contents: Contents::Archive {
+        packing: Packing::TarGz,
+        prefix: "onnx-1.22.0/onnx/backend/test/data/node",
+    },
 };
 
 /// ImageNetV2's matched-frequency test set (MIT licence), an interim stand-in
 /// for the ImageNet validation set (D35). The file is a plain tarball despite
 /// its `.tar.gz` name; the digest is its Git LFS object id.
-pub(crate) const IMAGENET_V2: PinnedArchive = PinnedArchive {
+pub(crate) const IMAGENET_V2: PinnedDownload = PinnedDownload {
     url: "https://huggingface.co/datasets/vaishaal/ImageNetV2/resolve/d626240be2538720e83103a0e1178d24aca8b12c/imagenetv2-matched-frequency.tar.gz",
     sha256: "f0c37fdf925916b19ea1323cd9a2208cdb6959ba2c32eef2a7fc393835c9ca7c",
-    size: ArchiveSize(1_264_079_360),
-    packing: Packing::Tar,
-    prefix: "imagenetv2-matched-frequency-format-val",
+    size: DownloadSize(1_264_079_360),
+    contents: Contents::Archive {
+        packing: Packing::Tar,
+        prefix: "imagenetv2-matched-frequency-format-val",
+    },
+};
+
+/// WikiText-2's raw test split (CC BY-SA 3.0), GPT-2's perplexity data, as
+/// Hugging Face's `Salesforce/wikitext` stores it: one parquet file, whose
+/// digest is its Git LFS object id.
+pub(crate) const WIKITEXT_2: PinnedDownload = PinnedDownload {
+    url: "https://huggingface.co/datasets/Salesforce/wikitext/resolve/b08601e04326c79dfdd32d625aee71d232d685c3/wikitext-2-raw-v1/test-00000-of-00001.parquet",
+    sha256: "5f1bea067869d04849c0f975a2b29c4ff47d867f484f5010ea5e861eab246d91",
+    size: DownloadSize(732_610),
+    contents: Contents::File { name: "test.parquet" },
 };

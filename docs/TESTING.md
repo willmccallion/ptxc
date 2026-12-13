@@ -30,6 +30,7 @@ cargo test --release -p ptxc-loop --test math -- --ignored every_sin   # one mat
 cargo test --release -p ptxc-runtime --features gpu -- --ignored  # every ResNet-50 conv layer on tensor cores
 PROPTEST_CASES=200000 cargo test --release -p ptxc-loop   # longer property-test runs
 cargo xtask fetch onnx-tests                 # pinned ONNX node tests into data/onnx/
+cargo xtask fetch wikitext2                  # WikiText-2's test split, for GPT-2's perplexity
 ptxc conformance --backend interp            # M1
 ptxc conformance --backend gpu               # M2 onwards
 ptxc fuzz --backend gpu --seed 1 --cases 10000

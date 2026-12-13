@@ -1,11 +1,11 @@
-//! Downloading an archive into memory and hashing it.
+//! Downloading a file into memory and hashing it.
 
-use crate::pin::ArchiveSize;
+use crate::pin::DownloadSize;
 use sha2::{Digest, Sha256};
 
 /// The body of a GET of `url`, at most `limit`; HTTP error statuses, and a
-/// body past the limit, are errors rather than a truncated archive.
-pub(super) fn download(url: &str, limit: ArchiveSize) -> Result<Vec<u8>, ureq::Error> {
+/// body past the limit, are errors rather than a truncated download.
+pub(super) fn download(url: &str, limit: DownloadSize) -> Result<Vec<u8>, ureq::Error> {
     ureq::get(url).call()?.body_mut().with_config().limit(limit.0).read_to_vec()
 }
 
