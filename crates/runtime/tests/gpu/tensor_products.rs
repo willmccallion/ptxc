@@ -1,8 +1,9 @@
 //! Matrix products under the default schedule on tensor cores, in every
 //! type the target's `mma` table takes, at the sweep's kinds of shape made
-//! small enough to interpret: square, uneven, skinny and transformer-like.
-//! On inputs whose sums are exact they match the loop interpreter bit for
-//! bit (D58).
+//! small enough to interpret: square, uneven, skinny and transformer-like,
+//! but for the few rows with B transposed that a warp per column takes
+//! (D107). On inputs whose sums are exact they match the loop interpreter
+//! bit for bit (D58).
 
 use crate::device::{match_interpreter, match_interpreter_exactly, pipelined, target};
 use ptxc_core::float::{F8E4M3Fn, Overflow};
@@ -12,7 +13,7 @@ use ptxc_core::{
 };
 use ptxc_graph::{Op, QMatMulAttrs, QMatMulOutput};
 use ptxc_loop::TileOrder;
-use ptxc_schedule::default_schedule;
+use ptxc_schedule::{default_schedule, default_sketch};
 use ptxc_testkit::families::cases::single_node;
 use ptxc_testkit::lowered::run_lowered;
 use ptxc_testkit::tensorized::{Operands, exact_inputs, product};
@@ -33,8 +34,12 @@ fn every_mma_type_matches_the_interpreter_exactly_at_the_sweeps_kinds_of_shape()
                 let schedule = default_schedule(Arc::clone(&compute), &target()).unwrap();
                 let kernel = schedule.lower();
                 let case = format!("{instruction:?}, {extents:?}, b {b_order:?}");
+                let few_rows = extents[0] <= 4 && b_order == TileOrder::Transposed;
 
-                assert!(kernel.multiplies_on_tensor_cores(), "{case}");
+                let rule = default_sketch(&compute, &target()).rule();
+                let expected = if few_rows { "warp_gemv" } else { "tensor_cores" };
+                assert_eq!(rule, expected, "{case}");
+                assert_eq!(kernel.multiplies_on_tensor_cores(), !few_rows, "{case}");
                 let _outputs =
                     match_interpreter_exactly(&kernel, &exact_inputs(&compute), &case).unwrap();
             }
