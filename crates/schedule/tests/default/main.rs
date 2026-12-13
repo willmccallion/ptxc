@@ -32,7 +32,7 @@ use ptxc_loop::{
 use ptxc_schedule::default_schedule;
 use ptxc_target::{SmVersion, preset};
 use ptxc_testkit::golden;
-use ptxc_testkit::softmax_sum::{Attention, attention};
+use ptxc_testkit::softmax_sum::{Attention, AttentionInputs, attention, typed_attention};
 use std::sync::Arc;
 
 fn shape(dims: &[u64]) -> Shape {
@@ -171,4 +171,59 @@ fn a_softmax_sum_gives_each_row_a_thread_passing_over_the_keys_once() {
         .collect();
     assert_eq!(rules, ["thread_per_row"]);
     golden::check("softmax_sum.txt", &text).unwrap();
+}
+
+#[test]
+fn half_precision_attention_whose_tiles_divide_it_takes_flash_attention() {
+    let target = preset(SmVersion::SM_89).unwrap();
+    let divided = Attention { rows: 128, keys: 96, depth: 64, width: 64 };
+    let uneven = Attention { rows: 40, ..divided };
+    let rules = |compute: &Arc<ComputeDef>| -> Vec<&str> {
+        ptxc_schedule::sketches(compute, &target).iter().map(ptxc_schedule::Sketch::rule).collect()
+    };
+    let [half, odd, single] = [
+        typed_attention(divided, true, DType::F16),
+        typed_attention(uneven, true, DType::F16),
+        typed_attention(divided, true, DType::F32),
+    ];
+
+    let sketch = ptxc_schedule::default_sketch(&half, &target);
+
+    assert_eq!(sketch.rule(), "flash_attention");
+    assert_eq!(sketch.default_point(&target), ptxc_schedule::Point::new(vec![4, 32, 2]));
+    assert_eq!(rules(&half), ["flash_attention", "thread_per_row"]);
+    assert_eq!(ptxc_schedule::default_sketch(&odd, &target).rule(), "thread_per_row");
+    assert_eq!(rules(&single), ["thread_per_row"]);
+    let (_, launch) = scheduled(half);
+    assert_eq!(launch_dims(launch), ([2, 1, 1], [32, 4, 1]));
+}
+
+#[test]
+fn every_point_of_flash_attention_computes_the_thread_per_row_result_or_is_rejected() {
+    let target = preset(SmVersion::SM_89).unwrap();
+    let extents = Attention { rows: 64, keys: 64, depth: 32, width: 16 };
+    let compute = typed_attention(extents, false, DType::F16);
+    let inputs = AttentionInputs::new(extents, None).typed_tensors(extents, DType::F16);
+    let sketches = ptxc_schedule::sketches(&compute, &target);
+    let [flash, per_row] = &sketches[..] else { panic!("{sketches:?}") };
+    let halves = |schedule: &ptxc_loop::Schedule<ptxc_loop::Validated>| -> Vec<f32> {
+        let outputs = ptxc_loop::run(&schedule.lower(), &inputs).unwrap();
+        let ptxc_core::TensorData::F16(values) = outputs[0].data() else { panic!() };
+        values.iter().map(|value| value.to_f32()).collect()
+    };
+    let expected = halves(&per_row.schedule(&per_row.default_point(&target), &target).unwrap());
+    let mut ran = 0;
+    for warps in [1, 2, 4] {
+        for key_tile in [16, 32, 64] {
+            for stages in [1, 2] {
+                let point = ptxc_schedule::Point::new(vec![warps, key_tile, stages]);
+                let Ok(schedule) = flash.schedule(&point, &target) else { continue };
+                let actual = halves(&schedule);
+                let close = actual.iter().zip(&expected).all(|(a, e)| (a - e).abs() <= 4e-3);
+                assert!(close, "{point}");
+                ran += 1;
+            }
+        }
+    }
+    assert_eq!(ran, 18);
 }

@@ -3001,3 +3001,26 @@ the old one.
   a row hiding all of them included; on the GPU it matches the
   interpreter within the tensor cores' tolerance, which a broken row
   reduction exceeds 900 times over.
+
+## D116. Half-precision softmax sums take FlashAttention-2's tiles
+
+- **Context:** with the tensorized softmax sum (D115) a schedule can run
+  attention as FlashAttention-2 does; a rule must build that nest, choose
+  its tiles, and leave them to the tuner (D101).
+- **Choice:** the `flash_attention` rule takes a softmax sum whose logit
+  sums the product of a load of Q and a load of K over one axis and whose
+  value is a load of V, all f16 or bf16 indexed by plain axes, on a target
+  with that type's `m16n8k16`. It fuses the batch and head axes with
+  blocks of query rows onto `blockIdx.x`, puts a block's warps of 16 rows
+  on `threadIdx.y`, and steps over the keys in tiles staging Q, K and V,
+  pipelined, then over 16 keys, the depth and 8 output elements, with the
+  tile innermost. Its knobs are the warps (1, 2, 4), the key tile (16,
+  32, 64) and the stages (1, 2); the default takes the most warps and the
+  longest key tile that divide the queries and keys and two stages. It is
+  the default for a softmax sum its smallest tiles divide, and
+  `thread_per_row` the default otherwise.
+- **Reason:** every point of the space computes the thread-per-row result
+  on the loop interpreter, and the default matches the interpreter on the
+  GPU. On BERT-base in f16 fused (D117), pipelining over two stages is 2%
+  faster at batch 8 and within 0.5% at batches 1 and 32; fewer warps, to
+  give a small grid more blocks, made batch 1 no faster.

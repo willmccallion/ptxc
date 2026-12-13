@@ -618,7 +618,10 @@ and the GPU tests check them.
   reductions a block per output row with a shared-memory tree (D49), or a
   thread per output for a reduction no longer than a warp (D73). A softmax
   sum gives each row a thread, the keys serial and the row's output
-  elements inside them (D112). In
+  elements inside them (D112), unless it is half-precision attention its
+  tiles divide, which FlashAttention-2's tiles take on tensor cores: a
+  warp per 16 query rows, K and V tiles staged and pipelined, both
+  products tensorized (`flash_attention`, D115, D116). In
   M3 it tiles a matrix product on CUDA cores, its operands staged in shared
   memory and each thread's outputs in registers (D56), each thread
   copying its rows and columns of both operands into registers every 4
@@ -657,6 +660,8 @@ and the GPU tests check them.
   traces.
   - elementwise, a thread per output, a block per row, a thread per
     softmax row: the block's threads;
+  - flash attention: the block's warps of 16 query rows, the keys staged
+    a step, and the stages wanted;
   - CUDA cores: threads and outputs a thread, by rows and columns, the
     step's depth and the stages wanted;
   - tensor cores: warps and `mma` tiles a warp, by rows and columns, the
