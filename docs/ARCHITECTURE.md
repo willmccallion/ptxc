@@ -257,7 +257,9 @@ them, lowering gives a reshape a copy stage like any other op.
   `OneNodePerGroup` runs each node alone, for tests and comparison.
 - The attention matcher (`FuseAttention`, D110) rewrites the chain
   `softmax(Q Kᵀ * scale + mask) V` into one `Attention` node before
-  simplification, so the partitioner sees attention whole.
+  simplification, so the partitioner sees attention whole. The standard
+  pipeline runs it once the tiled rule (#290) schedules the fused stage
+  faster than the unfused chain (D113).
 
 ### Reference interpreter (`ptxc-interp`)
 
@@ -586,8 +588,9 @@ and the GPU tests check them.
 - Each op family has one file, mirroring `ptxc-graph/src/ops`. Each produces
   `TensorExpr`s for its stages; an op with several reductions in sequence
   (softmax, layer norm, log-sum-exp) is several stages, built with
-  `GroupBuilder` over f32 intermediates (D44). Attention is four such
-  stages until M6 fuses it (D48).
+  `GroupBuilder` over f32 intermediates (D44). Attention's output is one
+  stage, a softmax sum over the keys (D113); only its QK softmax output
+  takes the scores and row statistics as stages first (D48).
 - `LoweredGroup::with_split_reductions` replaces a stage whose definition
   scheduling splits with its partial and combine stages, joined by a new
   intermediate for the partials (D75).

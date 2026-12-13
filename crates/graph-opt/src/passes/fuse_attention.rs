@@ -10,9 +10,10 @@ use ptxc_graph::Graph;
 /// whole.
 ///
 /// It runs before simplification, which merges the transpose it puts on K
-/// into the one the export wrote. The compiler runs it once `Attention`
-/// lowers as one stage (#289); until then its four stages lose the
-/// epilogues the partitioner fuses into the unfused chain (D110).
+/// into the one the export wrote. The compiler runs it once the tiled rule
+/// (#290) schedules `Attention`'s one stage on tensor cores; until then a
+/// thread a query row takes longer than the unfused chain's products
+/// (D113).
 #[derive(Clone, Copy, Debug)]
 pub struct FuseAttention;
 
