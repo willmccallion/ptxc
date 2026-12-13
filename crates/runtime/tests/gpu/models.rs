@@ -7,7 +7,7 @@ use crate::device::{device, target};
 use ptxc_compiler::Compilation;
 use ptxc_core::Evaluate;
 use ptxc_runtime::{Executor, load};
-use ptxc_testkit::models::{BERT_BASE_F16, ModelCheck, RESNET50_F16};
+use ptxc_testkit::models::{BERT_BASE_F16, GPT2_F16, ModelCheck, RESNET50_F16};
 
 /// Compiles `check`'s model, runs it on the eager executor, and compares
 /// every output with its tool's.
@@ -37,4 +37,10 @@ fn resnet50_in_f16_matches_pytorch_on_16_images() {
 #[ignore = "needs the f16 BERT-base export, its input set and its PyTorch reference"]
 fn bert_base_in_f16_matches_pytorch() {
     matches_its_reference(&BERT_BASE_F16);
+}
+
+#[test]
+#[ignore = "needs the f16 GPT-2 export, its input set and its PyTorch reference"]
+fn gpt2_in_f16_matches_pytorch() {
+    matches_its_reference(&GPT2_F16);
 }
