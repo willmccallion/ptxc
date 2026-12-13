@@ -3,7 +3,10 @@
 
 use crate::compute::{VarName, types};
 use crate::expr::{ExprId, Interval, VarId};
-use crate::stmt::{Access, BufferId, KernelVar, LoweredKernel, MemScope, Stmt, ValueExpr};
+use crate::schedule::ThreadAxis;
+use crate::stmt::{
+    Access, BufferId, KernelVar, LoweredKernel, MemScope, Stmt, ValueExpr, WARP_LANES,
+};
 pub use error::VerifyError;
 use facts::Facts;
 use ptxc_core::{DType, Dim};
@@ -29,7 +32,7 @@ pub fn verify(kernel: &LoweredKernel) -> Result<(), VerifyError> {
         bound: HashSet::new(),
         facts: Facts::default(),
         allocated: HashSet::new(),
-        divergent: false,
+        agreement: Agreement::Block,
         elements: Vec::new(),
     };
     for (var, definition) in kernel.vars().iter_enumerated() {
@@ -43,6 +46,19 @@ pub fn verify(kernel: &LoweredKernel) -> Result<(), VerifyError> {
     scope.stmt(kernel.body())
 }
 
+/// How far the threads that reach a statement agree on every condition
+/// around it, from most to least: every thread of the block, every lane of
+/// each warp, or no more than one thread.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Agreement {
+    /// A barrier may sit here.
+    Block,
+    /// A fragment statement may sit here.
+    Warp,
+    /// Neither.
+    Thread,
+}
+
 /// What holds at a point of the kernel.
 #[derive(Clone)]
 struct Scope<'k> {
@@ -50,7 +66,9 @@ struct Scope<'k> {
     bound: HashSet<VarId>,
     facts: Facts,
     allocated: HashSet<BufferId>,
-    divergent: bool,
+    /// How far the threads reaching this point agree on the conditions
+    /// around it.
+    agreement: Agreement,
     /// The fragments the enclosing `FragmentEach`es iterate.
     elements: Vec<BufferId>,
 }
@@ -82,8 +100,9 @@ impl Scope<'_> {
                 self.index(condition.index)?;
                 self.index(condition.bound)?;
                 let mut inner = self.clone();
-                inner.divergent |= self.depends_on_thread(condition.index)
-                    || self.depends_on_thread(condition.bound);
+                let condition_agreement =
+                    self.agreement_of(condition.index).max(self.agreement_of(condition.bound));
+                inner.agreement = inner.agreement.max(condition_agreement);
                 let mut failed = inner.clone();
                 inner.facts.refine(self.kernel.exprs(), *condition);
                 inner.stmt(then)?;
@@ -96,10 +115,10 @@ impl Scope<'_> {
             }
             Stmt::Store { buffer, index, value } => self.store(*buffer, *index, value),
             Stmt::Barrier => {
-                if self.divergent {
-                    Err(VerifyError::DivergentBarrier)
-                } else {
+                if self.agreement == Agreement::Block {
                     Ok(())
+                } else {
+                    Err(VerifyError::DivergentBarrier)
                 }
             }
             Stmt::ShuffleDown { target, target_index, source, source_index, .. } => {
@@ -246,13 +265,27 @@ impl Scope<'_> {
         Ok(())
     }
 
-    fn depends_on_thread(&self, index: ExprId) -> bool {
-        self.kernel.exprs().vars(index).iter().any(|&var| {
-            matches!(
-                self.kernel.vars().get(var),
-                Some(KernelVar::Thread { .. } | KernelVar::Loaded(_))
-            )
-        })
+    /// How far the threads agree on `index`: block indices and loop
+    /// variables are the same across a block; `threadIdx.y` across a warp
+    /// where `threadIdx.x`'s extent is whole warps, as warps take
+    /// consecutive threads x fastest, and `threadIdx.z` where x and y
+    /// together are; `threadIdx.x` and loaded indices may differ by thread.
+    fn agreement_of(&self, index: ExprId) -> Agreement {
+        let [x, y, _] = self.kernel.launch().block.map(|extent| u64::from(extent.get()));
+        let whole_warps = |threads: u64| threads.is_multiple_of(u64::from(WARP_LANES));
+        let of_var = |var: VarId| match self.kernel.vars().get(var) {
+            Some(KernelVar::Thread { axis, .. }) => match axis {
+                ThreadAxis::BlockX | ThreadAxis::BlockY | ThreadAxis::BlockZ => Agreement::Block,
+                ThreadAxis::ThreadY if whole_warps(x) => Agreement::Warp,
+                ThreadAxis::ThreadZ if whole_warps(x * y) => Agreement::Warp,
+                ThreadAxis::ThreadX | ThreadAxis::ThreadY | ThreadAxis::ThreadZ => {
+                    Agreement::Thread
+                }
+            },
+            Some(KernelVar::Loaded(_)) => Agreement::Thread,
+            Some(KernelVar::Loop(_)) | None => Agreement::Block,
+        };
+        self.kernel.exprs().vars(index).into_iter().map(of_var).max().unwrap_or(Agreement::Block)
     }
 
     /// The type of `value`, after checking its loads, indices and operations.

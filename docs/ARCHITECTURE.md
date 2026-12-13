@@ -547,8 +547,9 @@ load's padding.
 `verify` checks what code generation relies on: variables bound where read,
 buffers used as their scope and access allow, shared and local accesses
 provably in bounds (with `If` conditions narrowing ranges and capping the
-very index they compare), no barrier under
-a thread-dependent condition, well-typed values, and asynchronous copies
+very index they compare), no barrier under a condition the block's
+threads may disagree on and no fragment statement under one a warp's lanes
+may, well-typed values, and asynchronous copies
 from a global input to shared memory of 4, 8 or 16 bytes, both runs
 starting at a multiple of their length.
 
