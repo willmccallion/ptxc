@@ -9,6 +9,7 @@ use ptxc_graph::{AttentionAttrs, AttentionLayout, AttentionMask, Causality, Pres
 use ptxc_loop::ExprId;
 
 /// Attention's operands by role, and its extents.
+#[derive(Clone)]
 pub(super) struct Geometry {
     pub(super) layout: AttentionLayout,
     pub(super) q: ValueId,
@@ -101,6 +102,12 @@ impl Geometry {
             head_size,
             v_head_size,
         })
+    }
+
+    /// `self` without causality, which a softmax sum's limit carries
+    /// instead of the scores' bias (D119).
+    pub(super) fn without_causality(&self) -> Self {
+        Self { causality: Causality::Full, ..self.clone() }
     }
 
     /// Every key position: the past's, then the current ones.

@@ -11,8 +11,8 @@ use ptxc_loop::{
 };
 use ptxc_target::{SmVersion, preset};
 use ptxc_testkit::softmax_sum::{
-    Attention, AttentionInputs, FlashNest, at_key_steps, flash, flash_nest, tensorize,
-    typed_attention,
+    Attention, AttentionInputs, FlashNest, Keys, at_key_steps, flash, flash_nest, keyed_attention,
+    tensorize, typed_attention,
 };
 use std::sync::Arc;
 
@@ -148,4 +148,31 @@ fn a_depth_step_innermost_is_refused() {
     let schedule = reordered(&compute, |nest| vec![nest.depth, nest.depth_steps]);
 
     assert_eq!(refusal(schedule), SoftmaxSumError::Depth(ptxc_loop::VarName::new("d.0")).into());
+}
+
+#[test]
+fn a_warp_skips_the_keys_past_its_rows_and_masks_the_diagonal() {
+    for past in [0, 8] {
+        a_warp_skips_the_keys_past_its_rows_after(past);
+    }
+}
+
+/// Causal attention after `past` keys: a warp's rows straddle a step of
+/// keys unless `past` is a multiple of 16.
+fn a_warp_skips_the_keys_past_its_rows_after(past: u64) {
+    let extents = Attention { keys: 48, ..EXTENTS };
+    let compute = keyed_attention(extents, (false, Keys::UpToRow { past }), DType::F16);
+    let inputs = AttentionInputs::new(extents, None);
+    let hidden =
+        (0..extents.rows).flat_map(|row| (0..extents.keys).map(move |key| key > row + past));
+    let reference = AttentionInputs { hidden: Some(hidden.collect()), ..inputs.clone() };
+
+    let kernel = lower(flash(&compute, at_key_steps));
+    let outputs = run(&kernel, &inputs.typed_tensors(extents, DType::F16)).unwrap();
+
+    assert_close(&halves(&outputs[0]), &expected(&reference, extents));
+    let unlimited = lower(flash(&typed_attention(extents, false, DType::F16), at_key_steps));
+    let branches =
+        |kernel: &ptxc_loop::LoweredKernel| ptxc_loop::print_kernel(kernel).matches("if ").count();
+    assert_eq!(branches(&kernel), branches(&unlimited) + 1, "the skip of hidden keys");
 }

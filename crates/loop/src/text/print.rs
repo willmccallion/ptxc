@@ -137,9 +137,14 @@ impl ComputePrinter<'_> {
                 self.write_axes(out, &[*axis]);
                 self.write_args(out, &[body]);
             }
-            TensorExpr::SoftmaxSum { axis, logit, value } => {
+            TensorExpr::SoftmaxSum { axis, logit, value, visible } => {
                 out.push_str("softmax_sum");
                 self.write_axes(out, &[*axis]);
+                if let Some(visible) = visible {
+                    out.push_str("<to ");
+                    write_index(out, self.def.exprs(), *visible, &|var| self.var_name(var));
+                    out.push('>');
+                }
                 self.write_args(out, &[logit, value]);
             }
         }

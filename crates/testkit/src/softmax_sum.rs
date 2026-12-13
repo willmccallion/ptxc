@@ -66,6 +66,28 @@ pub fn attention(extents: Attention, masked: bool) -> Arc<ComputeDef> {
 /// As `attention`, on inputs of `dtype` widened to f32, as `ptxc-lower`
 /// widens attention's operands, and an output of `dtype`.
 pub fn typed_attention(extents: Attention, masked: bool, dtype: DType) -> Arc<ComputeDef> {
+    keyed_attention(extents, (masked, Keys::All), dtype)
+}
+
+/// Which keys each row of a `keyed_attention` sees.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keys {
+    /// Every key.
+    All,
+    /// The keys up to the row's own position plus `past`, as causal
+    /// attention's queries see after a cache of `past` keys (D119).
+    UpToRow {
+        /// The keys before the rows' first.
+        past: u64,
+    },
+}
+
+/// As `typed_attention`, each row seeing `keys`.
+pub fn keyed_attention(
+    extents: Attention,
+    (masked, keys_seen): (bool, Keys),
+    dtype: DType,
+) -> Arc<ComputeDef> {
     let Attention { rows, keys, depth, width } = extents;
     let mut compute = ComputeBuilder::new(ComputeName::new("attention"));
     let query = compute.input(TensorName::new("q"), dtype, shape(&[rows, depth]));
@@ -97,6 +119,13 @@ pub fn typed_attention(extents: Attention, masked: bool, dtype: DType) -> Arc<Co
         axis: key_axis,
         logit: Box::new(logit),
         value: Box::new(wide(TensorExpr::load(value, vec![key, element]))),
+        visible: match keys_seen {
+            Keys::All => None,
+            Keys::UpToRow { past } => {
+                let past = compute.exprs().constant(i64::try_from(past).unwrap());
+                Some(compute.exprs().add(row, past))
+            }
+        },
     };
     compute.output(TensorName::new("y"), widened(weighted, DType::F32, dtype));
     Arc::new(compute.finish().unwrap())

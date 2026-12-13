@@ -45,12 +45,12 @@ impl Schedule<Validated> {
         let body = match (&reduction, shared, self.tensor()) {
             (None, _, _) => lowerer.elementwise(),
             (
-                Some(TensorExpr::SoftmaxSum { axis, logit, .. }),
+                Some(TensorExpr::SoftmaxSum { axis, logit, visible, .. }),
                 _,
                 Some(TensorTile::Softmax(tile)),
-            ) => lowerer.tensorized_softmax(tile, (*axis, logit)),
-            (Some(TensorExpr::SoftmaxSum { axis, logit, value }), _, _) => {
-                lowerer.softmax_sum(*axis, logit, value)
+            ) => lowerer.tensorized_softmax(tile, (*axis, logit, *visible)),
+            (Some(TensorExpr::SoftmaxSum { axis, logit, value, visible }), _, _) => {
+                lowerer.softmax_sum((*axis, *visible), logit, value)
             }
             (Some(_), _, Some(TensorTile::Product(product))) => lowerer.tensorized(product),
             (Some(reduction), None, _) => lowerer.reduction(reduction),

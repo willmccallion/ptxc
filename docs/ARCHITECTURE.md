@@ -304,7 +304,8 @@ pub enum TensorExpr {
     Select { condition: Box<TensorExpr>, then: Box<TensorExpr>, otherwise: Box<TensorExpr> },
     Reduce { op: ReduceOp, axes: Vec<IterVarId>, body: Box<TensorExpr> },          // Sum, Prod, Max, Min
     ArgReduce { kind: ArgKind, tie: TieBreak, axis: IterVarId, body: Box<TensorExpr> },
-    SoftmaxSum { axis: IterVarId, logit: Box<TensorExpr>, value: Box<TensorExpr> }, // attention's output (D111)
+    SoftmaxSum { axis: IterVarId, logit: Box<TensorExpr>, value: Box<TensorExpr>,
+                 visible: Option<ExprId> },                              // attention's output (D111, D119)
 }
 ```
 
@@ -484,7 +485,9 @@ first visible one add nothing. A tensorized softmax sum runs it a warp per
 16 rows on tensor cores, as FlashAttention-2 does (D115): `Tensorize` names
 the tile of its second product, `P · V`, and the scores, the rows'
 statistics and the output stay in registers, reduced and updated by the
-fragment statements of D114.
+fragment statements of D114. A softmax sum's `visible` limit hides the
+keys after each output's: a thread skips their updates, and a warp skips
+each step of 16 keys hidden from all its rows and masks the rest (D119).
 Arg-reductions combine (value, position) pairs by a rule that depends only
 on both, so any loop order or thread split gives the same position. A
 staged input's loop allocates its tile, and each iteration fills it between

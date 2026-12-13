@@ -141,9 +141,12 @@ impl<'a> Checker<'a> {
                 }
                 Ok(self.remember(expr, DType::I64))
             }
-            TensorExpr::SoftmaxSum { axis, logit, value } => {
+            TensorExpr::SoftmaxSum { axis, logit, value, visible } => {
                 if let Some(dtype) = self.repeated(expr) {
                     return Ok(dtype);
+                }
+                for var in visible.map(|visible| self.exprs.vars(visible)).unwrap_or_default() {
+                    self.check_var(var, scope)?;
                 }
                 self.softmax_sum(*axis, (logit, value), scope)?;
                 Ok(self.remember(expr, DType::F32))
