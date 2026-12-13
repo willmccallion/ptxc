@@ -6,6 +6,7 @@ clocks are held down, and whether any other process is computing."""
 import os
 import subprocess
 from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 #: The GPU every suite runs on.
 GPU = "0"
@@ -65,8 +66,9 @@ def parse_state(line: str) -> GpuState:
     if len(values) != len(fields):
         raise GpuError(f"nvidia-smi gave {len(values)} fields where {len(fields)} were asked for")
     try:
-        sm, memory, temperature = (int(value) for value in values[: len(CLOCK_FIELDS)])
-    except ValueError as error:
+        sm, memory = (int(value) for value in values[:2])
+        temperature = celsius(values[2])
+    except (ValueError, InvalidOperation) as error:
         raise GpuError(f"nvidia-smi gave {values[:3]} for the clocks") from error
     events = []
     for (event, field), value in zip(EVENTS, values[len(CLOCK_FIELDS) :], strict=True):
@@ -75,6 +77,12 @@ def parse_state(line: str) -> GpuState:
         elif value != "Not Active":
             raise GpuError(f"nvidia-smi gave {value!r} for {field}")
     return GpuState(sm, memory, temperature, events)
+
+
+def celsius(value: str) -> int:
+    """A temperature as `nvidia-smi` gives it, whole or, from driver 620,
+    with a fraction, to the nearest degree, halves up."""
+    return int(Decimal(value).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 def state() -> GpuState:

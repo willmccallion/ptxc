@@ -163,12 +163,21 @@ fn parse_state(line: &str) -> Result<GpuState, ClockError> {
             other => return Err(ClockError::Field { field, value: other.to_owned() }),
         }
     }
-    Ok(GpuState {
-        sm: Megahertz(number(0)?),
-        memory: Megahertz(number(1)?),
-        temperature: Celsius(number(2)?),
-        events,
-    })
+    let temperature = parse_celsius(values[2])
+        .ok_or_else(|| ClockError::Field { field: fields[2], value: values[2].to_owned() })?;
+    Ok(GpuState { sm: Megahertz(number(0)?), memory: Megahertz(number(1)?), temperature, events })
+}
+
+/// A temperature as `nvidia-smi` gives it, whole or, from driver 620,
+/// with a fraction, to the nearest degree, halves up.
+fn parse_celsius(text: &str) -> Option<Celsius> {
+    let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
+    let degrees: u32 = whole.parse().ok()?;
+    if !fraction.bytes().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
+    let rounds_up = fraction.as_bytes().first().is_some_and(|&digit| digit >= b'5');
+    degrees.checked_add(u32::from(rounds_up)).map(Celsius)
 }
 
 /// The processes in `--query-compute-apps=pid,process_name` output other
@@ -225,6 +234,16 @@ mod tests {
             ..state(210, 405)
         };
         assert_eq!(read, expected);
+    }
+
+    #[test]
+    fn a_fractional_temperature_is_read_to_the_nearest_degree() {
+        let read = |temperature: &str| parse_state(&IDLE.replacen("45", temperature, 1));
+
+        assert_eq!(read("52.77").unwrap().temperature, Celsius(53));
+        assert_eq!(read("52.49").unwrap().temperature, Celsius(52));
+        assert_eq!(read("52.5").unwrap().temperature, Celsius(53));
+        assert!(matches!(read("52.x"), Err(ClockError::Field { field: "temperature.gpu", .. })));
     }
 
     #[test]
