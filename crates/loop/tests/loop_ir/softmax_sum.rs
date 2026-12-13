@@ -27,7 +27,7 @@ fn sum(axes: Vec<IterVarId>, body: TensorExpr) -> TensorExpr {
 }
 
 fn softmax_sum(axis: IterVarId, logit: TensorExpr, value: TensorExpr) -> TensorExpr {
-    TensorExpr::SoftmaxSum { axis, logit: Box::new(logit), value: Box::new(value) }
+    TensorExpr::SoftmaxSum { axis, logit: Box::new(logit), value: Box::new(value), visible: None }
 }
 
 fn attention_parts() -> Attention {

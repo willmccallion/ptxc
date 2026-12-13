@@ -3066,3 +3066,32 @@ the old one.
   the mask. The two compute the same: every row sees its own key, so a
   hidden key's exponential underflows to 0 against the row's maximum
   either way. On GPT-2's export all twelve attentions become causal.
+
+## D119. A softmax sum limits each output's keys, and warps skip hidden ones
+
+- **Context:** causal attention hid a key with a select in the logit,
+  negative infinity past the query (D48), so every kernel computed every
+  key's score and exponential. Above the diagonal a tile of keys is
+  hidden from every row of a warp; FlashAttention-2's kernels skip such
+  tiles (#291).
+- **Options:** keep the select and have lowering recognise its pattern;
+  or say in the IR which keys an output sees.
+- **Choice:** `TensorExpr::SoftmaxSum` gains `visible`, an index over the
+  spatial axes: the last key each output element sees, the keys after it
+  weighing nothing. Causal attention's `Y` sets it to the query plus the
+  past and drops causality from its scores' bias; its QK outputs, which
+  are no softmax sum, keep it there. A thread per row runs its row and
+  element updates only for a visible key. A tensorized softmax sum masks
+  each score past its row's limit to negative infinity, and runs each
+  step of 16 keys only where its first key is at or before the limit of
+  the warp's last row, where the limit provably grows with the row; the
+  block's copies of K and V are not skipped, as the pipeline fills them
+  ahead. The verifier now tells apart a condition every thread of a block
+  agrees on, under which a barrier may sit, from one every lane of each
+  warp agrees on, under which a fragment statement may sit: a block
+  index, and `threadIdx.y` where `threadIdx.x` spans whole warps (or `z`
+  where `x` and `y` do), are warp-uniform.
+- **Reason:** the limit states the semantics, so each lowering chooses how
+  to honour it. On GPT-2 in f16 at a locked 2295 MHz the skip takes 2.382
+  and 14.61 ms at batches 1 and 8 against 2.416 and 14.94 ms without it,
+  1.4 and 2.2% faster, and it grows with the sequence.

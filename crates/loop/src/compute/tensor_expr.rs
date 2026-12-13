@@ -85,7 +85,8 @@ pub enum TensorExpr {
     },
     /// `value` weighted by the softmax of `logit` along `axis`, summed:
     /// `sum over k of exp(logit_k - m) * value_k / sum over k of
-    /// exp(logit_k - m)`, `m` the largest logit, in f32. Attention's output
+    /// exp(logit_k - m)`, `m` the largest logit, in f32, over the
+    /// positions `k` up to `visible`. Attention's output
     /// is one, its logit a scaled product of query and key and its value an
     /// element of V, computed in one pass as FlashAttention-2's online
     /// softmax does.
@@ -97,6 +98,11 @@ pub enum TensorExpr {
         logit: Box<Self>,
         /// The f32 value each position contributes.
         value: Box<Self>,
+        /// The last position along `axis` each output element sees, an
+        /// index over the spatial axes, as causal attention lets a query
+        /// see its own key and those before it; the positions after it
+        /// weigh nothing (D119). Every position where `None`.
+        visible: Option<ExprId>,
     },
 }
 
@@ -125,6 +131,11 @@ impl TensorExpr {
         match self {
             Self::Load { index, .. } => index.clone(),
             Self::Index { index, .. } => vec![*index],
+            Self::SoftmaxSum { visible: Some(visible), .. } => {
+                let mut indices = vec![*visible];
+                indices.extend(self.operands().into_iter().flat_map(Self::indices));
+                indices
+            }
             _ => self.operands().into_iter().flat_map(Self::indices).collect(),
         }
     }

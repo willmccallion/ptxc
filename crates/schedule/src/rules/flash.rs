@@ -148,7 +148,7 @@ fn flash(
 /// has an `m16n8k16` for with an f32 sum, each indexed by plain axes.
 fn attention(compute: &ComputeDef, target: &Target) -> Option<Attention> {
     let reduction = compute.outputs().first()?.expr.reduction()?;
-    let TensorExpr::SoftmaxSum { axis: key, logit, value } = reduction else { return None };
+    let TensorExpr::SoftmaxSum { axis: key, logit, value, .. } = reduction else { return None };
     let TensorExpr::Reduce { op: ReduceOp::Sum, axes, body } = logit.reduction()? else {
         return None;
     };

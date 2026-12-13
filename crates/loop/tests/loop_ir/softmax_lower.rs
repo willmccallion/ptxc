@@ -11,7 +11,9 @@ use ptxc_loop::{
     BinaryOp, ComputeBuilder, ComputeName, LoopId, Open, Primitive, ReduceOp, Scalar, Schedule,
     ScheduleError, SoftmaxSumError, SplitFactor, TensorExpr, TensorName, ThreadAxis, VarName, run,
 };
-use ptxc_testkit::softmax_sum::{Attention as Extents, AttentionInputs, SCALE, attention};
+use ptxc_testkit::softmax_sum::{
+    Attention as Extents, AttentionInputs, Keys, SCALE, attention, keyed_attention,
+};
 use std::sync::Arc;
 
 /// The softmax-weighted sums in f64, as the definition reads: the largest
@@ -185,6 +187,7 @@ fn a_product_over_an_axis_no_index_reads_runs_its_every_iteration() {
         axis: key_axis,
         logit: Box::new(logit),
         value: Box::new(load(value, &[key])),
+        visible: None,
     };
     compute.output(TensorName::new("y"), weighted);
     let schedule = Schedule::new(Arc::new(compute.finish().unwrap()));
@@ -280,6 +283,7 @@ fn a_gathered_index_is_refused() {
         axis: key_axis,
         logit: Box::new(load(value, &[wrapped])),
         value: Box::new(load(value, &[key])),
+        visible: None,
     };
     compute.output(TensorName::new("y"), weighted);
     let schedule = Schedule::new(Arc::new(compute.finish().unwrap()));
@@ -307,4 +311,47 @@ proptest::proptest! {
             assert_close(&floats(&actual[0]), &expected(&inputs, extents));
         }
     }
+}
+
+/// Each row's keys after its own hidden, as a mask the reference reads.
+fn causal_hiding(extents: Extents) -> Vec<bool> {
+    (0..extents.rows).flat_map(|row| (0..extents.keys).map(move |key| key > row)).collect()
+}
+
+#[test]
+fn a_limited_softmax_sum_sees_each_rows_keys_up_to_its_own_on_any_nest() {
+    let extents = Extents { rows: 5, keys: 5, depth: 3, width: 4 };
+    let compute = keyed_attention(extents, (false, Keys::UpToRow { past: 0 }), DType::F32);
+    let inputs = AttentionInputs::new(extents, None);
+    let reference = AttentionInputs { hidden: Some(causal_hiding(extents)), ..inputs.clone() };
+    let expected = expected(&reference, extents);
+    let default = Schedule::new(Arc::clone(&compute));
+    let mut rows_inside = Schedule::new(Arc::clone(&compute));
+    let [row, _, key, _] = nest(&rows_inside)[..] else { panic!() };
+    apply(&mut rows_inside, Primitive::Reorder { order: vec![key, row] });
+
+    for schedule in [default, rows_inside] {
+        let actual = run_schedule(schedule, &inputs, extents);
+
+        assert_close(&actual, &expected);
+    }
+}
+
+#[test]
+fn a_limit_reading_the_keys_is_refused() {
+    let mut compute = ComputeBuilder::new(ComputeName::new("limited"));
+    let value = compute.input(TensorName::new("v"), DType::F32, shape(&[3]));
+    let (_, _) = compute.spatial(VarName::new("one"), Dim::new(1));
+    let (key_axis, key) = compute.reduce_axis(VarName::new("key"), Dim::new(3));
+    let weighted = TensorExpr::SoftmaxSum {
+        axis: key_axis,
+        logit: Box::new(load(value, &[key])),
+        value: Box::new(load(value, &[key])),
+        visible: Some(key),
+    };
+    compute.output(TensorName::new("y"), weighted);
+
+    let error = compute.finish().unwrap_err();
+
+    assert_eq!(error, ptxc_loop::ComputeError::ReduceAxisOutOfScope(VarName::new("key")));
 }

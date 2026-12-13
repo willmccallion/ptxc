@@ -119,6 +119,7 @@ impl Lowerer<'_> {
             store(rows.total, total),
             store(rows.max, new_max),
         ]);
+        let update = Self::when_visible(roles, update);
         let guards = self.guards_within(roles, &roles.rows);
         self.wrap_guarded_loops(&roles.rows, &guards, &update)
     }
@@ -148,6 +149,7 @@ impl Lowerer<'_> {
                 addend: Box::new(rescaled),
             },
         };
+        let update = Self::when_visible(roles, update);
         let guards = self.guards_within(roles, &roles.elements);
         self.wrap_guarded_loops(&roles.elements, &guards, &update)
     }

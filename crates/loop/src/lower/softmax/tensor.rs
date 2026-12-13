@@ -8,11 +8,12 @@
 
 mod online;
 
-use crate::compute::{IterVarId, Scalar, TensorExpr};
+use crate::compute::{BinaryOp, IterVarId, Scalar, TensorExpr};
 use crate::expr::{ExprId, VarId};
 use crate::lower::context::Lowerer;
+use crate::lower::guards::largest_at;
 use crate::schedule::{LoopId, LoopKind, TensorizedSoftmax};
-use crate::stmt::{BufferId, FragmentTile, KernelVar, Stmt, ValueExpr};
+use crate::stmt::{BufferId, Condition, FragmentTile, KernelVar, Stmt, ValueExpr};
 use ptxc_core::{DType, Idx};
 use ptxc_target::MmaShape;
 
@@ -49,22 +50,27 @@ impl Fragments {
 
 impl Lowerer<'_> {
     /// The loops computing the one output, a softmax sum over `axis` by
-    /// `logit`, tensorized as `tile` describes.
+    /// `logit` up to `visible`, tensorized as `tile` describes.
     pub(in crate::lower) fn tensorized_softmax(
         &mut self,
         tile: &TensorizedSoftmax,
-        (axis, logit): (IterVarId, &TensorExpr),
+        (axis, logit, visible): (IterVarId, &TensorExpr, Option<ExprId>),
     ) -> Stmt {
         let steps = self.steps(tile, axis);
         let fragments = self.softmax_fragments(tile, &steps);
         let rows = self.warp_rows(tile);
         let init = self.initial_state(&rows, &fragments, &steps);
+        let visible = visible.map(|visible| self.key_visible(axis, visible));
         let per_key = Stmt::Seq(vec![
             self.scores(tile, &fragments, &steps),
-            self.logits(tile, logit, &fragments),
+            self.logits(tile, (logit, visible), &fragments),
             self.online_softmax(&rows, &fragments, &steps),
             self.weighted_values(tile, &fragments, &steps),
         ]);
+        let per_key = match visible.and_then(|visible| self.seen_by_warp(tile, visible)) {
+            Some(condition) => Stmt::If { condition, then: Box::new(per_key), otherwise: None },
+            None => per_key,
+        };
         let keys = self.wrap_loops(&steps.keys, per_key);
         let write_back = self.tensor_write_back(tile, &rows, &fragments, &steps);
         let buffers = fragments.buffers().into_iter().chain(rows.buffers());
@@ -134,11 +140,12 @@ impl Lowerer<'_> {
     }
 
     /// Each score tile's elements set to the logit: the logit's expression
-    /// with its product the score, at the score's row and key.
+    /// with its product the score, at the score's row and key, and negative
+    /// infinity at a key past the row's `visible` limit.
     fn logits(
         &mut self,
         tile: &TensorizedSoftmax,
-        logit: &TensorExpr,
+        (logit, visible): (&TensorExpr, Option<Condition>),
         fragments: &Fragments,
     ) -> Stmt {
         let [m, _, k] = tile.tile.loops.map(|id| VarId::new(id.index()));
@@ -147,6 +154,10 @@ impl Lowerer<'_> {
         for (index, &scores) in fragments.scores.iter().enumerate() {
             let column = self.vars.push(KernelVar::Loop(crate::compute::VarName::new("key")));
             let value = self.value(logit, &ValueExpr::Element(scores.buffer));
+            let value = match visible {
+                Some(visible) => hidden_past(visible, value),
+                None => value,
+            };
             let start = self.constant(width * i64::try_from(index).unwrap_or(i64::MAX));
             let column_expr = self.exprs.var(column);
             let key = self.exprs.add(start, column_expr);
@@ -154,6 +165,19 @@ impl Lowerer<'_> {
             updates.push(Stmt::FragmentUpdate { fragment: scores, row: m, column, value });
         }
         Stmt::Seq(updates)
+    }
+
+    /// That the current 16 keys hold one the warp's last row sees: their
+    /// first at or before that row's limit, where `visible` limits each
+    /// row's keys and the limit grows with the row; `None` where it does
+    /// not provably grow, and every step runs.
+    fn seen_by_warp(&mut self, tile: &TensorizedSoftmax, visible: Condition) -> Option<Condition> {
+        let [m, _, k] = tile.tile.loops.map(|id| VarId::new(id.index()));
+        let last_row = i64::try_from(tile.tile.instruction.shape.m.get()).ok()? - 1;
+        let bound = largest_at(&mut self.exprs, visible.bound, &[(m, last_row)])?;
+        let zero = self.constant(0);
+        let first_key = self.exprs.substitute(visible.index, k, zero);
+        Some(Condition { index: self.simplify(first_key), bound: self.simplify(bound) })
     }
 
     /// The probabilities packed into a multiplicand, then for each output
@@ -218,5 +242,17 @@ impl Lowerer<'_> {
                 addend: sub(self, addend),
             },
         }
+    }
+}
+
+/// `value`, or negative infinity where `visible` fails: a key the row does
+/// not see.
+fn hidden_past(visible: Condition, value: ValueExpr) -> ValueExpr {
+    let index = |index| Box::new(ValueExpr::Index { index, dtype: DType::I64 });
+    let seen = ValueExpr::Binary(BinaryOp::Less, index(visible.index), index(visible.bound));
+    ValueExpr::Select {
+        condition: Box::new(seen),
+        then: Box::new(value),
+        otherwise: Box::new(ValueExpr::Const(Scalar::lowest(DType::F32))),
     }
 }

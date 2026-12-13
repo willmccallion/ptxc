@@ -12,11 +12,12 @@ use super::NodeContext;
 use crate::builder::{GroupBuilder, StageBuilder};
 use crate::compose::{add, div, f32, mul, sub, unary};
 use crate::error::LowerError;
+use crate::ops::shape::shifted;
 use crate::precision::convert;
 use crate::stage::{Binding, IntermediateId, LoweredGroup};
 use geometry::Geometry;
 use ptxc_core::{DType, Dim, Shape};
-use ptxc_graph::{AttentionAttrs, F32Attr, Presence, QkOutput, ValueId};
+use ptxc_graph::{AttentionAttrs, Causality, F32Attr, Presence, QkOutput, ValueId};
 use ptxc_loop::{ReduceOp, TensorExpr, UnaryOp};
 use reads::{Point, bias, key_or_value, query};
 
@@ -143,7 +144,8 @@ fn probability(
 }
 
 /// `Y`, laid out as `Y` is: the softmax sum over the keys of the values
-/// by the masked scores (D113).
+/// by the masked scores (D113), each query seeing the keys up to its own
+/// where attention is causal (D119).
 fn output_stage(
     cx: &NodeContext<'_>,
     group: &mut GroupBuilder<'_>,
@@ -154,12 +156,21 @@ fn output_stage(
     let mut stage = group.stage(cx.name(), ty.shape());
     let [batch, head, at, element] = geometry.y_point(cx, &mut stage)?;
     let (key_axis, key) = stage.reduce_axis(geometry.total());
-    let logit = masked_scores(cx, &mut stage, (geometry, attrs), [batch, head, at, key])?;
+    let unhidden = geometry.without_causality();
+    let logit = masked_scores(cx, &mut stage, (&unhidden, attrs), [batch, head, at, key])?;
     let kv_head = geometry.kv_head(cx, &mut stage, head)?;
     let values = (geometry.v, geometry.past_value, geometry.v_head_size);
     let value = key_or_value(cx, &mut stage, geometry, values, [batch, kv_head, key, element])?;
-    let weighted =
-        TensorExpr::SoftmaxSum { axis: key_axis, logit: Box::new(logit), value: Box::new(value) };
+    let visible = match geometry.causality {
+        Causality::Causal => Some(shifted(stage.exprs(), at, cx.signed(geometry.past)?)),
+        Causality::Full => None,
+    };
+    let weighted = TensorExpr::SoftmaxSum {
+        axis: key_axis,
+        logit: Box::new(logit),
+        value: Box::new(value),
+        visible,
+    };
     stage.output(Binding::Value(y), convert(weighted, DType::F32, ty.dtype()));
     let stage = cx.finish(stage)?;
     group.push(stage);

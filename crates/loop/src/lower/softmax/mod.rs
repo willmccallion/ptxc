@@ -13,7 +13,7 @@ use super::context::Lowerer;
 use crate::compute::{IterVarId, TensorExpr};
 use crate::expr::{ExprId, VarId};
 use crate::schedule::{Guard, LoopId, LoopKind};
-use crate::stmt::{BufferId, MemScope, Stmt};
+use crate::stmt::{BufferId, Condition, MemScope, Stmt};
 use ptxc_core::{DType, Dim, Idx};
 use std::collections::BTreeSet;
 
@@ -30,6 +30,9 @@ struct Roles {
     rows: Vec<LoopId>,
     /// Every spatial loop: the output elements.
     elements: Vec<LoopId>,
+    /// That the current key is visible, where the softmax sum limits its
+    /// keys (D119).
+    visible: Option<Condition>,
 }
 
 /// A row's running values, local buffers over the rows' points.
@@ -70,10 +73,10 @@ struct Weighted {
 
 impl Lowerer<'_> {
     /// The loops computing the one output, whose expression holds the
-    /// softmax sum over `axis` of `value` by `logit`.
+    /// softmax sum over `axis` of `value` by `logit`, up to `visible`.
     pub(super) fn softmax_sum(
         &mut self,
-        axis: IterVarId,
+        (axis, visible): (IterVarId, Option<ExprId>),
         logit: &TensorExpr,
         value: &TensorExpr,
     ) -> Stmt {
@@ -83,7 +86,8 @@ impl Lowerer<'_> {
             .position(|&id| self.tree.loops()[id].kind == LoopKind::Reduce)
             .unwrap_or(serial.len());
         let (outer, inner) = serial.split_at(first);
-        let roles = self.roles(axis, logit, inner);
+        let mut roles = self.roles(axis, logit, inner);
+        roles.visible = visible.map(|visible| self.key_visible(axis, visible));
         let rows = self.row_state(logit, &roles.rows);
         let weighted = self.weighted(&roles.elements);
         let init = self.initialise_sums(&roles, &rows, &weighted);
@@ -120,7 +124,25 @@ impl Lowerer<'_> {
             .copied()
             .filter(|id| self.tree.loops()[*id].kind == LoopKind::Reduce || rows.contains(id))
             .collect();
-        Roles { inner: inner.to_vec(), keys, product, rows, elements }
+        Roles { inner: inner.to_vec(), keys, product, rows, elements, visible: None }
+    }
+
+    /// The condition that the current key along `axis` is at or before
+    /// `visible`, the compute-level limit.
+    pub(super) fn key_visible(&mut self, axis: IterVarId, visible: ExprId) -> Condition {
+        let index = self.tree.axis_index(axis);
+        let limit = self.translate(visible);
+        let one = self.constant(1);
+        let bound = self.exprs.add(limit, one);
+        Condition { index, bound: self.simplify(bound) }
+    }
+
+    /// `stmt` run only for a visible key, where the softmax sum limits them.
+    fn when_visible(roles: &Roles, stmt: Stmt) -> Stmt {
+        match roles.visible {
+            Some(condition) => Stmt::If { condition, then: Box::new(stmt), otherwise: None },
+            None => stmt,
+        }
     }
 
     /// The loops other than `keys` whose variables `logit`'s indices read,

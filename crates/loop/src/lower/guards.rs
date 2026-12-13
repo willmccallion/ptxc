@@ -168,7 +168,11 @@ impl Lowerer<'_> {
 /// `index` with each variable of `lasts` at its last value, where that is
 /// `index`'s largest: where each variable enters it only as itself, with a
 /// positive coefficient, so `index` grows with it.
-fn largest_at(exprs: &mut ExprArena, index: ExprId, lasts: &[(VarId, i64)]) -> Option<ExprId> {
+pub(super) fn largest_at(
+    exprs: &mut ExprArena,
+    index: ExprId,
+    lasts: &[(VarId, i64)],
+) -> Option<ExprId> {
     let sum = LinearSum::of(exprs, index)?;
     let increasing = |var: VarId| {
         sum.terms().all(|(atom, coefficient)| {

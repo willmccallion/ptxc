@@ -77,7 +77,9 @@ pub(super) fn check_softmax_sum(
     tiles: (&[Vec<Dim>], ThreadsPerBlock),
 ) -> Result<Option<TensorizedSoftmax>, ScheduleError> {
     let reduction = compute.outputs().first().and_then(|output| output.expr.reduction());
-    let Some(TensorExpr::SoftmaxSum { axis, logit, value }) = reduction else { return Ok(None) };
+    let Some(TensorExpr::SoftmaxSum { axis, logit, value, .. }) = reduction else {
+        return Ok(None);
+    };
     if compute.vars().iter().any(|var| matches!(var, IndexVar::Loaded { .. })) {
         return Err(SoftmaxSumError::Gather.into());
     }
