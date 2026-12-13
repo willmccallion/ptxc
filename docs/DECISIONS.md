@@ -2862,3 +2862,37 @@ the old one.
   rule's (#290), as for every other reduction. One fixed form keeps the
   rest of the loop IR's reductions as they are: a generic tuple reducer
   would buy nothing until a second op needs one.
+
+## D112. A softmax sum lowers as the online softmax, a thread per row
+
+- **Context:** D111 left lowering a softmax sum to a later step; until
+  then validation refused it. The pass must give the two-pass softmax's
+  answer, NaN where every key is hidden, and work on the nests a schedule
+  makes, with nothing staged until the tiled rule (#290).
+- **Options:**
+  - the four stages' two passes inside one kernel, recomputing each logit;
+  - FlashAttention-2's one pass with running statistics per query row.
+- **Choice:** the one pass. Lowering splits the loops inside the first
+  key loop by role: the keys; the product's loops and the spatial loops
+  the logit reads (the rows); every spatial loop (the elements). Inside
+  the keys, three nests run in turn: the product per row, the row update
+  (maximum, sum, the rescale `exp(old - new maximum)` and the key's
+  weight), and the element update `weighted * rescale + weight * value`.
+  Each nest checks only the guards over the keys, its own loops and the
+  loops outside the keys. While a row's maximum is negative infinity the
+  exponentials subtract 0, as FlashAttention-2's kernels do, so a hidden
+  key before the first visible one weighs `exp(-inf) = 0` instead of
+  making the row NaN; a row hiding every key ends with a sum of 0 and is
+  NaN, as the two-pass softmax is. Over no keys the output is 0, as a sum
+  of nothing is. Validation accepts a nest whose key loops are serial and
+  come first from the first reduction loop on, over the keys alone, with
+  no staged input, tensorized tile, vectorized loop or gather; it names
+  the first rule broken. The default rule, `thread_per_row`, fuses the
+  spatial loops the logit reads into rows spread over blocks of 256
+  threads, then runs the keys, the product, and the row's elements.
+- **Reason:** one pass reads each key and value once per row and never
+  stores a score, and a row's statistics stay in registers. It matches
+  the loop interpreter bit for bit on the GPU, and the f64 softmax within
+  f32's rounding on every nest validation accepts. It does not use tensor
+  cores: the tiled rule (#290) shares K and V tiles between a block's rows
+  and computes the products with `mma`.

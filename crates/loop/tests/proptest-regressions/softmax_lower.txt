@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 73cfba8afbeaac0dd1aaac64e89f852079eacd765e9465e303cb87f14a68f040 # shrinks to extents = Extents { rows: 1, keys: 1, depth: 1, width: 1 }, steps = [], binds = []

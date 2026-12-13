@@ -13,9 +13,11 @@ mod peel;
 mod pipeline;
 mod reduction;
 mod reindex;
+mod softmax;
 mod tensorize;
 mod warp_reduce;
 
+use crate::compute::TensorExpr;
 use crate::schedule::{LoopAnnotation, LoopKind, Schedule, Validated};
 use crate::stmt::{LaunchShape, LoweredKernel, MemScope};
 pub(crate) use cache::{slots_at, stored_extents, tile_extents};
@@ -42,6 +44,9 @@ impl Schedule<Validated> {
         });
         let body = match (&reduction, shared, self.product()) {
             (None, _, _) => lowerer.elementwise(),
+            (Some(TensorExpr::SoftmaxSum { axis, logit, value }), _, _) => {
+                lowerer.softmax_sum(*axis, logit, value)
+            }
             (Some(_), _, Some(product)) => lowerer.tensorized(product),
             (Some(reduction), None, None) => lowerer.reduction(reduction),
             (Some(reduction), Some(shared), None) => lowerer.cross_thread(reduction, shared),

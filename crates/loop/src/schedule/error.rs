@@ -2,6 +2,7 @@
 
 use super::loop_tree::LoopId;
 use super::primitive::ThreadAxis;
+use super::validate_softmax::SoftmaxSumError;
 use crate::compute::{RfactorError, TensorName, TensorParamId, VarName};
 use ptxc_core::{ByteSize, Dim};
 use ptxc_target::{SmemBytes, ThreadsPerBlock};
@@ -13,10 +14,9 @@ pub enum ScheduleError {
     /// A reduction could not be split (D75).
     #[error(transparent)]
     Rfactor(#[from] RfactorError),
-    /// A definition whose reduction is a softmax sum, which lowering does
-    /// not build yet (#289).
-    #[error("a softmax sum cannot be lowered yet")]
-    SoftmaxSum,
+    /// A softmax sum's nest that lowering does not build (D111).
+    #[error(transparent)]
+    SoftmaxSum(#[from] SoftmaxSumError),
     /// A loop that is not in the nest: unknown, or split or fused away.
     #[error("loop {0} is not in the loop nest")]
     NotInNest(VarName),

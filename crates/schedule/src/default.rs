@@ -1,25 +1,27 @@
 //! Heuristic choices for workloads that have no tuning record: a matrix
 //! product, or a convolution as an implicit GEMM, is tiled on tensor cores
 //! where the target has an `mma` for its types and on CUDA cores
-//! otherwise, an injective stage spreads over blocks of threads, and any
-//! other reduction gives each output element a thread if it reduces no
+//! otherwise, an injective stage spreads over blocks of threads, a softmax
+//! sum gives each row a thread, and any other reduction gives each output element a thread if it reduces no
 //! more values than a warp has, and each output row a block whose threads
 //! combine through shared memory if it reduces more. Each is a rule at
 //! its default point; the rules that apply are a workload's sketches.
 
 use crate::rule::{RuleError, ScheduleRule, Sketch};
 use crate::rules::products::{CudaCoreProduct, TensorCoreProduct};
+use crate::rules::softmax::is_softmax_sum;
 use crate::rules::warp_gemv::{self, WarpGemv};
-use crate::rules::{BLOCK_PER_ROW, ELEMENTWISE, THREAD_PER_OUTPUT};
+use crate::rules::{BLOCK_PER_ROW, ELEMENTWISE, THREAD_PER_OUTPUT, THREAD_PER_ROW};
 use ptxc_loop::{ComputeDef, IterKind, Schedule, Validated};
 use ptxc_target::Target;
 use std::sync::Arc;
 
 /// Every rule, in the order the defaults prefer them.
-const RULES: [&dyn ScheduleRule; 6] = [
+const RULES: [&dyn ScheduleRule; 7] = [
     &WarpGemv,
     &TensorCoreProduct,
     &CudaCoreProduct,
+    &THREAD_PER_ROW,
     &THREAD_PER_OUTPUT,
     &BLOCK_PER_ROW,
     &ELEMENTWISE,
@@ -51,7 +53,8 @@ pub fn default_sketch(compute: &Arc<ComputeDef>, target: &Target) -> Sketch {
 }
 
 /// The rule `compute` takes with no tuning record: the first of the tiled
-/// rules that applies; for any other reduction, a thread per output where
+/// rules that applies; a thread per row for a softmax sum; for any other
+/// reduction, a thread per output where
 /// it reduces no more values than a warp has (D73) and a block per row
 /// where it reduces more; and the elementwise rule for the rest.
 fn default_rule(compute: &ComputeDef, target: &Target) -> &'static dyn ScheduleRule {
@@ -61,6 +64,9 @@ fn default_rule(compute: &ComputeDef, target: &Target) -> &'static dyn ScheduleR
     let tiled = [&TensorCoreProduct as &dyn ScheduleRule, &CudaCoreProduct];
     if let Some(rule) = tiled.into_iter().find(|rule| rule.applies(compute, target)) {
         return rule;
+    }
+    if is_softmax_sum(compute) {
+        return &THREAD_PER_ROW;
     }
     let reduced = compute.iter_vars().iter().filter(|axis| axis.kind == IterKind::Reduce);
     let reduced: Option<u64> = reduced.map(|axis| axis.extent.get()).reduce(u64::saturating_mul);

@@ -225,6 +225,12 @@ impl LoopTree {
         self.nest.contains(&id).then_some(id)
     }
 
+    /// The nest's loops `axis`'s index reads, outermost first.
+    pub(crate) fn loops_over(&self, axis: IterVarId) -> Vec<LoopId> {
+        let vars = self.exprs.vars(self.axes[axis]);
+        self.nest.iter().copied().filter(|&id| vars.contains(&Self::var_of(id))).collect()
+    }
+
     /// The guards the nest must check.
     pub fn guards(&self) -> &[Guard] {
         &self.guards

@@ -5,12 +5,10 @@ use crate::compute_build::{binary, f32_const, load, shape};
 use ptxc_core::{DType, Dim, Idx, Shape};
 use ptxc_loop::{
     BinaryOp, ComputeBuilder, ComputeDef, ComputeError, ComputeName, ExprId, IterVarId, ReduceOp,
-    RfactorError, Schedule, ScheduleError, Slices, TensorExpr, TensorName, TensorParamId, VarName,
-    inline, print_compute, rfactor,
+    RfactorError, Slices, TensorExpr, TensorName, TensorParamId, VarName, inline, print_compute,
+    rfactor,
 };
-use ptxc_target::{SmVersion, preset};
 use ptxc_testkit::golden;
-use std::sync::Arc;
 
 /// `y[q, e]` of attention over 4 keys of head size 2: query `q: f32[3, 2]`,
 /// keys `k: f32[4, 2]`, values `v: f32[4, 5]`.
@@ -166,15 +164,6 @@ fn logits_and_values_other_than_f32_are_refused() {
     let error = reject(b, softmax_sum(key_axis, load(half, &[key]), load(float, &[key])));
 
     assert_eq!(error, ComputeError::UnsupportedDType { op: "softmax_sum", dtype: DType::F16 });
-}
-
-#[test]
-fn validation_refuses_a_softmax_sum_until_it_lowers() {
-    let schedule = Schedule::new(Arc::new(attention()));
-
-    let error = schedule.validate(&preset(SmVersion::SM_89).unwrap()).unwrap_err();
-
-    assert_eq!(error, ScheduleError::SoftmaxSum);
 }
 
 #[test]
