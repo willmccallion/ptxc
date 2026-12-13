@@ -1,7 +1,9 @@
 //! The `Pass` trait and `PassManager`, which verifies the graph after every
 //! pass in debug builds and in tests.
 
-use crate::passes::{Canonicalize, ChooseLayouts, ConstFold, Cse, Dce, FoldQdq, Simplify};
+use crate::passes::{
+    Canonicalize, ChooseLayouts, ConstFold, Cse, Dce, FoldQdq, FuseAttention, Simplify,
+};
 use ptxc_core::SizeError;
 use ptxc_graph::{CycleError, Graph, RewriteError, VerifyError};
 use ptxc_interp::InterpError;
@@ -87,6 +89,7 @@ impl PassManager {
     /// The passes the compiler runs.
     pub fn standard() -> Self {
         Self::new(vec![
+            Box::new(FuseAttention),
             Box::new(Simplify),
             Box::new(FoldQdq),
             Box::new(ConstFold),

@@ -59,7 +59,10 @@ fn fused(name: &'static str, mask: AttentionMask) -> RewriteRule {
         capture: OUTPUT,
     };
     let rhs = Template::Node { op: OpTemplate::Attention { scale: SCALE, mask }, operands };
-    let mut guards = vec![Guard::LastAxisSoftmax(PROBABILITIES)];
+    // NOTE: ONNX Runtime fuses attention of any float type. ptxc fuses only
+    // half precision, whose fused stage runs on tensor cores; an f32 one
+    // runs a thread per row, slower than the unfused chain's products (D117).
+    let mut guards = vec![Guard::LastAxisSoftmax(PROBABILITIES), Guard::HalfPrecision(QUERY)];
     guards.extend(intermediates.into_iter().map(Guard::SoleReader));
     RewriteRule { name, lhs, rhs, guard: Guard::All(guards) }
 }

@@ -224,7 +224,7 @@ them, lowering gives a reshape a copy stage like any other op.
   which folding frees, or 4 KiB, whichever is more; otherwise each of its
   nodes is weighed alone (D85). It never materialises a broadcast, widens
   a weight's type or copies a weight another node still reads. The standard
-  passes simplify, then fold quantization, then fold constants, then
+  passes fuse attention, then simplify, then fold quantization, then fold constants, then
   canonicalise, then eliminate common subexpressions, then dead code, then
   choose layouts.
 - **QDQ folding** (`rules/qdq.rs`, D86) turns a `Dequantize → MatMul` chain
@@ -256,10 +256,9 @@ them, lowering gives a reshape a copy stage like any other op.
   (D94).
   `OneNodePerGroup` runs each node alone, for tests and comparison.
 - The attention matcher (`FuseAttention`, D110) rewrites the chain
-  `softmax(Q Kᵀ * scale + mask) V` into one `Attention` node before
-  simplification, so the partitioner sees attention whole. The standard
-  pipeline runs it once the tiled rule (#290) schedules the fused stage
-  faster than the unfused chain (D113).
+  `softmax(Q Kᵀ * scale + mask) V` into one `Attention` node, first in the
+  standard pipeline, so the partitioner sees attention whole. It fuses
+  half precision alone, whose stage runs on tensor cores (D117).
 
 ### Reference interpreter (`ptxc-interp`)
 
