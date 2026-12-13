@@ -144,3 +144,16 @@ const GPT2_F16_EXPORT: Export = Export { model: "gpt2", precision: Precision::F1
 /// cores (D117, D118).
 pub const GPT2_F16: ModelCheck =
     ModelCheck { export: GPT2_F16_EXPORT, tool: Tool::PyTorch(GPT2_F16_EXPORT), ..GPT2 };
+
+/// `check`'s model quantized to `precision` from its f32 export, on the
+/// same inputs, against ONNX Runtime running the same QDQ file.
+pub const fn quantized(check: ModelCheck, precision: Precision) -> ModelCheck {
+    let export = Export { model: check.export.model, precision };
+    ModelCheck { export, tool: Tool::OnnxRuntime, ..check }
+}
+
+/// ResNet-50 in int8 QDQ on 16 ImageNetV2 images.
+pub const RESNET50_INT8: ModelCheck = quantized(RESNET50, Precision::Int8);
+
+/// BERT-base in int8 QDQ on random token ids.
+pub const BERT_BASE_INT8: ModelCheck = quantized(BERT_BASE, Precision::Int8);

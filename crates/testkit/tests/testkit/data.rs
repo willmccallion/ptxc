@@ -29,10 +29,12 @@ fn the_node_tests_live_under_the_pinned_tag() {
 }
 
 #[test]
-fn a_missing_model_names_the_command_that_exports_it_in_its_precision() {
-    for (precision, directory, option) in [
-        (Precision::F32, "no-such-model", ""),
-        (Precision::F16, "no-such-model-f16", " --dtype f16"),
+fn a_missing_model_names_the_command_that_makes_it_in_its_precision() {
+    for (precision, directory, command) in [
+        (Precision::F32, "no-such-model", "export --model no-such-model"),
+        (Precision::F16, "no-such-model-f16", "export --model no-such-model --dtype f16"),
+        (Precision::Int8, "no-such-model-int8", "quantize --model no-such-model --dtype int8"),
+        (Precision::Fp8, "no-such-model-fp8", "quantize --model no-such-model --dtype fp8"),
     ] {
         let export = Export { model: "no-such-model", precision };
 
@@ -45,9 +47,7 @@ fn a_missing_model_names_the_command_that_exports_it_in_its_precision() {
             "{}",
             path.display()
         );
-        let expected = format!(
-            "uv run --project baselines ptxc-baselines export --model no-such-model{option}"
-        );
+        let expected = format!("uv run --project baselines ptxc-baselines {command}");
         assert_eq!(fetch, expected);
     }
 }

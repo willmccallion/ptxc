@@ -3120,3 +3120,25 @@ the old one.
   files are what TensorRT's explicit quantization reads, so both compilers
   see the same scales. ptxc compiles all four models (ResNet-50 int8 to 59
   kernels, BERT-base int8 to 325).
+
+## D121. A quantized model strays from f32 no further than ONNX Runtime's
+
+- **Context:** ptxc's int8 ResNet-50 differs from ONNX Runtime's run of
+  the same QDQ file in 37% of its logits, by up to 4 output quantization
+  steps; its BERT-base hidden states by 0.087 at the median. Both
+  compilers requantize with their own rounding, so the elementwise
+  tolerances that check float models do not apply (#68).
+- **Options:** a wider elementwise tolerance, which would hide a real
+  error as well as rounding; top-1 agreement alone, which says nothing of
+  BERT; or each compiler's distance from the f32 model the QDQ model
+  approximates.
+- **Choice:** a quantized model's check compares ptxc's outputs and ONNX
+  Runtime's, on the same QDQ file and inputs, each with the f32 model's
+  reference outputs: ptxc's median and 99th-percentile absolute errors
+  must each be within 25% of ONNX Runtime's.
+- **Reason:** the check needs no tolerance tuned per model, and it holds
+  ptxc to the quantizer's own standard. On the int8 models ptxc strays
+  0.101 and 0.475 (ResNet-50, median and p99) and 0.067 and 0.269
+  (BERT-base) from f32, against ONNX Runtime's 0.103 and 0.482, and 0.069
+  and 0.280: the same distance, rounded differently. ResNet-50's 16 top-1
+  classes match ONNX Runtime's.
