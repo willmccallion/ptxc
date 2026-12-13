@@ -2896,3 +2896,29 @@ the old one.
   f32's rounding on every nest validation accepts. It does not use tensor
   cores: the tiled rule (#290) shares K and V tiles between a block's rows
   and computes the products with `mma`.
+
+## D113. Attention's output lowers as one softmax-sum stage
+
+- **Context:** D48 lowered `Attention` as four stages over f32
+  intermediates: the scores, each row's maximum, its sum, then `Y`. With
+  the softmax sum (D111) lowered in one pass (D112), `Y` needs none of
+  them.
+- **Options:** keep the stages for the outputs that read them and build
+  `Y` from them; or build `Y` as one softmax sum and the stages only for
+  an output that needs them.
+- **Choice:** `Y` is one stage: the softmax sum over every key, past ones
+  first, of the value by the logit `softcap(scale * Q K^T) + bias`, the
+  bias negative infinity where the mask, causality or a non-pad length
+  hides the key, or the additive mask's value (D48's scores, unchanged).
+  Present keys and values stay stages of their own. The QK output's matmul,
+  softcapped and masked forms recompute the scores in their own stage; only
+  its softmax form builds the scores, maximum and sum stages it reads.
+  `FuseAttention` stays out of the standard pipeline: on BERT-base in f16
+  at batch 8 the fused model takes 11.7 ms against 8.8 ms unfused (median
+  of the models suite, unlocked clocks, back to back), as a thread per row
+  runs the products on CUDA cores where the unfused chain runs them on
+  tensor cores. The tiled rule (#290) turns it on.
+- **Reason:** the scores never reach memory, so the stage's traffic is
+  linear in the sequence; every attention case of the op family agrees
+  with the reference interpreter in every option, and BERT-base fused
+  matches PyTorch on its 256 sequences in f32 and f16.

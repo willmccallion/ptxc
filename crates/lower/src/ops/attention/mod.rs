@@ -1,7 +1,9 @@
-//! ONNX `Attention`, unfused (D48): the scores `softcap(scale * Q K^T) + bias`,
-//! each row's maximum and sum of exponentials, then `Y = softmax(scores) V`,
-//! each a stage over f32 intermediates. Present keys and values and the QK
-//! intermediate are stages of their own, built only when read.
+//! ONNX `Attention`: `Y` is one stage, the softmax sum over the keys of the
+//! values by the scores `softcap(scale * Q K^T) + bias`, computed in one pass
+//! as FlashAttention-2 does (D113). Present keys and values and the QK
+//! intermediate are stages of their own, built only when read; the QK
+//! softmax alone takes the scores and each row's maximum and sum of
+//! exponentials as f32 intermediates first (D48).
 
 mod geometry;
 mod reads;
@@ -55,6 +57,21 @@ fn scaled_scores(
     })
 }
 
+/// The score at `point`: `softcap(scale * Q K^T)` plus the bias the mask,
+/// causality and non-pad lengths give.
+fn masked_scores(
+    cx: &NodeContext<'_>,
+    stage: &mut StageBuilder<'_>,
+    (geometry, attrs): (&Geometry, &AttentionAttrs),
+    point: Point,
+) -> Result<TensorExpr, LowerError> {
+    let scaled = scaled_scores(cx, stage, (geometry, attrs), point, true)?;
+    Ok(match bias(cx, stage, geometry, point)? {
+        Some(bias) => add(scaled, bias),
+        None => scaled,
+    })
+}
+
 /// The scores and each row's maximum and sum of exponentials.
 struct Softmax {
     scores: IntermediateId,
@@ -72,11 +89,7 @@ fn softmax(
     let scores = group.intermediate(&score_shape);
     let mut stage = group.stage(cx.named("scores"), &score_shape);
     let point = score_point(cx, &stage)?;
-    let scaled = scaled_scores(cx, &mut stage, (geometry, attrs), point, true)?;
-    let biased = match bias(cx, &mut stage, geometry, point)? {
-        Some(bias) => add(scaled, bias),
-        None => scaled,
-    };
+    let biased = masked_scores(cx, &mut stage, (geometry, attrs), point)?;
     stage.output(Binding::Intermediate(scores), biased);
     let stage = cx.finish(stage)?;
     group.push(stage);
@@ -129,27 +142,25 @@ fn probability(
     div(unary(UnaryOp::Exp, sub(score, max)), sum)
 }
 
-/// `Y = sum over keys of probability * value`, laid out as `Y` is.
+/// `Y`, laid out as `Y` is: the softmax sum over the keys of the values
+/// by the masked scores (D113).
 fn output_stage(
     cx: &NodeContext<'_>,
     group: &mut GroupBuilder<'_>,
-    geometry: &Geometry,
-    (softmax, y): (&Softmax, ValueId),
+    (geometry, attrs): (&Geometry, &AttentionAttrs),
+    y: ValueId,
 ) -> Result<(), LowerError> {
     let ty = cx.graph.value(y).ty();
     let mut stage = group.stage(cx.name(), ty.shape());
     let [batch, head, at, element] = geometry.y_point(cx, &mut stage)?;
     let (key_axis, key) = stage.reduce_axis(geometry.total());
+    let logit = masked_scores(cx, &mut stage, (geometry, attrs), [batch, head, at, key])?;
     let kv_head = geometry.kv_head(cx, &mut stage, head)?;
-    let weight = probability(&mut stage, softmax, [batch, head, at, key]);
     let values = (geometry.v, geometry.past_value, geometry.v_head_size);
     let value = key_or_value(cx, &mut stage, geometry, values, [batch, kv_head, key, element])?;
-    let sum = TensorExpr::Reduce {
-        op: ReduceOp::Sum,
-        axes: vec![key_axis],
-        body: Box::new(mul(weight, value)),
-    };
-    stage.output(Binding::Value(y), convert(sum, DType::F32, ty.dtype()));
+    let weighted =
+        TensorExpr::SoftmaxSum { axis: key_axis, logit: Box::new(logit), value: Box::new(value) };
+    stage.output(Binding::Value(y), convert(weighted, DType::F32, ty.dtype()));
     let stage = cx.finish(stage)?;
     group.push(stage);
     Ok(())
@@ -172,23 +183,46 @@ fn present_stage(
     Ok(())
 }
 
-/// The QK intermediate at the stage `kind` names.
-fn qk_stage(
+/// The QK intermediate at the stage `kind` names. The softmax reads the
+/// scores and row statistics `softmax` builds first; the others recompute
+/// the scores.
+fn qk_output(
     cx: &NodeContext<'_>,
     group: &mut GroupBuilder<'_>,
     (geometry, attrs): (&Geometry, &AttentionAttrs),
-    (output, kind, softmax): (ValueId, QkOutput, &Softmax),
+    (output, kind): (ValueId, QkOutput),
+) -> Result<(), LowerError> {
+    let scores = (geometry, attrs);
+    match kind {
+        QkOutput::MatMul => qk_stage(cx, group, output, |stage, point| {
+            scaled_scores(cx, stage, scores, point, false)
+        }),
+        QkOutput::Softcapped => qk_stage(cx, group, output, |stage, point| {
+            scaled_scores(cx, stage, scores, point, true)
+        }),
+        QkOutput::Masked => {
+            qk_stage(cx, group, output, |stage, point| masked_scores(cx, stage, scores, point))
+        }
+        QkOutput::Softmax => {
+            let statistics = softmax(cx, group, geometry, attrs)?;
+            qk_stage(cx, group, output, |stage, point| Ok(probability(stage, &statistics, point)))
+        }
+    }
+}
+
+/// A stage writing `output`, `(batch, head, query, key)`, from the f32
+/// value `score` gives at each point.
+fn qk_stage(
+    cx: &NodeContext<'_>,
+    group: &mut GroupBuilder<'_>,
+    output: ValueId,
+    score: impl FnOnce(&mut StageBuilder<'_>, Point) -> Result<TensorExpr, LowerError>,
 ) -> Result<(), LowerError> {
     let ty = cx.graph.value(output).ty();
     let mut stage = group.stage(cx.named("qk"), ty.shape());
     let point = score_point(cx, &stage)?;
-    let scores = match kind {
-        QkOutput::MatMul => scaled_scores(cx, &mut stage, (geometry, attrs), point, false)?,
-        QkOutput::Softcapped => scaled_scores(cx, &mut stage, (geometry, attrs), point, true)?,
-        QkOutput::Masked => stage.load(Binding::Intermediate(softmax.scores), point.to_vec()).expr,
-        QkOutput::Softmax => probability(&mut stage, softmax, point),
-    };
-    stage.output(Binding::Value(output), convert(scores, DType::F32, ty.dtype()));
+    let value = score(&mut stage, point)?;
+    stage.output(Binding::Value(output), convert(value, DType::F32, ty.dtype()));
     let stage = cx.finish(stage)?;
     group.push(stage);
     Ok(())
@@ -204,10 +238,9 @@ pub(in crate::ops) fn attention(
     let outputs: Vec<ValueId> = cx.node.outputs().iter().copied().collect();
     let needed = |value: &&ValueId| cx.needed.contains(value);
     let mut group = cx.group();
-    let softmax = softmax(cx, &mut group, &geometry, attrs)?;
     let mut rest = outputs.iter();
     if let Some(&y) = rest.next().filter(needed) {
-        output_stage(cx, &mut group, &geometry, (&softmax, y))?;
+        output_stage(cx, &mut group, (&geometry, attrs), y)?;
     }
     if attrs.present == Presence::Present {
         let keys = (geometry.k, geometry.past_key, geometry.head_size);
@@ -219,7 +252,7 @@ pub(in crate::ops) fn attention(
         }
     }
     if let (Some(kind), Some(&qk)) = (attrs.qk_output, rest.next().filter(needed)) {
-        qk_stage(cx, &mut group, (&geometry, attrs), (qk, kind, &softmax))?;
+        qk_output(cx, &mut group, (&geometry, attrs), (qk, kind))?;
     }
     Ok(group.finish())
 }
