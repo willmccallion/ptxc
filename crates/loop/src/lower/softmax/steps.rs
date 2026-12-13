@@ -121,7 +121,8 @@ impl Lowerer<'_> {
         ]);
         let update = Self::when_visible(roles, update);
         let guards = self.guards_within(roles, &roles.rows);
-        self.wrap_guarded_loops(&roles.rows, &guards, &update)
+        let nest = self.wrap_guarded_loops(&roles.rows, &guards, &update);
+        self.when_key_exists(roles, &roles.rows, nest)
     }
 
     /// Each element's weighted sum, rescaled, plus the current key's
@@ -151,7 +152,8 @@ impl Lowerer<'_> {
         };
         let update = Self::when_visible(roles, update);
         let guards = self.guards_within(roles, &roles.elements);
-        self.wrap_guarded_loops(&roles.elements, &guards, &update)
+        let nest = self.wrap_guarded_loops(&roles.elements, &guards, &update);
+        self.when_key_exists(roles, &roles.elements, nest)
     }
 
     /// The output from each element's weighted sum over its row's sum: 0

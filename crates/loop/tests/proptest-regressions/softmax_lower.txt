@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 73cfba8afbeaac0dd1aaac64e89f852079eacd765e9465e303cb87f14a68f040 # shrinks to extents = Extents { rows: 1, keys: 1, depth: 1, width: 1 }, steps = [], binds = []
+cc 46713dcc26dfd519a1ec7c9a45a9afdd518a730b51df710483d8706390d57a61 # shrinks to extents = Attention { rows: 1, keys: 2, depth: 2, width: 1 }, steps = [Fuse { position: 2, count: 2 }, Split { position: 2, factors: [3, 2] }], binds = []
