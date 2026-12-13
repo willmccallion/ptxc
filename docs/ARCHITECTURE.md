@@ -466,6 +466,14 @@ reduction may hold spatial loops inside its serial ones: each lane keeps a
 partial for each of their points, as a serial reduction does, and the lanes
 then combine each point's in turn, so a row read once feeds several
 outputs.
+A softmax sum is computed in one pass over its keys, as FlashAttention-2's
+online softmax does (D112): for each key, the logit's product is summed
+over its loops, then each row (a point of the spatial loops inside the keys
+that the logit reads) updates its maximum and its sum of exponentials, both
+scaled by `exp(old - new maximum)`, and each output element its weighted
+sum; the output is the weighted sum over the sum. The exponentials subtract
+0 while a row's maximum is negative infinity, so keys hidden before the
+first visible one add nothing.
 Arg-reductions combine (value, position) pairs by a rule that depends only
 on both, so any loop order or thread split gives the same position. A
 staged input's loop allocates its tile, and each iteration fills it between
@@ -598,7 +606,9 @@ and the GPU tests check them.
   a `Trace` replayed from the tuning database, or from `default.rs`.
   In M2, `default_schedule` gives injective stages blocks of 256 threads and
   reductions a block per output row with a shared-memory tree (D49), or a
-  thread per output for a reduction no longer than a warp (D73). In
+  thread per output for a reduction no longer than a warp (D73). A softmax
+  sum gives each row a thread, the keys serial and the row's output
+  elements inside them (D112). In
   M3 it tiles a matrix product on CUDA cores, its operands staged in shared
   memory and each thread's outputs in registers (D56), each thread
   copying its rows and columns of both operands into registers every 4
@@ -635,8 +645,8 @@ and the GPU tests check them.
   default rule's sketch at its default point (D101). This is Ansor's sketch
   generation, the knobs filled in by the search rather than by symbolic
   traces.
-  - elementwise, a thread per output, a block per row: the block's
-    threads;
+  - elementwise, a thread per output, a block per row, a thread per
+    softmax row: the block's threads;
   - CUDA cores: threads and outputs a thread, by rows and columns, the
     step's depth and the stages wanted;
   - tensor cores: warps and `mma` tiles a warp, by rows and columns, the

@@ -32,6 +32,7 @@ use ptxc_loop::{
 use ptxc_schedule::default_schedule;
 use ptxc_target::{SmVersion, preset};
 use ptxc_testkit::golden;
+use ptxc_testkit::softmax_sum::{Attention, attention};
 use std::sync::Arc;
 
 fn shape(dims: &[u64]) -> Shape {
@@ -153,4 +154,21 @@ fn an_empty_reduction_still_spreads_its_outputs_over_threads() {
     let (_, launch) = scheduled(stage(&[7, 0], 1, Some(sum)));
 
     assert_eq!(launch_dims(launch), ([1, 1, 1], [7, 1, 1]));
+}
+
+#[test]
+fn a_softmax_sum_gives_each_row_a_thread_passing_over_the_keys_once() {
+    let extents = Attention { rows: 300, keys: 7, depth: 3, width: 4 };
+    let compute = attention(extents, true);
+
+    let (text, launch) = scheduled(Arc::clone(&compute));
+
+    assert_eq!(launch_dims(launch), ([2, 1, 1], [256, 1, 1]));
+    let target = preset(SmVersion::SM_89).unwrap();
+    let rules: Vec<&str> = ptxc_schedule::sketches(&compute, &target)
+        .iter()
+        .map(ptxc_schedule::Sketch::rule)
+        .collect();
+    assert_eq!(rules, ["thread_per_row"]);
+    golden::check("softmax_sum.txt", &text).unwrap();
 }

@@ -119,6 +119,16 @@ impl TensorExpr {
         }
     }
 
+    /// Every index expression `self`'s loads and integer reads read, in
+    /// order.
+    pub fn indices(&self) -> Vec<ExprId> {
+        match self {
+            Self::Load { index, .. } => index.clone(),
+            Self::Index { index, .. } => vec![*index],
+            _ => self.operands().into_iter().flat_map(Self::indices).collect(),
+        }
+    }
+
     /// The one reduction node in `self`, if it holds one (D40): a softmax
     /// sum, not the product in its logit (D111).
     pub fn reduction(&self) -> Option<&Self> {

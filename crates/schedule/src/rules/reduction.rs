@@ -4,6 +4,7 @@
 
 use super::conv_implicit_gemm::implicit_gemm;
 use super::matmul_shape::product;
+use super::softmax::is_softmax_sum;
 use super::{bind, fused, split_by, spread_over_blocks};
 use ptxc_loop::{
     ComputeDef, IterKind, LoopId, LoopKind, Open, Schedule, ScheduleError, ThreadAxis,
@@ -55,8 +56,12 @@ fn extent(schedule: &Schedule<Open>, id: LoopId) -> u64 {
 }
 
 /// Whether `compute` reduces, and is no matrix product or convolution,
-/// which the tiled rules take.
+/// which the tiled rules take, and no softmax sum, which its own rule
+/// takes.
 pub(crate) fn reduces_untiled(compute: &ComputeDef) -> bool {
     let reduces = compute.iter_vars().iter().any(|axis| axis.kind == IterKind::Reduce);
-    reduces && product(compute).is_none() && implicit_gemm(compute).is_none()
+    reduces
+        && product(compute).is_none()
+        && implicit_gemm(compute).is_none()
+        && !is_softmax_sum(compute)
 }

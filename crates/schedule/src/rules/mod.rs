@@ -8,6 +8,7 @@ pub(crate) mod matmul_shape;
 pub(crate) mod matmul_simt;
 pub(crate) mod products;
 pub(crate) mod reduction;
+pub(crate) mod softmax;
 pub(crate) mod warp_gemv;
 
 use crate::rule::{RuleError, ScheduleRule, values};
@@ -103,6 +104,13 @@ pub(crate) const BLOCK_PER_ROW: ThreadsRule = ThreadsRule {
     name: "block_per_row",
     applies: reduction::reduces_untiled,
     schedule: reduction::one_block_per_row,
+};
+
+/// A thread per softmax sum's row, passing over the keys once (D111).
+pub(crate) const THREAD_PER_ROW: ThreadsRule = ThreadsRule {
+    name: "thread_per_row",
+    applies: softmax::is_softmax_sum,
+    schedule: softmax::one_thread_per_row,
 };
 
 impl ScheduleRule for ThreadsRule {

@@ -2,7 +2,9 @@
 //! math program on awkward values, casts, integer edge cases, reductions
 //! through shared memory, and unrolled loops.
 
-use crate::device::{check_against_interpreter, lowered, match_interpreter, pipelined};
+use crate::device::{
+    check_against_interpreter, lowered, match_interpreter, match_interpreter_exactly, pipelined,
+};
 use ptxc_core::float::{F16, Overflow};
 use ptxc_core::{DType, Dim, HostTensor, Shape, TensorData};
 use ptxc_loop::{
@@ -11,6 +13,7 @@ use ptxc_loop::{
     VarName, print_kernel,
 };
 use ptxc_target::{SmVersion, preset};
+use ptxc_testkit::softmax_sum::{Attention, AttentionInputs, attention};
 use std::sync::Arc;
 
 fn shape(dims: &[u64]) -> Shape {
@@ -329,6 +332,20 @@ fn transposed_products_of_few_rows_on_a_warp_per_column_match_bit_for_bit() {
 /// A row maximum of `i8`s, each thread's partial maximum held in a byte of
 /// a register, which must read back sign-extended for negatives to compare
 /// below positives.
+#[test]
+fn a_softmax_sum_matches_bit_for_bit_with_hidden_keys() {
+    let extents = Attention { rows: 300, keys: 13, depth: 8, width: 5 };
+    let hidden: Vec<bool> = (0..300 * 13).map(|n| n % 7 == 0 || n % 13 < 2).collect();
+    let inputs = AttentionInputs::new(extents, Some(hidden));
+    let compute = attention(extents, true);
+    let kernel =
+        ptxc_schedule::default_schedule(compute, &crate::device::target()).unwrap().lower();
+
+    let context = "softmax sum";
+    let _interpreted =
+        match_interpreter_exactly(&kernel, &inputs.tensors(extents), context).unwrap();
+}
+
 #[test]
 fn a_row_max_of_signed_bytes_orders_negatives_below_positives() {
     let values: Vec<i8> =
