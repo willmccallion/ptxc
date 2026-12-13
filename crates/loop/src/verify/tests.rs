@@ -403,3 +403,19 @@ fn a_swizzled_buffer_holds_whole_blocks_of_its_swizzle() {
     assert_eq!(whole, Ok(()));
     assert_eq!(short, Err(VerifyError::SwizzleLayout(TensorName::new("scratch"))));
 }
+
+#[test]
+fn a_barrier_under_a_condition_on_the_block_index_is_allowed() {
+    let mut base = kernel();
+    let name = VarName::new("block");
+    let block =
+        base.vars.push(KernelVar::Thread { name, axis: crate::schedule::ThreadAxis::BlockX });
+    let (index, one) = (base.exprs.var(block), base.exprs.constant(1));
+    let body = Stmt::If {
+        condition: Condition { index, bound: one },
+        then: Box::new(Stmt::Barrier),
+        otherwise: None,
+    };
+
+    assert_eq!(verify(&with_body(&base, body)), Ok(()));
+}

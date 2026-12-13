@@ -2,7 +2,7 @@
 //! take fragments of the shapes and types their operation does, and tiles
 //! stay inside the buffers they are copied to and from.
 
-use super::{Scope, VerifyError, same_type};
+use super::{Agreement, Scope, VerifyError, same_type};
 use crate::compute::Scalar;
 use crate::expr::{Interval, VarId};
 use crate::stmt::{BufferId, FragmentShape, FragmentTile, MemScope, Stmt, TileAccess};
@@ -37,7 +37,7 @@ impl Scope<'_> {
                 inner.facts.insert_range(var, range);
             }
         }
-        inner.divergent = true;
+        inner.agreement = Agreement::Thread;
         inner.elements.push(fragment.buffer);
         inner.stmt(body)
     }
@@ -98,7 +98,7 @@ impl Scope<'_> {
     /// Every lane of a warp reaches the statement: no condition on the
     /// thread is around it, and the block's threads fill whole warps.
     pub(super) fn whole_warps(&self) -> Result<(), VerifyError> {
-        if self.divergent {
+        if self.agreement == Agreement::Thread {
             return Err(VerifyError::DivergentWarp);
         }
         let threads: u64 = self

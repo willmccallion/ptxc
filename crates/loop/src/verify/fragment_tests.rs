@@ -5,6 +5,7 @@
 use super::{VerifyError, verify};
 use crate::compute::{Scalar, TensorName, VarName};
 use crate::expr::ExprId;
+use crate::schedule::ThreadAxis;
 use crate::stmt::{
     Access, Buffer, BufferId, Condition, FragmentShape, FragmentTile, KernelParam, KernelVar,
     LoweredKernel, MemScope, Stmt, TileAccess, TileOrder, ValueExpr,
@@ -234,4 +235,32 @@ fn a_tile_index_stays_within_its_fragment_buffer() {
     });
 
     assert_eq!(past_the_last, Err(VerifyError::OutOfBounds(TensorName::new("c"))));
+}
+
+/// A fill of `product`'s accumulator under a condition on a new
+/// `threadIdx.y` of a block `x` threads wide, and a barrier under the same
+/// condition.
+fn under_warp_index(x: u32) -> [Result<(), VerifyError>; 2] {
+    let guarded = |stmt: Stmt| {
+        let mut product = product();
+        product.kernel.launch.block[0] = ThreadsPerBlock::new(x);
+        product.kernel.launch.block[1] = ThreadsPerBlock::new(2);
+        let name = VarName::new("warp");
+        let warp = product.kernel.vars.push(KernelVar::Thread { name, axis: ThreadAxis::ThreadY });
+        let (index, bound) = (product.kernel.exprs.var(warp), product.kernel.exprs.constant(1));
+        let body = Stmt::If {
+            condition: Condition { index, bound },
+            then: Box::new(stmt),
+            otherwise: None,
+        };
+        verify(&product.with(body))
+    };
+    let fill = Stmt::FragmentFill { fragment: product().c, value: Scalar::zero(DType::F32) };
+    [guarded(fill), guarded(Stmt::Barrier)]
+}
+
+#[test]
+fn a_condition_on_the_warp_index_keeps_each_warp_whole_but_not_the_block() {
+    assert_eq!(under_warp_index(32), [Ok(()), Err(VerifyError::DivergentBarrier)]);
+    assert_eq!(under_warp_index(16)[0], Err(VerifyError::DivergentWarp));
 }
