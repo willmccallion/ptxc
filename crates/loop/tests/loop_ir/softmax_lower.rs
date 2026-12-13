@@ -5,6 +5,7 @@
 use crate::compute_build::{binary, load, shape};
 use crate::interp::{floats, shaped, target};
 use crate::lower::lower;
+use crate::schedule_properties::Step;
 use proptest::prelude::Strategy;
 use ptxc_core::{DType, Dim, HostTensor, TensorData};
 use ptxc_loop::{
@@ -354,4 +355,18 @@ fn a_limit_reading_the_keys_is_refused() {
     let error = compute.finish().unwrap_err();
 
     assert_eq!(error, ptxc_loop::ComputeError::ReduceAxisOutOfScope(VarName::new("key")));
+}
+
+#[test]
+fn keys_fused_with_the_depth_and_split_unevenly_skip_their_overhang() {
+    let extents = Extents { rows: 1, keys: 2, depth: 2, width: 1 };
+    let compute = attention(extents, false);
+    let inputs = AttentionInputs::new(extents, None);
+    let steps =
+        [Step::Fuse { position: 2, count: 2 }, Step::Split { position: 2, factors: vec![3, 2] }];
+    let validated = shaped(&compute, &steps, &[]).validate(&target()).unwrap();
+
+    let actual = run(&validated.lower(), &inputs.tensors(extents)).unwrap();
+
+    assert_close(&floats(&actual[0]), &expected(&inputs, extents));
 }

@@ -33,6 +33,8 @@ struct Roles {
     /// That the current key is visible, where the softmax sum limits its
     /// keys (D119).
     visible: Option<Condition>,
+    /// That the current key is one of the axis's, not a split's overhang.
+    exists: Condition,
 }
 
 /// A row's running values, local buffers over the rows' points.
@@ -113,6 +115,10 @@ impl Lowerer<'_> {
         let keys: Vec<LoopId> =
             inner.iter().copied().take_while(|id| key_loops.contains(id)).collect();
         let rest = &inner[keys.len()..];
+        let exists = Condition {
+            index: self.tree.axis_index(axis),
+            bound: self.extent(self.compute.iter_vars()[axis].extent),
+        };
         let elements: Vec<LoopId> = rest
             .iter()
             .copied()
@@ -124,7 +130,7 @@ impl Lowerer<'_> {
             .copied()
             .filter(|id| self.tree.loops()[*id].kind == LoopKind::Reduce || rows.contains(id))
             .collect();
-        Roles { inner: inner.to_vec(), keys, product, rows, elements, visible: None }
+        Roles { inner: inner.to_vec(), keys, product, rows, elements, visible: None, exists }
     }
 
     /// The condition that the current key along `axis` is at or before
@@ -196,18 +202,38 @@ impl Lowerer<'_> {
         (size, self.linearize(&vars, &extents))
     }
 
-    /// The guards a nest of `loops` inside the keys checks: those reading
-    /// no loop from the first key loop on but the keys and `loops`.
+    /// The guards a nest of `loops` inside the keys checks.
     fn guards_within(&self, roles: &Roles, loops: &[LoopId]) -> Vec<Guard> {
-        let in_scope = |id: LoopId| {
-            !roles.inner.contains(&id) || roles.keys.contains(&id) || loops.contains(&id)
-        };
         let guards = self.tree.guards().iter().copied();
-        guards
-            .filter(|guard| {
-                let vars = self.tree.exprs().vars(guard.index);
-                vars.iter().all(|var| in_scope(LoopId::new(var.index())))
-            })
-            .collect()
+        guards.filter(|&guard| Self::is_within(&self.guard_loops(guard), roles, loops)).collect()
+    }
+
+    /// `nest`, a step inside the keys around `loops`, run only for a key of
+    /// the axis where a guard bounding the keys also reads a loop outside
+    /// it, which `guards_within` leaves to the product: fusing the keys with
+    /// the depth and splitting the fused loop unevenly makes one.
+    fn when_key_exists(&self, roles: &Roles, loops: &[LoopId], nest: Stmt) -> Stmt {
+        let unchecked = self.tree.guards().iter().any(|&guard| {
+            let read = self.guard_loops(guard);
+            read.iter().any(|id| roles.keys.contains(id)) && !Self::is_within(&read, roles, loops)
+        });
+        if !unchecked {
+            return nest;
+        }
+        Stmt::If { condition: roles.exists, then: Box::new(nest), otherwise: None }
+    }
+
+    /// Whether a guard reading `read` can be checked in a nest of `loops`
+    /// inside the keys: it reads no loop from the first key loop on but the
+    /// keys and `loops`.
+    fn is_within(read: &[LoopId], roles: &Roles, loops: &[LoopId]) -> bool {
+        read.iter()
+            .all(|id| !roles.inner.contains(id) || roles.keys.contains(id) || loops.contains(id))
+    }
+
+    /// The loops `guard`'s index reads.
+    fn guard_loops(&self, guard: Guard) -> Vec<LoopId> {
+        let vars = self.tree.exprs().vars(guard.index);
+        vars.iter().map(|var| LoopId::new(var.index())).collect()
     }
 }
