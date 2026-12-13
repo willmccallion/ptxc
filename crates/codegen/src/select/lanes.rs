@@ -21,6 +21,19 @@ pub(super) enum Role {
     Rhs,
     /// `C` and `D`, `m × n`.
     Accumulator,
+    /// A value for each row of an accumulator's tile, `m × 1`, as a row
+    /// reduction leaves it.
+    Rows,
+}
+
+/// How a layout's runs spread over a group's lanes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Spread {
+    /// Each lane holds its own run, `thread · run` along the runs' axis.
+    Distinct,
+    /// Every lane of a group holds the same elements, as each row's value
+    /// is copied to the lanes holding that row of the accumulator.
+    Copied,
 }
 
 /// One of a tile's two axes.
@@ -39,9 +52,6 @@ pub(super) struct LaneCoordinate {
     pub(super) offset: u64,
 }
 
-/// The lanes of a warp, among which a fragment's elements are shared.
-pub(super) const WARP_LANES: u64 = 32;
-
 /// The rows of a block along the group's axis.
 pub(super) const BLOCK_ROWS: u64 = 8;
 
@@ -59,6 +69,8 @@ pub(super) struct LaneLayout {
     pub(super) group_blocks: u64,
     /// Blocks along the other axis.
     pub(super) run_blocks: u64,
+    /// How the runs spread over a group's lanes.
+    pub(super) spread: Spread,
 }
 
 impl LaneLayout {
@@ -71,12 +83,24 @@ impl LaneLayout {
             Role::Lhs => (TileAxis::Rows, multiplicand_run, [shape.m, shape.k]),
             Role::Rhs => (TileAxis::Columns, multiplicand_run, [shape.n, shape.k]),
             Role::Accumulator => (TileAxis::Rows, 2, [shape.m, shape.n]),
+            Role::Rows => {
+                let group_blocks = shape.m.get() / BLOCK_ROWS;
+                let rows = TileAxis::Rows;
+                return Self {
+                    group_axis: rows,
+                    run: 1,
+                    group_blocks,
+                    run_blocks: 1,
+                    spread: Spread::Copied,
+                };
+            }
         };
         Self {
             group_axis,
             run,
             group_blocks: group_extent.get() / BLOCK_ROWS,
             run_blocks: run_extent.get() / (GROUP_LANES * run),
+            spread: Spread::Distinct,
         }
     }
 
@@ -91,9 +115,12 @@ impl LaneLayout {
     }
 
     /// A block's extent along the runs' axis: a run for each lane of a
-    /// group.
+    /// group, or one run every lane of the group holds.
     pub(super) const fn run_block_extent(self) -> u64 {
-        GROUP_LANES * self.run
+        match self.spread {
+            Spread::Distinct => GROUP_LANES * self.run,
+            Spread::Copied => self.run,
+        }
     }
 
     /// Where `block` starts: its offsets along the group's axis and the
@@ -108,8 +135,11 @@ impl LaneLayout {
     pub(super) const fn place(self, element: u64) -> [LaneCoordinate; 2] {
         let [along_group, along_run] = self.block_origin(element / self.run);
         let group = LaneCoordinate { group: 1, thread: 0, offset: along_group };
-        let run =
-            LaneCoordinate { group: 0, thread: self.run, offset: along_run + element % self.run };
+        let thread = match self.spread {
+            Spread::Distinct => self.run,
+            Spread::Copied => 0,
+        };
+        let run = LaneCoordinate { group: 0, thread, offset: along_run + element % self.run };
         match self.group_axis {
             TileAxis::Rows => [group, run],
             TileAxis::Columns => [run, group],

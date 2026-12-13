@@ -8,6 +8,7 @@ mod trace;
 mod validate;
 mod validate_caches;
 mod validate_softmax;
+mod validate_softmax_tile;
 mod validate_tensorize;
 
 pub use error::ScheduleError;
@@ -19,8 +20,9 @@ pub use loop_tree::{
 pub use primitive::{Primitive, RowPadding, SplitFactor, StageCount, ThreadAxis};
 pub use trace::Trace;
 pub use validate::Validated;
-pub(crate) use validate::WARP_LANES;
+pub(crate) use validate::{TensorTile, WARP_LANES};
 pub use validate_softmax::SoftmaxSumError;
+pub(crate) use validate_softmax_tile::TensorizedSoftmax;
 pub(crate) use validate_tensorize::{Operand, TensorizedProduct};
 
 use crate::compute::{ComputeDef, TensorParamId};

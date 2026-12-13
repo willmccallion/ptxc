@@ -1,6 +1,5 @@
 //! Where each buffer lives, element addresses, and loads and stores.
 
-use super::lanes::WARP_LANES;
 use super::position::{Position, Ranked};
 use super::registers::{WORD_BYTES, WordByte, register_place};
 use super::values::{Held, Narrow, Stored, memory_type, stored};
@@ -9,7 +8,7 @@ use crate::ast::{
     Address, B16, B32, B64, BinaryOp, Compare, F32, PtxType, Reg, Signedness, Space, Value, Var,
 };
 use ptxc_core::DType;
-use ptxc_loop::{BufferId, Expr, ExprId, MemScope};
+use ptxc_loop::{BufferId, Expr, ExprId, FragmentShape, MemScope};
 
 /// Where a buffer's elements are.
 #[derive(Clone, Debug)]
@@ -56,6 +55,16 @@ impl Selector<'_> {
         }
     }
 
+    /// The bytes a lane holds of `buffer`, a fragment of `shape` tiles: its
+    /// elements of each tile, which a fragment copied across a group's
+    /// lanes holds in each of them.
+    fn lane_bytes(&self, buffer: BufferId, shape: FragmentShape) -> Result<u64, CodegenError> {
+        let found = &self.kernel.buffers()[buffer];
+        let tiles = found.size.get() / (shape.rows.get() * shape.columns.get()).max(1);
+        let elements = tiles * self.fragment(buffer)?.layout().elements();
+        Ok(elements * found.dtype.element_size().get())
+    }
+
     /// Declares `buffer`, a shared or local buffer an `Alloc` brings into
     /// scope.
     pub(super) fn declare(&mut self, buffer: BufferId) -> Result<(), CodegenError> {
@@ -64,7 +73,7 @@ impl Selector<'_> {
         let (space, bytes) = match found.scope {
             MemScope::Shared { .. } => (Space::Shared, bytes),
             MemScope::Local | MemScope::Global => (Space::Local, bytes),
-            MemScope::Fragment(_) => (Space::Local, bytes / WARP_LANES),
+            MemScope::Fragment(shape) => (Space::Local, self.lane_bytes(buffer, shape)?),
         };
         let storage = if self.registers.contains(&buffer) {
             Storage::Registers(

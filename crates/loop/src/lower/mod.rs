@@ -18,7 +18,7 @@ mod tensorize;
 mod warp_reduce;
 
 use crate::compute::TensorExpr;
-use crate::schedule::{LoopAnnotation, LoopKind, Schedule, Validated};
+use crate::schedule::{LoopAnnotation, LoopKind, Schedule, TensorTile, Validated};
 use crate::stmt::{LaunchShape, LoweredKernel, MemScope};
 pub(crate) use cache::{slots_at, stored_extents, tile_extents};
 use context::Lowerer;
@@ -42,14 +42,19 @@ impl Schedule<Validated> {
             let found = &tree.loops()[id];
             found.kind == LoopKind::Reduce && matches!(found.annotation, LoopAnnotation::Bound(_))
         });
-        let body = match (&reduction, shared, self.product()) {
+        let body = match (&reduction, shared, self.tensor()) {
             (None, _, _) => lowerer.elementwise(),
+            (
+                Some(TensorExpr::SoftmaxSum { axis, logit, .. }),
+                _,
+                Some(TensorTile::Softmax(tile)),
+            ) => lowerer.tensorized_softmax(tile, (*axis, logit)),
             (Some(TensorExpr::SoftmaxSum { axis, logit, value }), _, _) => {
                 lowerer.softmax_sum(*axis, logit, value)
             }
-            (Some(_), _, Some(product)) => lowerer.tensorized(product),
-            (Some(reduction), None, None) => lowerer.reduction(reduction),
-            (Some(reduction), Some(shared), None) => lowerer.cross_thread(reduction, shared),
+            (Some(_), _, Some(TensorTile::Product(product))) => lowerer.tensorized(product),
+            (Some(reduction), None, _) => lowerer.reduction(reduction),
+            (Some(reduction), Some(shared), _) => lowerer.cross_thread(reduction, shared),
         };
         let smem = shared_bytes(&lowerer);
         let launch = launch_shape(tree);

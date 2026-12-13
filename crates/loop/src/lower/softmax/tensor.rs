@@ -1,0 +1,222 @@
+//! Lowers a softmax sum tensorized as FlashAttention-2 computes it (D115).
+//! Each warp holds its rows' running maximum and sum and its output tiles
+//! in registers. For each tile of keys it multiplies Q by Kᵀ into score
+//! tiles, applies the logit's epilogue to them, updates the maximum,
+//! rescales the sum and the output, exponentiates the scores, adds their
+//! sums, packs them into the probabilities' multiplicand, and multiplies it
+//! by V into the output tiles. The output is each tile over its row's sum.
+
+mod online;
+
+use crate::compute::{IterVarId, Scalar, TensorExpr};
+use crate::expr::{ExprId, VarId};
+use crate::lower::context::Lowerer;
+use crate::schedule::{LoopId, LoopKind, TensorizedSoftmax};
+use crate::stmt::{BufferId, FragmentTile, KernelVar, Stmt, ValueExpr};
+use ptxc_core::{DType, Idx};
+use ptxc_target::MmaShape;
+
+/// The serial loops outside a tensorized softmax sum's tile, by role.
+struct Steps {
+    /// Over the keys, outermost.
+    keys: Vec<LoopId>,
+    /// Over the first product's depth.
+    depth: Vec<LoopId>,
+    /// Over the output's elements: the output tiles a warp holds.
+    elements: Vec<LoopId>,
+}
+
+/// A tensorized softmax sum's fragments, other than its rows' values.
+struct Fragments {
+    queries: FragmentTile,
+    keys: FragmentTile,
+    /// The score tiles, side by side across the tile's keys.
+    scores: Vec<FragmentTile>,
+    probabilities: FragmentTile,
+    values: FragmentTile,
+    /// The output tile for the current point of the element steps.
+    output: FragmentTile,
+}
+
+impl Fragments {
+    fn buffers(&self) -> [BufferId; 6] {
+        let scores = self.scores[0].buffer;
+        let tiles = [self.queries, self.keys, self.probabilities, self.values, self.output];
+        let [queries, keys, probabilities, values, output] = tiles.map(|tile| tile.buffer);
+        [queries, keys, scores, probabilities, values, output]
+    }
+}
+
+impl Lowerer<'_> {
+    /// The loops computing the one output, a softmax sum over `axis` by
+    /// `logit`, tensorized as `tile` describes.
+    pub(in crate::lower) fn tensorized_softmax(
+        &mut self,
+        tile: &TensorizedSoftmax,
+        (axis, logit): (IterVarId, &TensorExpr),
+    ) -> Stmt {
+        let steps = self.steps(tile, axis);
+        let fragments = self.softmax_fragments(tile, &steps);
+        let rows = self.warp_rows(tile);
+        let init = self.initial_state(&rows, &fragments, &steps);
+        let per_key = Stmt::Seq(vec![
+            self.scores(tile, &fragments, &steps),
+            self.logits(tile, logit, &fragments),
+            self.online_softmax(&rows, &fragments, &steps),
+            self.weighted_values(tile, &fragments, &steps),
+        ]);
+        let keys = self.wrap_loops(&steps.keys, per_key);
+        let write_back = self.tensor_write_back(tile, &rows, &fragments, &steps);
+        let buffers = fragments.buffers().into_iter().chain(rows.buffers());
+        let body = Stmt::Seq(vec![init, keys, write_back]);
+        buffers.rev().fold(body, |body, buffer| Stmt::Alloc { buffer, body: Box::new(body) })
+    }
+
+    /// The serial loops outside the tile and its depth loop, by role.
+    fn steps(&self, tile: &TensorizedSoftmax, axis: IterVarId) -> Steps {
+        let [m, n, k] = tile.tile.loops;
+        let inside = [m, n, k, tile.depth];
+        let head: Vec<LoopId> =
+            self.serial_loops().into_iter().filter(|id| !inside.contains(id)).collect();
+        let key_index = self.tree.exprs().vars(self.tree.axis_index(axis));
+        let (keys, rest): (Vec<LoopId>, Vec<LoopId>) =
+            head.iter().partition(|id| key_index.contains(&VarId::new(id.index())));
+        let (depth, elements) =
+            rest.iter().partition(|&&id| self.tree.loops()[id].kind == LoopKind::Reduce);
+        Steps { keys, depth, elements }
+    }
+
+    fn softmax_fragments(&mut self, tile: &TensorizedSoftmax, steps: &Steps) -> Fragments {
+        let instruction = tile.tile.instruction;
+        let MmaShape { m, n, k } = instruction.shape;
+        let (half, float) = (instruction.multiplicands, DType::F32);
+        let score_tiles = k.get() / n.get();
+        let scores = self.fragment_buffer(("scores", float), [m, n], score_tiles);
+        let scores = (0..score_tiles).map(|tile| self.constant_tile(scores, tile)).collect();
+        Fragments {
+            queries: self.fragment_array(("queries", half), [m, k], &[]),
+            keys: self.fragment_array(("keys", half), [k, n], &[]),
+            scores,
+            probabilities: self.fragment_array(("probabilities", half), [m, k], &[]),
+            values: self.fragment_array(("values", half), [k, n], &[]),
+            output: self.fragment_array(("output", float), [m, n], &steps.elements),
+        }
+    }
+
+    /// Tile `tile` of `buffer`.
+    fn constant_tile(&mut self, buffer: BufferId, tile: u64) -> FragmentTile {
+        let tile = self.constant(i64::try_from(tile).unwrap_or(i64::MAX));
+        FragmentTile { buffer, tile }
+    }
+
+    /// The scores of the current keys: each score tile zeroed, then for each
+    /// step of the depth, the queries' tile and each keys' tile loaded and
+    /// multiplied.
+    fn scores(&mut self, tile: &TensorizedSoftmax, fragments: &Fragments, steps: &Steps) -> Stmt {
+        let instruction = tile.tile.instruction;
+        let [m, _, k] = tile.tile.loops.map(|id| VarId::new(id.index()));
+        let depth = VarId::new(tile.depth.index());
+        let zero = Scalar::zero(DType::F32);
+        let fills =
+            fragments.scores.iter().map(|&fragment| Stmt::FragmentFill { fragment, value: zero });
+        let (source, at) = self.operand_access_at(&tile.queries, [m, depth], [0, 0]);
+        let mut product = vec![Stmt::FragmentLoad { fragment: fragments.queries, source, at }];
+        let width = i64::try_from(instruction.shape.n.get()).unwrap_or(i64::MAX);
+        for (index, &scores) in fragments.scores.iter().enumerate() {
+            let start = width * i64::try_from(index).unwrap_or(i64::MAX);
+            let (source, at) = self.operand_access_at(&tile.keys, [depth, k], [0, start]);
+            product.push(Stmt::FragmentLoad { fragment: fragments.keys, source, at });
+            let (a, b) = (fragments.queries, fragments.keys);
+            product.push(Stmt::Mma { instruction, a, b, accumulator: scores });
+        }
+        let product = self.wrap_loops(&steps.depth, Stmt::Seq(product));
+        Stmt::Seq(fills.chain([product]).collect())
+    }
+
+    /// Each score tile's elements set to the logit: the logit's expression
+    /// with its product the score, at the score's row and key.
+    fn logits(
+        &mut self,
+        tile: &TensorizedSoftmax,
+        logit: &TensorExpr,
+        fragments: &Fragments,
+    ) -> Stmt {
+        let [m, _, k] = tile.tile.loops.map(|id| VarId::new(id.index()));
+        let width = i64::try_from(tile.tile.instruction.shape.n.get()).unwrap_or(i64::MAX);
+        let mut updates = Vec::new();
+        for (index, &scores) in fragments.scores.iter().enumerate() {
+            let column = self.vars.push(KernelVar::Loop(crate::compute::VarName::new("key")));
+            let value = self.value(logit, &ValueExpr::Element(scores.buffer));
+            let start = self.constant(width * i64::try_from(index).unwrap_or(i64::MAX));
+            let column_expr = self.exprs.var(column);
+            let key = self.exprs.add(start, column_expr);
+            let value = self.substituted(&value, k, key);
+            updates.push(Stmt::FragmentUpdate { fragment: scores, row: m, column, value });
+        }
+        Stmt::Seq(updates)
+    }
+
+    /// The probabilities packed into a multiplicand, then for each output
+    /// tile, the values' tile loaded and multiplied by them.
+    fn weighted_values(
+        &mut self,
+        tile: &TensorizedSoftmax,
+        fragments: &Fragments,
+        steps: &Steps,
+    ) -> Stmt {
+        let [_, n, k] = tile.tile.loops.map(|id| VarId::new(id.index()));
+        let pack =
+            Stmt::FragmentPack { source: fragments.scores[0], target: fragments.probabilities };
+        let (source, at) = self.operand_access_at(&tile.values, [k, n], [0, 0]);
+        let product = Stmt::Seq(vec![
+            Stmt::FragmentLoad { fragment: fragments.values, source, at },
+            Stmt::Mma {
+                instruction: tile.tile.instruction,
+                a: fragments.probabilities,
+                b: fragments.values,
+                accumulator: fragments.output,
+            },
+        ]);
+        Stmt::Seq(vec![pack, self.wrap_loops(&steps.elements, product)])
+    }
+
+    /// `value` with `var` replaced by `replacement` in every index it reads.
+    fn substituted(&mut self, value: &ValueExpr, var: VarId, replacement: ExprId) -> ValueExpr {
+        let index = |this: &mut Self, index: ExprId| {
+            let substituted = this.exprs.substitute(index, var, replacement);
+            this.simplify(substituted)
+        };
+        let sub = |this: &mut Self, operand: &ValueExpr| {
+            Box::new(this.substituted(operand, var, replacement))
+        };
+        match value {
+            ValueExpr::Load { buffer, index: at } => {
+                ValueExpr::Load { buffer: *buffer, index: index(self, *at) }
+            }
+            ValueExpr::Index { index: at, dtype } => {
+                ValueExpr::Index { index: index(self, *at), dtype: *dtype }
+            }
+            ValueExpr::Aligned(tile) => {
+                ValueExpr::Aligned(FragmentTile { tile: index(self, tile.tile), ..*tile })
+            }
+            ValueExpr::Const(_) | ValueExpr::Element(_) => value.clone(),
+            ValueExpr::Unary(op, operand) => ValueExpr::Unary(*op, sub(self, operand)),
+            ValueExpr::Binary(op, lhs, rhs) => {
+                ValueExpr::Binary(*op, sub(self, lhs), sub(self, rhs))
+            }
+            ValueExpr::Cast { to, overflow, value } => {
+                ValueExpr::Cast { to: *to, overflow: *overflow, value: sub(self, value) }
+            }
+            ValueExpr::Select { condition, then, otherwise } => ValueExpr::Select {
+                condition: sub(self, condition),
+                then: sub(self, then),
+                otherwise: sub(self, otherwise),
+            },
+            ValueExpr::MulAdd { lhs, rhs, addend } => ValueExpr::MulAdd {
+                lhs: sub(self, lhs),
+                rhs: sub(self, rhs),
+                addend: sub(self, addend),
+            },
+        }
+    }
+}

@@ -1,0 +1,151 @@
+//! Softmax sums tensorized as FlashAttention-2 computes them (D115): run on
+//! the loop interpreter against a direct f64 softmax, and the nests
+//! validation refuses.
+
+use crate::lower::lower;
+use crate::softmax_lower::expected;
+use ptxc_core::{DType, Idx};
+use ptxc_loop::{
+    ComputeDef, LoopId, Open, Primitive, Schedule, ScheduleError, SoftmaxSumError, TensorParamId,
+    ThreadAxis, run,
+};
+use ptxc_target::{SmVersion, preset};
+use ptxc_testkit::softmax_sum::{
+    Attention, AttentionInputs, FlashNest, at_key_steps, flash, flash_nest, tensorize,
+    typed_attention,
+};
+use std::sync::Arc;
+
+const EXTENTS: Attention = Attention { rows: 32, keys: 48, depth: 32, width: 16 };
+
+/// Fails unless `actual` is `expected` within the rounding of the
+/// probabilities to f16, NaN where it is NaN.
+fn assert_close(actual: &[f32], expected: &[f64]) {
+    assert_eq!(actual.len(), expected.len());
+    for (position, (&actual, &expected)) in actual.iter().zip(expected).enumerate() {
+        let actual = f64::from(actual);
+        let close =
+            if expected.is_nan() { actual.is_nan() } else { (actual - expected).abs() <= 4e-3 };
+        assert!(close, "element {position}: {actual} against {expected}");
+    }
+}
+
+fn halves(output: &ptxc_core::HostTensor) -> Vec<f32> {
+    let ptxc_core::TensorData::F16(values) = output.data() else { panic!("{:?}", output.dtype()) };
+    values.iter().map(|value| value.to_f32()).collect()
+}
+
+#[test]
+fn a_warp_per_16_rows_computes_the_softmax_sum_on_tensor_cores() {
+    let compute = typed_attention(EXTENTS, false, DType::F16);
+    let inputs = AttentionInputs::new(EXTENTS, None);
+
+    let kernel = lower(flash(&compute, at_key_steps));
+    let outputs = run(&kernel, &inputs.typed_tensors(EXTENTS, DType::F16)).unwrap();
+
+    assert_close(&halves(&outputs[0]), &expected(&inputs, EXTENTS));
+}
+
+#[test]
+fn hidden_keys_weigh_nothing_on_tensor_cores_and_a_row_hiding_every_key_is_nan() {
+    let compute = typed_attention(EXTENTS, true, DType::F16);
+    let hidden: Vec<bool> = (0..EXTENTS.rows)
+        .flat_map(|row| (0..EXTENTS.keys).map(move |key| row == 5 || (key < 20 && key != row)))
+        .collect();
+    let inputs = AttentionInputs::new(EXTENTS, Some(hidden));
+
+    let kernel = lower(flash(&compute, at_key_steps));
+    let outputs = run(&kernel, &inputs.typed_tensors(EXTENTS, DType::F16)).unwrap();
+
+    let expected = expected(&inputs, EXTENTS);
+    assert!(expected.iter().any(|value| value.is_nan()));
+    assert_close(&halves(&outputs[0]), &expected);
+}
+
+/// The error validating `schedule` gives.
+fn refusal(schedule: Schedule<Open>) -> ScheduleError {
+    schedule.validate(&preset(SmVersion::SM_89).unwrap()).unwrap_err()
+}
+
+#[test]
+fn a_tile_that_does_not_divide_the_keys_is_refused() {
+    let uneven = Attention { keys: 40, ..EXTENTS };
+    let compute = typed_attention(uneven, false, DType::F16);
+
+    assert_eq!(refusal(flash(&compute, at_key_steps)), SoftmaxSumError::Guarded.into());
+}
+
+#[test]
+fn values_staged_inside_the_key_steps_are_refused() {
+    let compute = typed_attention(EXTENTS, false, DType::F16);
+    let inside = |nest: &FlashNest| [nest.key_steps, nest.key_steps, nest.depth_steps];
+
+    assert_eq!(refusal(flash(&compute, inside)), SoftmaxSumError::StagedInside.into());
+}
+
+#[test]
+fn queries_staged_at_an_element_step_are_refused() {
+    let compute = typed_attention(EXTENTS, false, DType::F16);
+    let around_values = |nest: &FlashNest| [nest.element_steps, nest.key_steps, nest.key_steps];
+
+    assert_eq!(refusal(flash(&compute, around_values)), SoftmaxSumError::StagedInside.into());
+}
+
+#[test]
+fn an_unstaged_operand_is_refused() {
+    let compute = typed_attention(EXTENTS, false, DType::F16);
+    let (mut schedule, nest) = flash_nest(&compute);
+    let bind = Primitive::Bind { loop_: nest.warps, axis: ThreadAxis::ThreadY };
+    schedule.apply(bind).unwrap();
+    schedule.apply(tensorize(&nest)).unwrap();
+
+    assert_eq!(refusal(schedule), SoftmaxSumError::Unstaged.into());
+}
+
+#[test]
+fn serial_rows_outside_the_tile_are_refused() {
+    let compute = typed_attention(EXTENTS, false, DType::F16);
+    let (mut schedule, nest) = flash_nest(&compute);
+    for (tensor, at) in at_key_steps(&nest).into_iter().enumerate() {
+        let cache = Primitive::CacheRead { tensor: TensorParamId::new(tensor), at };
+        schedule.apply(cache).unwrap();
+    }
+    schedule.apply(tensorize(&nest)).unwrap();
+    let name = schedule.loops().loops()[nest.warps].name.clone();
+
+    assert_eq!(refusal(schedule), SoftmaxSumError::SerialRows(name).into());
+}
+
+/// The nest with its warps bound and Q, K and V staged at the key steps,
+/// reordered by `order`, then tensorized.
+fn reordered(
+    compute: &Arc<ComputeDef>,
+    order: impl Fn(&FlashNest) -> Vec<LoopId>,
+) -> Schedule<Open> {
+    let (mut schedule, nest) = flash_nest(compute);
+    schedule.apply(Primitive::Reorder { order: order(&nest) }).unwrap();
+    let bind = Primitive::Bind { loop_: nest.warps, axis: ThreadAxis::ThreadY };
+    schedule.apply(bind).unwrap();
+    for (tensor, at) in at_key_steps(&nest).into_iter().enumerate() {
+        let cache = Primitive::CacheRead { tensor: TensorParamId::new(tensor), at };
+        schedule.apply(cache).unwrap();
+    }
+    schedule.apply(tensorize(&nest)).unwrap();
+    schedule
+}
+
+#[test]
+fn a_tile_not_innermost_is_refused() {
+    let compute = typed_attention(EXTENTS, false, DType::F16);
+    let schedule = reordered(&compute, |nest| vec![nest.elements, nest.element_steps]);
+
+    assert_eq!(refusal(schedule), SoftmaxSumError::TileNotInnermost.into());
+}
+
+#[test]
+fn a_depth_step_innermost_is_refused() {
+    let compute = typed_attention(EXTENTS, false, DType::F16);
+    let schedule = reordered(&compute, |nest| vec![nest.depth, nest.depth_steps]);
+
+    assert_eq!(refusal(schedule), SoftmaxSumError::Depth(ptxc_loop::VarName::new("d.0")).into());
+}

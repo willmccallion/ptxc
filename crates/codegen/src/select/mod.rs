@@ -8,6 +8,7 @@ mod control;
 mod expr;
 mod fp8;
 mod fragment;
+mod fragment_math;
 mod hoist;
 mod hoist_addresses;
 mod known;
@@ -18,17 +19,21 @@ mod mma;
 mod ops;
 mod position;
 mod registers;
+mod roles;
+mod rows;
 mod shuffle;
 mod swizzle;
 mod values;
 mod vector;
 
 use crate::ast::{B16, B64, F32, FunctionBuilder, PtxModule, Reg};
-use fragment::{Fragment, Lane, fragments};
+use fragment::{Fragment, Lane};
+use fragment_math::ElementPlace;
 use known::Known;
 use memory::Storage;
 use ptxc_loop::{BufferId, LoweredKernel, VarId, VarRanges};
 use ptxc_target::Target;
+use roles::fragments;
 use std::collections::{HashMap, HashSet};
 use thiserror::Error;
 use values::{Held, Narrow};
@@ -55,7 +60,7 @@ pub enum CodegenError {
 /// expanded first.
 pub fn generate(kernel: &LoweredKernel, target: &Target) -> Result<PtxModule, CodegenError> {
     let kernel = ptxc_loop::unrolled(kernel);
-    let mut selector = Selector::new(&kernel, fragments(kernel.body(), target)?);
+    let mut selector = Selector::new(&kernel, fragments(&kernel, target)?);
     selector.parameters();
     selector.thread_indices();
     if !selector.fragments.is_empty() {
@@ -82,8 +87,12 @@ struct Selector<'k> {
     narrow_forms: HashMap<Reg<F32>, (Reg<B16>, Narrow)>,
     /// Each fragment's role in the kernel's `mma`s.
     fragments: HashMap<BufferId, Fragment>,
-    /// The element of each fragment a `FragmentEach` is at.
+    /// The element of each fragment a `FragmentEach` or `FragmentUpdate`
+    /// is at.
     elements: HashMap<BufferId, Held>,
+    /// Where the element the innermost `FragmentEach` or `FragmentUpdate`
+    /// is at sits in its lane, for the elements aligned with it.
+    places: Vec<ElementPlace>,
     /// The lane's position in its warp, read where the kernel has
     /// fragments.
     lane: Option<Lane>,
@@ -107,6 +116,7 @@ impl<'k> Selector<'k> {
             narrow_forms: HashMap::new(),
             fragments,
             elements: HashMap::new(),
+            places: Vec::new(),
             lane: None,
             ranges: kernel.thread_ranges(),
             loop_depths: HashMap::new(),

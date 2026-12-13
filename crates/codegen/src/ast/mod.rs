@@ -14,7 +14,9 @@ pub(crate) use arithmetic::{Int, Signedness};
 pub(crate) use async_copy::CopySize;
 pub(crate) use definitions::Var;
 pub(crate) use function::{Array, Function, FunctionBuilder};
-pub(crate) use instr::{BinaryOp, Compare, CvtMode, Instr, Label, PtxType, Space, UnaryOp};
+pub(crate) use instr::{
+    BinaryOp, Compare, CvtMode, Instr, Label, PtxType, ShuffleMode, Space, UnaryOp,
+};
 pub(crate) use matrix::{MatrixOrder, MmaOp};
 pub use module::PtxModule;
 pub(crate) use operand::{Address, Operand, Special, Value};

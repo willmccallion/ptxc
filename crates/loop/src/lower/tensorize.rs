@@ -164,7 +164,7 @@ impl Lowerer<'_> {
     /// A fragment buffer named `name` of `dtype`, holding a `rows` by
     /// `columns` tile for each point of `loops`, at the point their
     /// variables give.
-    fn fragment_array(
+    pub(super) fn fragment_array(
         &mut self,
         (name, dtype): (&str, DType),
         [rows, columns]: [Dim; 2],
@@ -175,16 +175,37 @@ impl Lowerer<'_> {
         let vars: Vec<ExprId> =
             loops.iter().map(|&id| self.exprs.var(VarId::new(id.index()))).collect();
         let tile = self.linearize(&vars, &extents);
+        FragmentTile { buffer: self.fragment_buffer((name, dtype), [rows, columns], count), tile }
+    }
+
+    /// A fragment buffer named `name` of `dtype` holding `count` tiles of
+    /// `rows` by `columns`.
+    pub(super) fn fragment_buffer(
+        &mut self,
+        (name, dtype): (&str, DType),
+        [rows, columns]: [Dim; 2],
+        count: u64,
+    ) -> BufferId {
         let scope = MemScope::Fragment(FragmentShape { rows, columns });
-        let size = rows.get() * columns.get() * count;
-        FragmentTile { buffer: self.scratch(name, dtype, scope, size), tile }
+        self.scratch(name, dtype, scope, rows.get() * columns.get() * count)
     }
 
     /// `operand`'s staged tile and where the fragment's tile starts in it,
     /// its rows stepping with `vars[0]` and its columns with `vars[1]`.
     fn operand_access(&mut self, operand: &Operand, vars: [VarId; 2]) -> (BufferId, TileAccess) {
+        self.operand_access_at(operand, vars, [0, 0])
+    }
+
+    /// As `operand_access`, for the fragment's tile starting where `vars`
+    /// are `starts`.
+    pub(super) fn operand_access_at(
+        &mut self,
+        operand: &Operand,
+        vars: [VarId; 2],
+        starts: [i64; 2],
+    ) -> (BufferId, TileAccess) {
         let position = self.tile_position(operand.cache);
-        let origin = self.at(position, vars, [0, 0]);
+        let origin = self.at(position, vars, starts);
         let buffer = self.tiles[operand.cache].buffer;
         (buffer, TileAccess { origin, stride: operand.stride, order: operand.order })
     }

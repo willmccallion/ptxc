@@ -2963,3 +2963,41 @@ the old one.
   sit in one group of four lanes, which two butterfly shuffles combine,
   and an `m16n8` accumulator's lanes hold exactly the elements of the
   `m16k16` multiplicand they pack into.
+
+## D115. A softmax sum tensorizes as FlashAttention-2's kernel
+
+- **Context:** the one-pass softmax sum (D112) gives a thread a row and
+  multiplies on CUDA cores; on BERT-base it is slower than the unfused
+  chain (D113). FlashAttention-2 gives a warp 16 rows, streams K and V
+  tiles through shared memory, computes both products with `mma`, and
+  keeps the scores, the rows' statistics and the output in registers.
+- **Options:** a new primitive for the two products; or `Tensorize` as it
+  is (D58), read on a softmax sum as the tile of its second product,
+  `P · V`, so traces, records and the tuner's knobs keep their form.
+- **Choice:** `Tensorize { m, n, k }` on a softmax sum names the tile of
+  `P · V`: 16 rows, 8 output elements, 16 keys. Validation requires the
+  serial loops to end with that tile and the first product's 16-deep
+  depth loop; every other serial loop is a step over the keys, then over
+  the depth or the output's elements; every loop over the rows the logit
+  reads is bound, but the tile's; Q and K are staged in shared memory at
+  a step over the keys or the depth and V at a step over the keys, so each
+  tile is filled around the product reading it, each laid out as an `mma`
+  loads it;
+  no reduction loop is bound; and no loop has a guard, so every tile is
+  whole and the logit's loads stay inside their tensors. Lowering gives
+  each warp its rows' maximum, previous maximum, shift, rescale and sum as
+  one-column fragments, and for each step of 16 keys: two `Q · Kᵀ` score
+  tiles over the depth steps; the logit's epilogue on them as an update,
+  the score at its row and key; the online softmax of D112 with
+  `FragmentReduceRows` and `FragmentUpdate` (D114); the scores packed into
+  the probabilities' f16 multiplicand; and `P · V` into each output tile.
+  The output is each tile over its row's sum. Code generation holds a
+  one-column fragment's rows in the four lanes of each group holding them
+  in the accumulator, reduces a row by two butterfly shuffles, and packs
+  an `m16n8` accumulator pair into an `m16k16` multiplicand lane by lane.
+- **Reason:** both products run on tensor cores and no score leaves
+  registers, as in FlashAttention-2. On the loop interpreter it matches
+  the f64 softmax within the probabilities' f16 rounding, hidden keys and
+  a row hiding all of them included; on the GPU it matches the
+  interpreter within the tensor cores' tolerance, which a broken row
+  reduction exceeds 900 times over.

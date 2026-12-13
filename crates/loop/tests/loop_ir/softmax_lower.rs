@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 /// The softmax-weighted sums in f64, as the definition reads: the largest
 /// logit subtracted before the exponentials, each divided by their sum.
-fn expected(inputs: &AttentionInputs, extents: Extents) -> Vec<f64> {
+pub(crate) fn expected(inputs: &AttentionInputs, extents: Extents) -> Vec<f64> {
     let Extents { rows, keys, depth, width } = extents;
     let [rows, keys, depth, width] =
         [rows, keys, depth, width].map(|extent| usize::try_from(extent).unwrap());

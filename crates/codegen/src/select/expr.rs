@@ -228,9 +228,7 @@ impl Selector<'_> {
             ValueExpr::Element(buffer) => {
                 self.elements.get(buffer).copied().ok_or(CodegenError::Unbound)
             }
-            ValueExpr::Aligned(_) => {
-                Err(CodegenError::Unsupported { op: "an aligned fragment element (#290)" })
-            }
+            ValueExpr::Aligned(tile) => self.aligned(*tile),
             ValueExpr::Index { index, dtype } => {
                 let position = self.index(*index)?;
                 Ok(self.integer_from_index(position, *dtype))

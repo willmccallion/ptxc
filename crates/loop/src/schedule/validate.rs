@@ -8,8 +8,10 @@ use super::loop_tree::{LoopAnnotation, LoopId, LoopKind, LoopTree};
 use super::primitive::ThreadAxis;
 use super::validate_caches::{check_caches, check_local_caches};
 use super::validate_softmax::check_softmax_sum;
+use super::validate_softmax_tile::TensorizedSoftmax;
 use super::validate_tensorize::{TensorizedProduct, check_tensorized};
 use super::{Open, Schedule};
+use crate::compute::{ComputeDef, TensorExpr};
 use ptxc_core::Dim;
 use ptxc_target::{Target, ThreadsPerBlock};
 
@@ -23,8 +25,23 @@ pub struct Validated {
     tiles: Vec<Vec<Dim>>,
     /// Each local cache's extents, per coordinate of its input's tile.
     locals: Vec<Vec<Dim>>,
-    /// The product a tensorized nest computes.
-    product: Option<TensorizedProduct>,
+    /// What a tensorized nest computes.
+    tensor: Option<TensorTile>,
+}
+
+/// What a tensorized nest computes on tensor cores.
+#[derive(Clone, Debug)]
+pub(crate) enum TensorTile {
+    /// A product's tile (D58).
+    Product(TensorizedProduct),
+    /// A softmax sum's two products and its softmax between them (D115).
+    Softmax(TensorizedSoftmax),
+}
+
+/// Whether `compute` reduces by a softmax sum.
+fn is_softmax_sum(compute: &ComputeDef) -> bool {
+    let reduction = compute.outputs().first().and_then(|output| output.expr.reduction());
+    matches!(reduction, Some(TensorExpr::SoftmaxSum { .. }))
 }
 
 /// The lanes of a warp, which a tensorized nest puts on `threadIdx.x`.
@@ -43,18 +60,22 @@ const AXES: [ThreadAxis; 6] = [
 impl Schedule<Open> {
     /// The schedule, if `target` can run it and lowering supports its shape.
     pub fn validate(self, target: &Target) -> Result<Schedule<Validated>, ScheduleError> {
-        check_softmax_sum(&self.compute, &self.loops)?;
         let threads = check_launch(&self.loops, target)?;
         check_vectors(&self.loops)?;
         check_cross_thread(&self.loops)?;
         let tiles = check_caches(&self.compute, &self.loops, target)?;
         let locals = check_local_caches(&self.compute, &self.loops)?;
-        let product = check_tensorized(&self.compute, &self.loops, (&tiles, threads))?;
+        let staged = (&tiles[..], threads);
+        let tensor = match check_softmax_sum(&self.compute, &self.loops, staged)? {
+            Some(softmax) => Some(TensorTile::Softmax(softmax)),
+            None if is_softmax_sum(&self.compute) => None,
+            None => check_tensorized(&self.compute, &self.loops, staged)?.map(TensorTile::Product),
+        };
         Ok(Schedule {
             compute: self.compute,
             loops: self.loops,
             trace: self.trace,
-            state: Validated { threads, tiles, locals, product },
+            state: Validated { threads, tiles, locals, tensor },
         })
     }
 }
@@ -77,9 +98,9 @@ impl Schedule<Validated> {
         &self.state.locals
     }
 
-    /// The product a tensorized nest computes.
-    pub(crate) const fn product(&self) -> Option<&TensorizedProduct> {
-        self.state.product.as_ref()
+    /// What a tensorized nest computes.
+    pub(crate) const fn tensor(&self) -> Option<&TensorTile> {
+        self.state.tensor.as_ref()
     }
 }
 

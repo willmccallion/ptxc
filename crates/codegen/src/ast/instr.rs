@@ -144,6 +144,16 @@ pub(crate) enum Space {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct Label(pub(crate) u32);
 
+/// Which lane a `shfl.sync` takes a value from.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ShuffleMode {
+    /// The lane `offset` above, or the lane's own past the warp's last.
+    Down,
+    /// The lane whose index differs from the lane's in the bits of
+    /// `offset`: a butterfly, as `__shfl_xor_sync` takes.
+    Butterfly,
+}
+
 /// One instruction.
 #[derive(Clone, PartialEq, Debug)]
 pub(crate) enum Instr {
@@ -229,9 +239,10 @@ pub(crate) enum Instr {
         guard: Option<(RegId, bool)>,
     },
     BarSync,
-    /// `shfl.sync.down.b32` over the whole warp: `dst` takes `src` from the
-    /// lane `offset` above, or its own past the warp's last lane.
-    ShflDown {
+    /// `shfl.sync.<mode>.b32` over the whole warp: `dst` takes `src` from
+    /// the lane `mode` and `offset` pick.
+    Shfl {
+        mode: ShuffleMode,
         dst: RegId,
         src: Operand,
         offset: u32,

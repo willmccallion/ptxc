@@ -7,6 +7,7 @@
 //! sum once every key is in.
 
 mod steps;
+mod tensor;
 
 use super::context::Lowerer;
 use crate::compute::{IterVarId, TensorExpr};

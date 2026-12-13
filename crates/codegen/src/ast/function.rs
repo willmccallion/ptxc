@@ -3,7 +3,7 @@
 //! and memory here, arithmetic in `arithmetic.rs`.
 
 use super::definitions::{Definition, Var};
-use super::instr::{Instr, Label, PtxType, Space};
+use super::instr::{Instr, Label, PtxType, ShuffleMode, Space};
 use super::operand::{Address, Special, Value};
 use super::reg::{B32, B64, Class, Pred, Reg, RegClass, RegId};
 use std::collections::HashMap;
@@ -160,11 +160,12 @@ impl FunctionBuilder {
         self.push(Instr::BarSync);
     }
 
-    /// `value` from the lane `offset` above in the warp, or the lane's own
-    /// past the warp's last, as `shfl.sync.down` gives it.
-    pub(crate) fn shuffle_down(&mut self, value: Reg<B32>, offset: u32) -> Reg<B32> {
+    /// `value` from the lane `mode` and `offset` pick in the warp, as
+    /// `shfl.sync` gives it.
+    pub(crate) fn shuffle(&mut self, value: Reg<B32>, mode: ShuffleMode, offset: u32) -> Reg<B32> {
         let dst = self.reg();
-        self.push(Instr::ShflDown { dst: dst.id(), src: Value::from(value).operand(), offset });
+        let src = Value::from(value).operand();
+        self.push(Instr::Shfl { mode, dst: dst.id(), src, offset });
         dst
     }
 }
