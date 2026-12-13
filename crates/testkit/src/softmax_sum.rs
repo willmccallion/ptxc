@@ -10,11 +10,13 @@
     reason = "test builders panic on cases they build wrong (D52)"
 )]
 
-use ptxc_core::{DType, Dim, HostTensor, Shape, TensorData};
+use ptxc_core::float::{Bf16, F16, Overflow};
+use ptxc_core::{DType, Dim, HostTensor, Idx, Shape, TensorData};
 use ptxc_loop::{
-    BinaryOp, ComputeBuilder, ComputeDef, ComputeName, ReduceOp, Scalar, TensorExpr, TensorName,
-    VarName,
+    BinaryOp, ComputeBuilder, ComputeDef, ComputeName, LoopId, Open, Primitive, ReduceOp, Scalar,
+    Schedule, SplitFactor, TensorExpr, TensorName, TensorParamId, ThreadAxis, VarName,
 };
+use ptxc_target::{MmaShape, SmVersion, preset};
 use std::sync::Arc;
 
 /// `rows` queries attending over `keys` keys of `depth` elements, each with
@@ -38,27 +40,44 @@ fn shape(dims: &[u64]) -> Shape {
     Shape::new(dims.iter().copied().map(Dim::new).collect()).unwrap()
 }
 
+/// `value`, of `from`, as `to`: itself where they are one type.
+fn widened(value: TensorExpr, from: DType, to: DType) -> TensorExpr {
+    if from == to {
+        return value;
+    }
+    TensorExpr::Cast { to, overflow: Overflow::NonFinite, value: Box::new(value) }
+}
+
 fn mul(lhs: TensorExpr, rhs: TensorExpr) -> TensorExpr {
     TensorExpr::Binary(BinaryOp::Mul, Box::new(lhs), Box::new(rhs))
 }
 
 /// `y[row, e] = softmax sum over key of SCALE * q[row] . k[key], v[key, e]`,
 /// with a key hidden (its logit negative infinity) where `hidden[row, key]`
-/// holds, if `masked`.
+/// holds, if `masked`, on f32 inputs.
 pub fn attention(extents: Attention, masked: bool) -> Arc<ComputeDef> {
+    typed_attention(extents, masked, DType::F32)
+}
+
+/// As `attention`, on inputs of `dtype` widened to f32, as `ptxc-lower`
+/// widens attention's operands, and an output of `dtype`.
+pub fn typed_attention(extents: Attention, masked: bool, dtype: DType) -> Arc<ComputeDef> {
     let Attention { rows, keys, depth, width } = extents;
     let mut compute = ComputeBuilder::new(ComputeName::new("attention"));
-    let query = compute.input(TensorName::new("q"), DType::F32, shape(&[rows, depth]));
-    let key_input = compute.input(TensorName::new("k"), DType::F32, shape(&[keys, depth]));
-    let value = compute.input(TensorName::new("v"), DType::F32, shape(&[keys, width]));
+    let query = compute.input(TensorName::new("q"), dtype, shape(&[rows, depth]));
+    let key_input = compute.input(TensorName::new("k"), dtype, shape(&[keys, depth]));
+    let value = compute.input(TensorName::new("v"), dtype, shape(&[keys, width]));
+    let wide = |read: TensorExpr| widened(read, dtype, DType::F32);
     let hidden =
         masked.then(|| compute.input(TensorName::new("hidden"), DType::Bool, shape(&[rows, keys])));
     let (_, row) = compute.spatial(VarName::new("row"), Dim::new(rows));
     let (_, element) = compute.spatial(VarName::new("e"), Dim::new(width));
     let (key_axis, key) = compute.reduce_axis(VarName::new("key"), Dim::new(keys));
     let (depth_axis, at) = compute.reduce_axis(VarName::new("d"), Dim::new(depth));
-    let product =
-        mul(TensorExpr::load(query, vec![row, at]), TensorExpr::load(key_input, vec![key, at]));
+    let product = mul(
+        wide(TensorExpr::load(query, vec![row, at])),
+        wide(TensorExpr::load(key_input, vec![key, at])),
+    );
     let sum =
         TensorExpr::Reduce { op: ReduceOp::Sum, axes: vec![depth_axis], body: Box::new(product) };
     let scaled = mul(TensorExpr::Const(Scalar::float(DType::F32, SCALE).unwrap()), sum);
@@ -73,20 +92,21 @@ pub fn attention(extents: Attention, masked: bool) -> Arc<ComputeDef> {
     let weighted = TensorExpr::SoftmaxSum {
         axis: key_axis,
         logit: Box::new(logit),
-        value: Box::new(TensorExpr::load(value, vec![key, element])),
+        value: Box::new(wide(TensorExpr::load(value, vec![key, element]))),
     };
-    compute.output(TensorName::new("y"), weighted);
+    compute.output(TensorName::new("y"), widened(weighted, DType::F32, dtype));
     Arc::new(compute.finish().unwrap())
 }
 
-/// `count` values in `[-2, 2)`, the same for each `seed`.
+/// `count` multiples of 1/256 in `[-2, 2)`, which f16 and bf16 hold
+/// exactly, the same for each `seed`.
 fn values(count: u64, seed: u32) -> Vec<f32> {
     let mut state = seed;
     (0..count)
         .map(|_| {
             state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            let high = u16::try_from(state >> 16).unwrap();
-            f32::from(high) / 16384.0 - 2.0
+            let steps = u16::try_from(state >> 22).unwrap();
+            f32::from(steps) / 256.0 - 2.0
         })
         .collect()
 }
@@ -118,18 +138,109 @@ impl AttentionInputs {
         }
     }
 
-    /// The inputs as tensors, in the definition's order.
+    /// The inputs as f32 tensors, in the definition's order.
     pub fn tensors(&self, extents: Attention) -> Vec<HostTensor> {
+        self.typed_tensors(extents, DType::F32)
+    }
+
+    /// The inputs as tensors, queries, keys and values of `dtype`: f32,
+    /// f16 or bf16, which hold them exactly.
+    pub fn typed_tensors(&self, extents: Attention, dtype: DType) -> Vec<HostTensor> {
         let Attention { rows, keys, depth, width } = extents;
-        let tensor = |dims: &[u64], data: TensorData| HostTensor::new(shape(dims), data).unwrap();
+        let tensor = |dims: &[u64], values: &[f32]| {
+            let data = match dtype {
+                DType::F16 => {
+                    TensorData::F16(values.iter().map(|&value| F16::from_f32(value)).collect())
+                }
+                DType::Bf16 => {
+                    TensorData::Bf16(values.iter().map(|&value| Bf16::from_f32(value)).collect())
+                }
+                _ => TensorData::F32(values.to_vec()),
+            };
+            HostTensor::new(shape(dims), data).unwrap()
+        };
         let mut tensors = vec![
-            tensor(&[rows, depth], TensorData::F32(self.q.clone())),
-            tensor(&[keys, depth], TensorData::F32(self.k.clone())),
-            tensor(&[keys, width], TensorData::F32(self.v.clone())),
+            tensor(&[rows, depth], &self.q),
+            tensor(&[keys, depth], &self.k),
+            tensor(&[keys, width], &self.v),
         ];
         if let Some(hidden) = &self.hidden {
-            tensors.push(tensor(&[rows, keys], TensorData::Bool(hidden.clone())));
+            let data = TensorData::Bool(hidden.clone());
+            tensors.push(HostTensor::new(shape(&[rows, keys]), data).unwrap());
         }
         tensors
     }
+}
+
+/// The loops of a FlashAttention-2 nest, by role.
+#[derive(Clone, Copy, Debug)]
+pub struct FlashNest {
+    /// A warp's 16 rows each, bound to `threadIdx.y`.
+    pub warps: LoopId,
+    /// Steps of 16 keys.
+    pub key_steps: LoopId,
+    /// Steps of 16 of the product's depth.
+    pub depth_steps: LoopId,
+    /// Steps of 8 output elements.
+    pub element_steps: LoopId,
+    /// The tile's 16 rows.
+    pub rows: LoopId,
+    /// The tile's 8 output elements.
+    pub elements: LoopId,
+    /// The tile's 16 keys.
+    pub keys: LoopId,
+    /// The product's 16-deep step.
+    pub depth: LoopId,
+}
+
+fn split(schedule: &mut Schedule<Open>, loop_: LoopId, factor: u64) -> [LoopId; 2] {
+    let parts = schedule.split(loop_, vec![SplitFactor::new(factor).unwrap()]).unwrap();
+    [parts[0], parts[1]]
+}
+
+/// `attention`'s nest split into a warp per 16 rows, steps of 16 keys and
+/// depth and of 8 elements, and the tile innermost.
+pub fn flash_nest(compute: &Arc<ComputeDef>) -> (Schedule<Open>, FlashNest) {
+    let mut schedule = Schedule::new(Arc::clone(compute));
+    let [row, element, key, at]: [LoopId; 4] = schedule.loops().nest().try_into().unwrap();
+    let [warps, rows] = split(&mut schedule, row, 16);
+    let [element_steps, elements] = split(&mut schedule, element, 8);
+    let [key_steps, keys] = split(&mut schedule, key, 16);
+    let [depth_steps, depth] = split(&mut schedule, at, 16);
+    let order = vec![warps, key_steps, depth_steps, element_steps, rows, elements, keys, depth];
+    schedule.apply(Primitive::Reorder { order }).unwrap();
+    let nest =
+        FlashNest { warps, key_steps, depth_steps, element_steps, rows, elements, keys, depth };
+    (schedule, nest)
+}
+
+/// The nest with its warps bound, Q, K and V staged at the loops
+/// `staged_at` picks, and the tile tensorized as FlashAttention-2's
+/// kernel computes it (D115).
+pub fn flash(
+    compute: &Arc<ComputeDef>,
+    staged_at: impl Fn(&FlashNest) -> [LoopId; 3],
+) -> Schedule<Open> {
+    let (mut schedule, nest) = flash_nest(compute);
+    let bind = Primitive::Bind { loop_: nest.warps, axis: ThreadAxis::ThreadY };
+    schedule.apply(bind).unwrap();
+    for (tensor, at) in staged_at(&nest).into_iter().enumerate() {
+        let cache = Primitive::CacheRead { tensor: TensorParamId::new(tensor), at };
+        schedule.apply(cache).unwrap();
+    }
+    schedule.apply(tensorize(&nest)).unwrap();
+    schedule
+}
+
+/// The nest's tile tensorized by `sm_89`'s f16 `m16n8k16` with an f32 sum.
+pub fn tensorize(nest: &FlashNest) -> Primitive {
+    let shape = MmaShape { m: Dim::new(16), n: Dim::new(8), k: Dim::new(16) };
+    let target = preset(SmVersion::SM_89).unwrap();
+    let instruction = target.mma_instruction(shape, DType::F16, DType::F32).unwrap();
+    Primitive::Tensorize { m: nest.rows, n: nest.elements, k: nest.keys, instruction }
+}
+
+/// Q, K and V each staged at the key steps.
+pub const fn at_key_steps(nest: &FlashNest) -> [LoopId; 3] {
+    [nest.key_steps; 3]
 }

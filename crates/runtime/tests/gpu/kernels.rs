@@ -13,7 +13,9 @@ use ptxc_loop::{
     VarName, print_kernel,
 };
 use ptxc_target::{SmVersion, preset};
-use ptxc_testkit::softmax_sum::{Attention, AttentionInputs, attention};
+use ptxc_testkit::softmax_sum::{
+    Attention, AttentionInputs, at_key_steps, attention, flash, typed_attention,
+};
 use std::sync::Arc;
 
 fn shape(dims: &[u64]) -> Shape {
@@ -344,6 +346,18 @@ fn a_softmax_sum_matches_bit_for_bit_with_hidden_keys() {
     let context = "softmax sum";
     let _interpreted =
         match_interpreter_exactly(&kernel, &inputs.tensors(extents), context).unwrap();
+}
+
+#[test]
+fn a_softmax_sum_on_tensor_cores_matches_with_hidden_keys() {
+    let extents = Attention { rows: 64, keys: 96, depth: 64, width: 32 };
+    let hidden: Vec<bool> = (0..64 * 96).map(|n| n % 7 == 0 || n % 96 < 3).collect();
+    let inputs = AttentionInputs::new(extents, Some(hidden));
+    let compute = typed_attention(extents, true, DType::F16);
+    let kernel = flash(&compute, at_key_steps).validate(&crate::device::target()).unwrap().lower();
+
+    let tensors = inputs.typed_tensors(extents, DType::F16);
+    let _interpreted = match_interpreter(&kernel, &tensors, "tensorized softmax sum").unwrap();
 }
 
 #[test]

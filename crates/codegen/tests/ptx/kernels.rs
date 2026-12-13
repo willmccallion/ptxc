@@ -13,7 +13,7 @@ use ptxc_loop::{
     Scalar, Schedule, TensorExpr, TensorName, TieBreak, UnaryOp, VarName,
 };
 use ptxc_testkit::golden;
-use ptxc_testkit::softmax_sum::{Attention, attention};
+use ptxc_testkit::softmax_sum::{Attention, at_key_steps, attention, flash, typed_attention};
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -82,6 +82,15 @@ fn entry(label: &str, compute: &Arc<ComputeDef>) -> String {
         writeln!(entry, "{line}").unwrap();
     }
     entry
+}
+
+#[test]
+fn a_softmax_sum_on_tensor_cores_assembles() {
+    let extents = Attention { rows: 32, keys: 48, depth: 32, width: 16 };
+    let compute = typed_attention(extents, true, DType::F16);
+    let kernel = flash(&compute, at_key_steps).validate(&target()).unwrap().lower();
+
+    assemble(&generate(&kernel, &target()).unwrap());
 }
 
 #[test]

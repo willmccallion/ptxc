@@ -478,7 +478,11 @@ that the logit reads) updates its maximum and its sum of exponentials, both
 scaled by `exp(old - new maximum)`, and each output element its weighted
 sum; the output is the weighted sum over the sum. The exponentials subtract
 0 while a row's maximum is negative infinity, so keys hidden before the
-first visible one add nothing.
+first visible one add nothing. A tensorized softmax sum runs it a warp per
+16 rows on tensor cores, as FlashAttention-2 does (D115): `Tensorize` names
+the tile of its second product, `P · V`, and the scores, the rows'
+statistics and the output stay in registers, reduced and updated by the
+fragment statements of D114.
 Arg-reductions combine (value, position) pairs by a rule that depends only
 on both, so any loop order or thread split gives the same position. A
 staged input's loop allocates its tile, and each iteration fills it between

@@ -3,19 +3,17 @@
 //! together in the lane layout's order, which ptxas keeps in registers
 //! where every tile index is a constant.
 
-use super::lanes::{GROUP_LANES, LaneCoordinate, LaneLayout, Role};
+use super::lanes::{GROUP_LANES, LaneCoordinate, LaneLayout, Role, Spread};
 use super::memory::{Place, Storage, place_in};
 use super::position::Ranked;
 use super::{CodegenError, Selector};
 use crate::ast::{
-    Address, B64, BinaryOp, CvtMode, PtxType, Reg, Signedness, Space, Special, Value,
+    Address, B64, BinaryOp, Compare, CvtMode, PtxType, Reg, Signedness, Space, Special, Value,
 };
 use ptxc_loop::{
-    BufferId, Expr, FragmentTile, Interval, MemScope, Scalar, Stmt, TileAccess, TileOrder,
-    ValueExpr, VarId,
+    BufferId, Expr, FragmentTile, Scalar, Stmt, TileAccess, TileOrder, ValueExpr, VarId,
 };
-use ptxc_target::{MmaInstruction, Target};
-use std::collections::HashMap;
+use ptxc_target::MmaInstruction;
 
 /// A fragment as the kernel's `mma`s use it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -37,64 +35,6 @@ pub(super) struct Lane {
     pub(super) index: Reg<B64>,
     group: Reg<B64>,
     thread: Reg<B64>,
-}
-
-/// Every fragment the `mma`s in `body` use, by its role, each `mma` one
-/// `target` supports.
-pub(super) fn fragments(
-    body: &Stmt,
-    target: &Target,
-) -> Result<HashMap<BufferId, Fragment>, CodegenError> {
-    let mut mmas = Vec::new();
-    collect_mmas(body, &mut mmas);
-    let mut found = HashMap::new();
-    for (instruction, operands) in mmas {
-        let shape = instruction.shape;
-        if target
-            .mma_instruction(shape, instruction.multiplicands, instruction.accumulator)
-            .is_none()
-        {
-            return Err(CodegenError::Unsupported { op: "an mma the target lacks" });
-        }
-        for (tile, role) in operands.into_iter().zip([Role::Lhs, Role::Rhs, Role::Accumulator]) {
-            let fragment = Fragment { role, instruction };
-            if found.insert(tile.buffer, fragment).is_some_and(|previous| previous != fragment) {
-                return Err(CodegenError::Unsupported { op: "a fragment in two mma roles" });
-            }
-        }
-    }
-    Ok(found)
-}
-
-fn collect_mmas(stmt: &Stmt, mmas: &mut Vec<(MmaInstruction, [FragmentTile; 3])>) {
-    match stmt {
-        Stmt::Seq(stmts) => stmts.iter().for_each(|stmt| collect_mmas(stmt, mmas)),
-        Stmt::For { body, .. }
-        | Stmt::Let { body, .. }
-        | Stmt::Alloc { body, .. }
-        | Stmt::LoadIndex { body, .. }
-        | Stmt::FragmentEach { body, .. } => collect_mmas(body, mmas),
-        Stmt::If { then, otherwise, .. } => {
-            collect_mmas(then, mmas);
-            if let Some(otherwise) = otherwise {
-                collect_mmas(otherwise, mmas);
-            }
-        }
-        Stmt::Mma { instruction, a, b, accumulator } => {
-            mmas.push((*instruction, [*a, *b, *accumulator]));
-        }
-        Stmt::Store { .. }
-        | Stmt::Barrier
-        | Stmt::ShuffleDown { .. }
-        | Stmt::AsyncCopy { .. }
-        | Stmt::AsyncCommit
-        | Stmt::AsyncWait { .. }
-        | Stmt::FragmentFill { .. }
-        | Stmt::FragmentLoad { .. }
-        | Stmt::FragmentReduceRows { .. }
-        | Stmt::FragmentUpdate { .. }
-        | Stmt::FragmentPack { .. } => {}
-    }
 }
 
 pub(super) fn signed(value: u64) -> Result<i64, CodegenError> {
@@ -131,15 +71,13 @@ impl Selector<'_> {
         fragment: FragmentTile,
         element: u64,
     ) -> Result<Place, CodegenError> {
+        if let Expr::Const(tile) = self.kernel.exprs().get(fragment.tile) {
+            return self.slot_of_tile(fragment.buffer, tile, element);
+        }
         let size = self.kernel.buffers()[fragment.buffer].dtype.element_size().get();
         let tile_bytes = signed(self.fragment(fragment.buffer)?.layout().elements() * size)?;
         let element_offset = signed(element * size)?;
         let storage = self.storage.get(&fragment.buffer).ok_or(CodegenError::Unbound)?;
-        if let Expr::Const(tile) = self.kernel.exprs().get(fragment.tile) {
-            let tile_offset = tile.checked_mul(tile_bytes).ok_or(CodegenError::TooLarge)?;
-            let offset = tile_offset.checked_add(element_offset).ok_or(CodegenError::TooLarge)?;
-            return place_in(storage, offset);
-        }
         let Storage::Array { name, .. } = storage.clone() else {
             return Err(CodegenError::Unsupported { op: "a computed index into registers" });
         };
@@ -150,6 +88,22 @@ impl Selector<'_> {
         let base = self.builder.address_of(&name);
         let at = self.index_op(BinaryOp::Add, signedness, base.into(), scaled.into());
         Ok(Place::Memory(Space::Local, Address::Reg { base: at.id(), offset: element_offset }))
+    }
+
+    /// Where the lane's `element` of tile `tile` of `buffer` is.
+    pub(super) fn slot_of_tile(
+        &self,
+        buffer: BufferId,
+        tile: i64,
+        element: u64,
+    ) -> Result<Place, CodegenError> {
+        let size = self.kernel.buffers()[buffer].dtype.element_size().get();
+        let tile_bytes = signed(self.fragment(buffer)?.layout().elements() * size)?;
+        let storage = self.storage.get(&buffer).ok_or(CodegenError::Unbound)?;
+        let tile_offset = tile.checked_mul(tile_bytes).ok_or(CodegenError::TooLarge)?;
+        let offset =
+            tile_offset.checked_add(signed(element * size)?).ok_or(CodegenError::TooLarge)?;
+        place_in(storage, offset)
     }
 
     /// `coordinate` for this lane, from numbered operations, so the elements
@@ -255,7 +209,9 @@ impl Selector<'_> {
     }
 
     /// Runs `body` for each of the lane's elements of `fragment`'s tile,
-    /// `row` and `column` bound to its place and `Element` to its value.
+    /// `row` and `column` bound to its place and `Element` to its value;
+    /// of an element every lane of a group holds, in the group's first
+    /// lane alone, as each element's body runs once.
     pub(super) fn each_element(
         &mut self,
         fragment: FragmentTile,
@@ -263,27 +219,27 @@ impl Selector<'_> {
         body: &Stmt,
     ) -> Result<(), CodegenError> {
         let layout = self.fragment(fragment.buffer)?.layout();
-        let found = &self.kernel.buffers()[fragment.buffer];
-        let dtype = found.dtype;
-        if let MemScope::Fragment(shape) = found.scope {
-            for (var, extent) in [(row, shape.rows), (column, shape.columns)] {
-                if let Some(range) = Interval::of_loop(extent) {
-                    self.ranges.insert(var, range);
-                }
-            }
+        self.bound_within(fragment, [row, column]);
+        let skip = (layout.spread == Spread::Copied).then(|| self.builder.label());
+        if let Some(skip) = skip {
+            let thread = self.lane()?.thread;
+            let zero = Value::<B64>::int(0);
+            let other =
+                self.builder.compare_int(Compare::Ne, Signedness::Signed, thread.into(), zero);
+            self.builder.branch(skip, Some((other, true)));
         }
+        let outside = self.known.clone();
         for element in 0..layout.elements() {
-            let [at_row, at_column] = self.lane_place(layout, element)?;
-            let _row = self.vars.insert(row, at_row);
-            let _column = self.vars.insert(column, at_column);
-            let slot = self.slot(fragment, element)?;
-            let value = self.load_at(dtype, &slot)?;
-            let _previous = self.elements.insert(fragment.buffer, value);
+            let _slot = self.enter_element(fragment, [row, column], (layout, element))?;
             let outer = self.known.clone();
             self.statement(body)?;
             self.known.leave_element(outer);
+            self.leave_element(fragment);
         }
-        let _last = self.elements.remove(&fragment.buffer);
+        if let Some(skip) = skip {
+            self.builder.place(skip);
+            self.known.leave(outside);
+        }
         Ok(())
     }
 }

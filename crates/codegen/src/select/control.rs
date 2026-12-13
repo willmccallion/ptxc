@@ -92,11 +92,13 @@ impl Selector<'_> {
             Stmt::FragmentEach { fragment, row, column, body } => {
                 self.each_element(*fragment, [*row, *column], body)
             }
-            Stmt::FragmentReduceRows { .. }
-            | Stmt::FragmentUpdate { .. }
-            | Stmt::FragmentPack { .. } => {
-                Err(CodegenError::Unsupported { op: "arithmetic on fragments (#290)" })
+            Stmt::FragmentReduceRows { op, source, rows } => {
+                self.reduce_rows(*op, [*source, *rows])
             }
+            Stmt::FragmentUpdate { fragment, row, column, value } => {
+                self.update_fragment(*fragment, [*row, *column], value)
+            }
+            Stmt::FragmentPack { source, target } => self.pack(*source, *target),
         }
     }
 

@@ -25,6 +25,7 @@ mod simplify_properties;
 mod simplify_rules;
 mod softmax_lower;
 mod softmax_sum;
+mod softmax_tensor;
 mod swizzle;
 mod tensorize;
 mod tensorize_errors;
