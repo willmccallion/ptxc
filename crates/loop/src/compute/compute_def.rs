@@ -138,6 +138,7 @@ impl ComputeDef {
             TensorExpr::Select { then, .. } => self.dtype_of(then),
             TensorExpr::Reduce { body, .. } => self.dtype_of(body),
             TensorExpr::ArgReduce { .. } => DType::I64,
+            TensorExpr::SoftmaxSum { .. } => DType::F32,
         }
     }
 

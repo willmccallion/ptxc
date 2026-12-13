@@ -13,6 +13,10 @@ pub enum ScheduleError {
     /// A reduction could not be split (D75).
     #[error(transparent)]
     Rfactor(#[from] RfactorError),
+    /// A definition whose reduction is a softmax sum, which lowering does
+    /// not build yet (#289).
+    #[error("a softmax sum cannot be lowered yet")]
+    SoftmaxSum,
     /// A loop that is not in the nest: unknown, or split or fused away.
     #[error("loop {0} is not in the loop nest")]
     NotInNest(VarName),

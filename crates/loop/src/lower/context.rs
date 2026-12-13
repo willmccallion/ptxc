@@ -331,7 +331,9 @@ impl<'s> Lowerer<'s> {
                 then: sub(self, then),
                 otherwise: sub(self, otherwise),
             },
-            TensorExpr::Reduce { .. } | TensorExpr::ArgReduce { .. } => reduced.clone(),
+            TensorExpr::Reduce { .. }
+            | TensorExpr::ArgReduce { .. }
+            | TensorExpr::SoftmaxSum { .. } => reduced.clone(),
         }
     }
 
@@ -423,9 +425,13 @@ impl<'s> Lowerer<'s> {
             TensorExpr::Unary(_, value) | TensorExpr::Cast { value, .. } => {
                 self.collect_loaded(value, bodies, used);
             }
-            TensorExpr::Reduce { body, .. } | TensorExpr::ArgReduce { body, .. } => {
+            TensorExpr::Reduce { .. }
+            | TensorExpr::ArgReduce { .. }
+            | TensorExpr::SoftmaxSum { .. } => {
                 if bodies == ReductionBodies::Include {
-                    self.collect_loaded(body, bodies, used);
+                    for operand in expr.operands() {
+                        self.collect_loaded(operand, bodies, used);
+                    }
                 }
             }
             TensorExpr::Binary(_, lhs, rhs) => {

@@ -134,8 +134,12 @@ fn collect_loads(expr: &TensorExpr, tensor: TensorParamId, site: LoadSite, loads
             each(then);
             each(otherwise);
         }
-        TensorExpr::Reduce { body, .. } | TensorExpr::ArgReduce { body, .. } => {
-            collect_loads(body, tensor, LoadSite::InReduction, loads);
+        TensorExpr::Reduce { .. }
+        | TensorExpr::ArgReduce { .. }
+        | TensorExpr::SoftmaxSum { .. } => {
+            for operand in expr.operands() {
+                collect_loads(operand, tensor, LoadSite::InReduction, loads);
+            }
         }
     }
 }

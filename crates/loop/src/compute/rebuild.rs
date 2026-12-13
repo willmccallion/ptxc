@@ -67,6 +67,16 @@ pub(super) fn rebuild(
             axis: to.axis(*axis)?,
             body: boxed(body, to)?,
         },
+        TensorExpr::SoftmaxSum { axis, logit, value } => {
+            if let Some(reduction) = to.reduction(expr) {
+                return Ok(reduction);
+            }
+            TensorExpr::SoftmaxSum {
+                axis: to.axis(*axis)?,
+                logit: boxed(logit, to)?,
+                value: boxed(value, to)?,
+            }
+        }
     })
 }
 

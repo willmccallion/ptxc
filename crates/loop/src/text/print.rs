@@ -137,6 +137,11 @@ impl ComputePrinter<'_> {
                 self.write_axes(out, &[*axis]);
                 self.write_args(out, &[body]);
             }
+            TensorExpr::SoftmaxSum { axis, logit, value } => {
+                out.push_str("softmax_sum");
+                self.write_axes(out, &[*axis]);
+                self.write_args(out, &[logit, value]);
+            }
         }
     }
 

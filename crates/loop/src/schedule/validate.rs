@@ -9,6 +9,7 @@ use super::primitive::ThreadAxis;
 use super::validate_caches::{check_caches, check_local_caches};
 use super::validate_tensorize::{TensorizedProduct, check_tensorized};
 use super::{Open, Schedule};
+use crate::compute::{ComputeDef, TensorExpr};
 use ptxc_core::Dim;
 use ptxc_target::{Target, ThreadsPerBlock};
 
@@ -42,6 +43,7 @@ const AXES: [ThreadAxis; 6] = [
 impl Schedule<Open> {
     /// The schedule, if `target` can run it and lowering supports its shape.
     pub fn validate(self, target: &Target) -> Result<Schedule<Validated>, ScheduleError> {
+        check_reduction(&self.compute)?;
         let threads = check_launch(&self.loops, target)?;
         check_vectors(&self.loops)?;
         check_cross_thread(&self.loops)?;
@@ -54,6 +56,15 @@ impl Schedule<Open> {
             trace: self.trace,
             state: Validated { threads, tiles, locals, product },
         })
+    }
+}
+
+/// Fails on a reduction lowering does not build.
+fn check_reduction(compute: &ComputeDef) -> Result<(), ScheduleError> {
+    let reduction = compute.outputs().first().and_then(|output| output.expr.reduction());
+    match reduction {
+        Some(TensorExpr::SoftmaxSum { .. }) => Err(ScheduleError::SoftmaxSum),
+        _ => Ok(()),
     }
 }
 
