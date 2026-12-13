@@ -12,6 +12,15 @@ def test_a_state_line_gives_the_clocks_temperature_and_active_reasons():
     assert gpu.parse_state(IDLE) == gpu.GpuState(210, 405, 45, ["gpu_idle"])
 
 
+def test_a_fractional_temperature_is_read_to_the_nearest_degree():
+    def read(temperature: str) -> int:
+        return gpu.parse_state(IDLE.replace("45", temperature, 1)).temperature_c
+
+    assert [read("52.77"), read("52.49"), read("52.5")] == [53, 52, 53]
+    with pytest.raises(gpu.GpuError):
+        read("52.x")
+
+
 def test_every_reason_is_read_in_its_place():
     reasons = ["Not Active", "Active", "Not Active", "Not Active", "Active", "Not Active"]
     line = "2520, 9001, 71, " + ", ".join([*reasons, "Not Active", "Active"])
