@@ -61,6 +61,8 @@ pub(crate) enum Guard {
     },
     /// The value is a `Softmax` over its last axis.
     LastAxisSoftmax(Capture),
+    /// The value's elements are f16 or bf16, which tensor cores multiply.
+    HalfPrecision(Capture),
     /// Every guard holds.
     All(Vec<Self>),
 }
@@ -119,6 +121,9 @@ impl Guard {
             Self::LastAxisSoftmax(capture) => {
                 value(capture).is_some_and(|softmax| is_last_axis_softmax(graph, softmax))
             }
+            Self::HalfPrecision(capture) => value(capture).is_some_and(|half| {
+                matches!(graph.value(half).ty().dtype(), DType::F16 | DType::Bf16)
+            }),
             Self::All(guards) => guards.iter().all(|guard| guard.holds(graph, bindings)),
         }
     }

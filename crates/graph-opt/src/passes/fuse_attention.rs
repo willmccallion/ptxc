@@ -9,11 +9,10 @@ use ptxc_graph::Graph;
 /// node, as TensorRT and ONNX Runtime fuse it, so lowering sees attention
 /// whole.
 ///
-/// It runs before simplification, which merges the transpose it puts on K
-/// into the one the export wrote. The compiler runs it once the tiled rule
-/// (#290) schedules `Attention`'s one stage on tensor cores; until then a
-/// thread a query row takes longer than the unfused chain's products
-/// (D113).
+/// It runs first in the standard pipeline, before simplification, which
+/// merges the transpose it puts on K into the one the export wrote. It
+/// fuses half-precision attention alone, whose stage runs on tensor cores
+/// as FlashAttention-2's kernel (D117).
 #[derive(Clone, Copy, Debug)]
 pub struct FuseAttention;
 

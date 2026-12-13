@@ -3024,3 +3024,20 @@ the old one.
   GPU. On BERT-base in f16 fused (D117), pipelining over two stages is 2%
   faster at batch 8 and within 0.5% at batches 1 and 32; fewer warps, to
   give a small grid more blocks, made batch 1 no faster.
+
+## D117. Half-precision attention is fused in the standard pipeline
+
+- **Context:** `FuseAttention` (D110) stayed out of the standard pipeline
+  while the fused stage was slower than the unfused chain (D113). With
+  FlashAttention-2's tiles (D116) the half-precision stage runs on tensor
+  cores; an f32 one has no tensor-core instruction here and still runs a
+  thread per row.
+- **Choice:** `FuseAttention` runs first in the standard pipeline, and its
+  rules fuse a chain only where Q is f16 or bf16.
+- **Reason:** on BERT-base in f16 (medians of the models suite, unlocked
+  clocks, two rounds back to back) the fused model takes 1.47, 8.53 and
+  27.53 ms at batches 1, 8 and 32 against 1.46, 8.83 and 28.63 ms
+  unfused: 3 and 4% faster at 8 and 32, 1% slower at 1, where the GPU is
+  short of blocks either way. An f32 stage a thread per row is a third
+  slower than the unfused chain (D113), so f32 attention stays unfused.
+  BERT-base matches PyTorch on its 256 sequences in f32 and f16.
