@@ -1,14 +1,15 @@
-//! `cargo xtask fetch onnx-tests | imagenetv2`: downloads a pinned archive,
-//! checks its SHA-256, and unpacks one directory of it under `data/`: the
-//! ONNX node tests into `data/onnx/<tag>/node/`, ImageNetV2 into
-//! `data/datasets/imagenetv2/`.
+//! `cargo xtask fetch onnx-tests | imagenetv2 | wikitext2`: downloads a
+//! pinned file, checks its SHA-256, and places it under `data/`: one
+//! directory of the ONNX release's archive into `data/onnx/<tag>/node/`,
+//! one of ImageNetV2's into `data/datasets/imagenetv2/`, and WikiText-2's
+//! test split as `data/datasets/wikitext-2/test.parquet`.
 
 mod download;
 mod extract;
 #[cfg(test)]
 mod test_archive;
 
-use crate::pin::{IMAGENET_V2, ONNX_SDIST, ONNX_TAG, PinnedArchive};
+use crate::pin::{Contents, IMAGENET_V2, ONNX_SDIST, ONNX_TAG, PinnedDownload, WIKITEXT_2};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -44,11 +45,17 @@ pub(crate) fn imagenet_v2(workspace: &Path) -> Result<(), FetchError> {
     fetch(workspace, &IMAGENET_V2, Path::new("data/datasets/imagenetv2"), "ImageNetV2")
 }
 
-/// Downloads `pin`, checks it, and unpacks it into `workspace/relative`,
-/// unless that directory already exists.
+/// Fetches WikiText-2's raw test split, unless it is already in place.
+pub(crate) fn wikitext_2(workspace: &Path) -> Result<(), FetchError> {
+    let relative = Path::new("data/datasets/wikitext-2");
+    fetch(workspace, &WIKITEXT_2, relative, "WikiText-2's test split")
+}
+
+/// Downloads `pin`, checks it, and places what it keeps in
+/// `workspace/relative`, unless that directory already exists.
 fn fetch(
     workspace: &Path,
-    pin: &PinnedArchive,
+    pin: &PinnedDownload,
     relative: &Path,
     what: &str,
 ) -> Result<(), FetchError> {
@@ -58,51 +65,62 @@ fn fetch(
         return Ok(());
     }
     eprintln!("downloading {}", pin.url);
-    let archive = download::download(pin.url, pin.size)
+    let downloaded = download::download(pin.url, pin.size)
         .map_err(|source| FetchError::Download { url: pin.url, source: Box::new(source) })?;
-    verify_checksum(&archive, pin)?;
-    unpack_atomically(&archive, pin, &destination)?;
-    eprintln!("unpacked {what} into {}", relative.display());
+    verify_checksum(&downloaded, pin)?;
+    place_atomically(&downloaded, pin, &destination)?;
+    eprintln!("placed {what} in {}", relative.display());
     Ok(())
 }
 
-/// Checks `archive` against the pinned SHA-256.
-fn verify_checksum(archive: &[u8], pin: &PinnedArchive) -> Result<(), FetchError> {
-    let actual = download::sha256_hex(archive);
+/// Checks `downloaded` against the pinned SHA-256.
+fn verify_checksum(downloaded: &[u8], pin: &PinnedDownload) -> Result<(), FetchError> {
+    let actual = download::sha256_hex(downloaded);
     if actual != pin.sha256 {
         return Err(FetchError::Checksum { url: pin.url, expected: pin.sha256, actual });
     }
     Ok(())
 }
 
-/// Unpacks into a staging directory beside `destination` and renames it into
-/// place, so an interrupted fetch never leaves a partial `destination`.
-fn unpack_atomically(
-    archive: &[u8],
-    pin: &PinnedArchive,
+/// Places what `pin` keeps of `downloaded` in a staging directory beside
+/// `destination` and renames it into place, so an interrupted fetch never
+/// leaves a partial `destination`.
+fn place_atomically(
+    downloaded: &[u8],
+    pin: &PinnedDownload,
     destination: &Path,
 ) -> Result<(), FetchError> {
     let staging = destination.with_extension("partial");
+    let write_error = |path: &Path| {
+        let path = path.to_owned();
+        move |source| FetchError::Write { path, source }
+    };
     if staging.exists() {
-        std::fs::remove_dir_all(&staging)
-            .map_err(|source| FetchError::Write { path: staging.clone(), source })?;
+        std::fs::remove_dir_all(&staging).map_err(write_error(&staging))?;
     }
-    extract::extract_prefix(archive, pin.packing, pin.prefix, &staging)?;
-    std::fs::rename(&staging, destination)
-        .map_err(|source| FetchError::Write { path: destination.to_owned(), source })
+    match pin.contents {
+        Contents::Archive { packing, prefix } => {
+            extract::extract_prefix(downloaded, packing, prefix, &staging)?;
+        }
+        Contents::File { name } => {
+            std::fs::create_dir_all(&staging).map_err(write_error(&staging))?;
+            let file = staging.join(name);
+            std::fs::write(&file, downloaded).map_err(write_error(&file))?;
+        }
+    }
+    std::fs::rename(&staging, destination).map_err(write_error(destination))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const PIN: PinnedArchive = PinnedArchive {
+    const PIN: PinnedDownload = PinnedDownload {
         url: "https://example.invalid/archive.tar.gz",
         // SHA-256 of "abc", from FIPS 180-2.
         sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
-        size: crate::pin::ArchiveSize(3),
-        packing: crate::pin::Packing::TarGz,
-        prefix: "pkg/node",
+        size: crate::pin::DownloadSize(3),
+        contents: Contents::Archive { packing: crate::pin::Packing::TarGz, prefix: "pkg/node" },
     };
 
     #[test]
@@ -126,7 +144,7 @@ mod tests {
         let destination = workspace.path().join("node");
         let archive = test_archive::tarball(&[("pkg/node/test_abs/model.onnx", "model")]);
 
-        unpack_atomically(&archive, &PIN, &destination).unwrap();
+        place_atomically(&archive, &PIN, &destination).unwrap();
 
         let model = std::fs::read_to_string(destination.join("test_abs/model.onnx")).unwrap();
         assert_eq!(model, "model");
@@ -142,10 +160,22 @@ mod tests {
         std::fs::write(staging.join("leftover"), "stale").unwrap();
         let archive = test_archive::tarball(&[("pkg/node/test_abs/model.onnx", "model")]);
 
-        unpack_atomically(&archive, &PIN, &destination).unwrap();
+        place_atomically(&archive, &PIN, &destination).unwrap();
 
         assert!(destination.join("test_abs/model.onnx").exists());
         assert!(!destination.join("leftover").exists());
+    }
+
+    #[test]
+    fn a_single_file_is_placed_under_its_name() {
+        let workspace = tempfile::tempdir().unwrap();
+        let destination = workspace.path().join("wikitext-2");
+        let pin = PinnedDownload { contents: Contents::File { name: "test.parquet" }, ..PIN };
+
+        place_atomically(b"abc", &pin, &destination).unwrap();
+
+        assert_eq!(std::fs::read(destination.join("test.parquet")).unwrap(), b"abc");
+        assert!(!destination.with_extension("partial").exists());
     }
 
     #[test]
@@ -154,7 +184,7 @@ mod tests {
         let destination = workspace.path().join("node");
         let archive = test_archive::tarball(&[("pkg/other/file", "x")]);
 
-        let error = unpack_atomically(&archive, &PIN, &destination).unwrap_err();
+        let error = place_atomically(&archive, &PIN, &destination).unwrap_err();
 
         assert!(matches!(error, FetchError::NothingUnderPrefix { .. }), "{error}");
         assert!(!destination.exists());
@@ -162,7 +192,7 @@ mod tests {
 
     #[test]
     fn pinned_digests_are_lowercase_sha256_hex() {
-        for digest in [ONNX_SDIST.sha256, IMAGENET_V2.sha256] {
+        for digest in [ONNX_SDIST.sha256, IMAGENET_V2.sha256, WIKITEXT_2.sha256] {
             assert_eq!(digest.len(), 64);
             assert!(digest.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)));
         }
