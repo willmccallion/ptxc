@@ -9,7 +9,10 @@ use ptxc_core::Evaluate;
 use ptxc_core::HostTensor;
 use ptxc_runtime::{Executor, load};
 use ptxc_testkit::models::{BERT_BASE_F16, GPT2_F16, ModelCheck, RESNET50_F16};
-use ptxc_testkit::quantized::{BERT_BASE_INT8_ACCURACY, QuantizedCheck, RESNET50_INT8_ACCURACY};
+use ptxc_testkit::quantized::{
+    BERT_BASE_FP8_ACCURACY, BERT_BASE_INT8_ACCURACY, QuantizedCheck, RESNET50_FP8_ACCURACY,
+    RESNET50_INT8_ACCURACY,
+};
 
 /// Compiles `check`'s model, runs it on the eager executor, and compares
 /// every output with its tool's.
@@ -59,10 +62,10 @@ fn compiled_outputs(check: &ModelCheck, inputs: &[HostTensor]) -> Vec<HostTensor
     executor.evaluate(inputs).unwrap()
 }
 
-#[test]
-#[ignore = "needs the int8 QDQ models, ONNX Runtime's outputs of them and of the f32 models"]
-fn int8_models_stray_from_f32_no_further_than_onnx_runtime() {
-    for check in [RESNET50_INT8_ACCURACY, BERT_BASE_INT8_ACCURACY] {
+/// Runs each quantized model through ptxc and checks it strays from f32 no
+/// further than ONNX Runtime does.
+fn assert_no_further_from_f32_than_ort(checks: &[QuantizedCheck]) {
+    for check in checks {
         let (quantized, float) = check.reference_runs().unwrap_or_else(|error| panic!("{error}"));
 
         let actual = compiled_outputs(&check.quantized, &quantized.inputs);
@@ -71,4 +74,16 @@ fn int8_models_stray_from_f32_no_further_than_onnx_runtime() {
             panic!("{}: {mismatch}", check.quantized.export.name());
         }
     }
+}
+
+#[test]
+#[ignore = "needs the int8 QDQ models, ONNX Runtime's outputs of them and of the f32 models"]
+fn int8_models_stray_from_f32_no_further_than_onnx_runtime() {
+    assert_no_further_from_f32_than_ort(&[RESNET50_INT8_ACCURACY, BERT_BASE_INT8_ACCURACY]);
+}
+
+#[test]
+#[ignore = "needs the FP8 QDQ models, ONNX Runtime's outputs of them and of the f32 models"]
+fn fp8_models_stray_from_f32_no_further_than_onnx_runtime() {
+    assert_no_further_from_f32_than_ort(&[RESNET50_FP8_ACCURACY, BERT_BASE_FP8_ACCURACY]);
 }

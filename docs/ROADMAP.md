@@ -177,8 +177,9 @@ torch.compile, the ORT CUDA EP and TensorRT, with f16, int8 and FP8 rows.
 
 - The attention matcher and a FlashAttention-2-style schedule rule (online
   softmax, K/V tiles streamed through shared memory).
-- QDQ int8 and FP8 models from ONNX Runtime's quantizer, compared with
-  TensorRT's explicit-quantization mode on the same models.
+- QDQ int8 models from ONNX Runtime's quantizer and FP8 models scaled as
+  NVIDIA's FP8 recipe, compared with TensorRT's explicit-quantization mode
+  on the same models.
 - **Exit:**
   - GPT-2 perplexity on WikiText-2 within 0.5% of PyTorch;
   - every table cell is reproducible from `bench/results/` with one command;

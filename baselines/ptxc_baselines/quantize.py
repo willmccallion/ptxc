@@ -1,17 +1,23 @@
-"""QDQ models of the target models, from ONNX Runtime's static quantizer:
-the same files ptxc and TensorRT's explicit quantization read
-(BENCHMARKING.md). The exported f32 model is quantized in place of each
-`QuantizeLinear`/`DequantizeLinear` pair ORT inserts, its activations
-calibrated on data the accuracy checks never read."""
+"""QDQ models of the target models: the same files ptxc and TensorRT's
+explicit quantization read (BENCHMARKING.md). int8 comes from ONNX
+Runtime's static quantizer, FP8 from `fp8`'s max-scaled recipe (D122);
+both calibrate their activations on data the accuracy checks never read."""
 
 from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
 import onnx
+from onnxruntime.quantization import (
+    CalibrationDataReader,
+    CalibrationMethod,
+    QuantFormat,
+    QuantType,
+    quantize_static,
+)
+from onnxruntime.quantization.shape_inference import quant_pre_process
 
-from . import inputs, paths
+from . import fp8, inputs, paths
 
 #: The images ResNet-50 is calibrated on: evenly spaced ImageNetV2 images,
 #: none of the ImageNet validation images its top-1 is measured on (D25).
@@ -27,31 +33,8 @@ CALIBRATION_BATCH = 8
 SEQUENCE = 128
 
 
-#: The ops that multiply on tensor cores.
-PRODUCTS = ("Conv", "MatMul", "Gemm")
-
-
-@dataclass(frozen=True)
-class Scheme:
-    """How a quantized model's tensors are stored and calibrated."""
-
-    #: ORT's `QuantType` name for activations and weights.
-    quant_type: str
-    #: ORT's `CalibrationMethod` name; FP8 takes `Distribution` only.
-    calibration: str
-    #: Weights' scales per output channel, as int8 allows and FP8 does not.
-    per_channel: bool
-    #: The ops whose inputs are quantized; `None` for ORT's default set.
-    ops: tuple[str, ...] | None = None
-
-
-#: Each quantized type, by the name a quantized model is suffixed with.
-SCHEMES = {
-    "int8": Scheme("QInt8", "MinMax", per_channel=True),
-    # FP8 is a tensor-core type: only the products are quantized, and ORT's
-    # distribution calibration has no statistics for the rest of BERT.
-    "fp8": Scheme("QFLOAT8E4M3FN", "Distribution", per_channel=False, ops=PRODUCTS),
-}
+#: The quantized types, by the name a quantized model is suffixed with.
+KINDS = ("int8", "fp8")
 
 #: The target models with a calibration recipe.
 QUANTIZABLE = ("resnet50", "bert-base")
@@ -64,7 +47,7 @@ def quantized_name(model: str, kind: str) -> str:
 
 def is_quantized(name: str) -> bool:
     """Whether `name` names a quantized model this module makes."""
-    return any(name == quantized_name(model, kind) for model in QUANTIZABLE for kind in SCHEMES)
+    return any(name == quantized_name(model, kind) for model in QUANTIZABLE for kind in KINDS)
 
 
 def calibration_batches(model: str) -> list[list[np.ndarray]]:
@@ -97,47 +80,67 @@ def quantize(model: str, kind: str) -> Path:
     """Quantizes the exported f32 `model` statically to `kind`, writing it
     beside the exports, and returns its path."""
     out = paths.model_path(quantized_name(model, kind))
-    quantize_file(paths.model_path(model), out, SCHEMES[kind], calibration_batches(model))
+    source, batches = paths.model_path(model), calibration_batches(model)
+    if kind == "fp8":
+        quantize_fp8(source, out, batches)
+    else:
+        quantize_int8(source, out, batches)
     return out
 
 
-def quantize_file(source: Path, out: Path, scheme: Scheme, batches: list[list[np.ndarray]]) -> None:
-    """Quantizes the ONNX file `source` to `out` as `scheme` says, its
-    activations calibrated on `batches` of its inputs."""
-    from onnxruntime.quantization import (
-        CalibrationDataReader,
-        CalibrationMethod,
-        QuantFormat,
-        QuantType,
-        quantize_static,
-    )
-    from onnxruntime.quantization.shape_inference import quant_pre_process
-
+def quantize_fp8(source: Path, out: Path, batches: list[list[np.ndarray]]) -> None:
+    """Quantizes the ONNX file `source` to `out` in FP8, each product's
+    inputs scaled by their maxima, activations' calibrated on `batches`."""
     out.parent.mkdir(parents=True, exist_ok=True)
+    prepared = prepare(source, out)
+    try:
+        ranges = fp8.activation_ranges(prepared, calibration_reader(prepared, batches))
+        model = onnx.load(str(prepared))
+        fp8.add_qdq(model, ranges)
+        onnx.save(model, str(out))
+    finally:
+        prepared.unlink(missing_ok=True)
+
+
+def prepare(source: Path, out: Path) -> Path:
+    """`source` through ORT's quantization preprocessing, beside `out`."""
     prepared = out.with_name(f"{out.stem}-prepared.onnx")
     # ORT's symbolic shape inference stops at BERT's dynamic dimensions;
     # ONNX's own inference, which the preprocessing also runs, suffices.
     quant_pre_process(str(source), str(prepared), skip_symbolic_shape=True)
+    return prepared
 
-    class Reader(CalibrationDataReader):
-        def __init__(self) -> None:
-            self.batches = feeds(prepared, batches)
 
-        def get_next(self) -> dict[str, np.ndarray] | None:
-            return next(self.batches, None)
-
-    quant_type = QuantType[scheme.quant_type]
+def quantize_int8(source: Path, out: Path, batches: list[list[np.ndarray]]) -> None:
+    """Quantizes the ONNX file `source` to `out` in int8 with ONNX Runtime's
+    static quantizer (D120): ORT's default set of ops, weights per output
+    channel, activations calibrated by their minima and maxima on
+    `batches`."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    prepared = prepare(source, out)
     try:
         quantize_static(
             str(prepared),
             str(out),
-            Reader(),
+            calibration_reader(prepared, batches),
             quant_format=QuantFormat.QDQ,
-            activation_type=quant_type,
-            weight_type=quant_type,
-            per_channel=scheme.per_channel,
-            calibrate_method=CalibrationMethod[scheme.calibration],
-            op_types_to_quantize=list(scheme.ops) if scheme.ops else None,
+            activation_type=QuantType.QInt8,
+            weight_type=QuantType.QInt8,
+            per_channel=True,
+            calibrate_method=CalibrationMethod.MinMax,
         )
     finally:
         prepared.unlink(missing_ok=True)
+
+
+def calibration_reader(model: Path, batches: list[list[np.ndarray]]) -> CalibrationDataReader:
+    """ORT's reader of `batches`, each fed to `model`'s inputs."""
+
+    class Reader(CalibrationDataReader):
+        def __init__(self) -> None:
+            self.fed = feeds(model, batches)
+
+        def get_next(self) -> dict[str, np.ndarray] | None:
+            return next(self.fed, None)
+
+    return Reader()

@@ -38,10 +38,10 @@ def parse(argv: list[str]) -> argparse.Namespace:
     export.add_argument("--dtype", default="f32", choices=sorted(models.DTYPES))
     quantized = commands.add_parser(
         "quantize",
-        help="quantize an exported model to QDQ with ONNX Runtime, as data/models/<model>-<dtype>/",
+        help="quantize an exported model to QDQ, as data/models/<model>-<dtype>/",
     )
     quantized.add_argument("--model", required=True, choices=quantize.QUANTIZABLE)
-    quantized.add_argument("--dtype", required=True, choices=sorted(quantize.SCHEMES))
+    quantized.add_argument("--dtype", required=True, choices=sorted(quantize.KINDS))
     images = commands.add_parser(
         "images", help="make an input set of preprocessed images for ResNet-50"
     )
