@@ -102,16 +102,40 @@ fn innermost_last(compute: &ComputeDef, index: &[ExprId], axes: &[IterVarId]) ->
     ordered
 }
 
-/// `gemm`'s operands reindexed as its matrices and each of its groups
-/// fused into one loop of the default nest, the spatial loops besides
-/// outside them.
+/// How the right operand's tile is laid out.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum RightTile {
+    /// Along the operand's memory, as tensor cores load fragments along
+    /// the depth.
+    AsStored,
+    /// Rows of the depth by columns whatever the operand stores innermost,
+    /// as CUDA cores' threads read a step of the depth across columns; a
+    /// tile of weights stored depth innermost, as KRSC stores them, is
+    /// then transposed as its fill copies it, as CUTLASS's SIMT tile
+    /// iterators transpose such an operand.
+    DepthByColumns,
+}
+
+/// `gemm`'s operands reindexed as its matrices, the right one laid out as
+/// `right` says, and each of its groups fused into one loop of the default
+/// nest, the spatial loops besides outside them; and the right operand,
+/// if its tile is transposed from how it is stored.
 pub(crate) fn gemm_loops(
     schedule: &mut Schedule<Open>,
     gemm: &ImplicitGemm,
-) -> Result<GemmLoops, ScheduleError> {
+    right: RightTile,
+) -> Result<(GemmLoops, Option<TensorParamId>), ScheduleError> {
+    let mut transposed = None;
     for (operand, others) in [(&gemm.lhs, &gemm.rows), (&gemm.rhs, &gemm.columns)] {
         let stored = in_memory_order(schedule.compute(), operand);
-        let groups = matrix(schedule.compute(), &stored, others, &gemm.depth);
+        let natural = matrix(schedule.compute(), &stored, others, &gemm.depth);
+        let by_columns = vec![gemm.depth.clone(), others.clone()];
+        let groups = if operand.0 == gemm.rhs.0 && right == RightTile::DepthByColumns {
+            transposed = (natural != by_columns).then_some(operand.0);
+            by_columns
+        } else {
+            natural
+        };
         schedule.apply(Primitive::Reindex { tensor: operand.0, groups })?;
     }
     let own = |schedule: &Schedule<Open>, axes: &[IterVarId]| {
@@ -129,13 +153,14 @@ pub(crate) fn gemm_loops(
         .collect();
     let order = [&batch[..], &rows, &columns, &depth].concat();
     schedule.apply(Primitive::Reorder { order })?;
-    Ok(GemmLoops {
+    let loops = GemmLoops {
         row: one_loop(schedule, &rows)?,
         column: one_loop(schedule, &columns)?,
         depth: one_loop(schedule, &depth)?,
         batch,
         operands: [gemm.lhs.0, gemm.rhs.0],
-    })
+    };
+    Ok((loops, transposed))
 }
 
 /// The groups that reindex an operand read at `index`, in memory order, as

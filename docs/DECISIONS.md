@@ -3436,3 +3436,21 @@ the old one.
   (D131), and the attention kernel reads 64-element rows as before: BERT-
   base f16 at batch 8 drops 48 kernels and 0.5 ms, GPT-2 48 kernels and
   1.8 ms, attention itself within 2%.
+
+## D134. A CUDA-core convolution stages its weights depth by columns
+
+- **Context:** f32 ResNet-50 at batch 8 spent 32.1 of its 32.7 ms in
+  convolutions at about 2 TFLOPS, where ptxc's f32 GEMMs reach 8 to 10
+  (#328). The implicit GEMM reindexed its weights, stored KRSC with the
+  depth innermost, as rows of output channels by depth, as tensor cores
+  load them. On CUDA cores each of a warp's 16 columns of threads then read
+  its fragment 32 words after the last, every read a 16-way bank conflict:
+  the conflict D97 and D98 remove from a product's transposed right
+  operand by staging it depth by columns.
+- **Choice:** on CUDA cores a convolution's weights are reindexed as rows
+  of depth by output channels whatever they store innermost; where they
+  store the depth innermost the fill transposes them and the tile's rows
+  are padded by 16 bytes, as a product's transposed right operand is
+  (D98). Tensor cores keep the tile as stored.
+- **Reason:** f32 ResNet-50 at batch 8 drops from 32.7 to 11.4 ms, against
+  PyTorch eager's 10.95 and torch.compile's 10.34.
