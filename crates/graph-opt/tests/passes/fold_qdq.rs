@@ -335,14 +335,13 @@ graph(%a: u8[4, 2], %b: i8[3, 4], %c: f32[3]) {
 }
 
 /// A convolution, 2 by 2 and two channels to two, of the input `%x`,
-/// `[1, 2, 3, 3]`, by constant `weights`, with a constant bias `[40, -25]`
-/// on `bias` if any, all dequantized to f32, then quantized onto
-/// `output`; returning `returned`.
+/// `[1, 2, 3, 3]`, by constant `weights`, adding `bias`, all dequantized to
+/// f32, then quantized onto `output`; returning `returned`.
 #[derive(Clone, Copy)]
 struct Conv {
     input: Grid,
     weights: Constant,
-    bias: Option<Grid>,
+    bias: Bias,
     output: Grid,
     returned: &'static str,
 }
@@ -354,26 +353,38 @@ const CONV_WEIGHTS: Constant = Constant {
 };
 const BIAS_ON_GRID: Grid =
     Grid { dtype: "i32", params: "[i32, 0, [[0.001953125, 0], [0.0009765625, 0]]]" };
+/// A float bias between the points of `BIAS_ON_GRID`, which round to 41
+/// and -26.
+const FLOAT_BIAS: &str = "[0.08, -0.025]";
+
+/// The bias a convolution adds.
+#[derive(Clone, Copy)]
+enum Bias {
+    /// `[40, -25]` on the grid, dequantized.
+    Dequantized(Grid),
+    /// `FLOAT_BIAS`, a float constant.
+    Float,
+    Absent,
+}
 const CONV_OUTPUT: Grid = Grid { dtype: "u8", params: "[u8, [0.05, 100]]" };
 const CONV_AXES: &str = "axes=[[1, 1, 0, 0], [1, 1, 0, 0]]";
 
 impl Conv {
-    /// The chain on the usual grids, with `bias` if any.
-    const fn on_grids(bias: Option<Grid>) -> Self {
+    /// The chain on the usual grids, adding `bias`.
+    const fn on_grids(bias: Bias) -> Self {
         Self { input: CONV_INPUT, weights: CONV_WEIGHTS, bias, output: CONV_OUTPUT, returned: "%6" }
     }
 
     fn text(&self) -> String {
-        let (bias_constant, bias_dequantized, bias_operand) = self.bias.map_or_else(
-            || (String::new(), String::new(), ""),
-            |bias| {
-                (
-                    format!("  %1 = const {}[2] [40, -25]\n", bias.dtype),
-                    format!("  %4 = dequantize<params={}, output=f32> %1 : f32[2]\n", bias.params),
-                    ", %4",
-                )
-            },
-        );
+        let (bias_constant, bias_dequantized, bias_operand) = match self.bias {
+            Bias::Dequantized(grid) => (
+                format!("  %1 = const {}[2] [40, -25]\n", grid.dtype),
+                format!("  %4 = dequantize<params={}, output=f32> %1 : f32[2]\n", grid.params),
+                ", %4",
+            ),
+            Bias::Float => (format!("  %1 = const f32[2] {FLOAT_BIAS}\n"), String::new(), ", %1"),
+            Bias::Absent => (String::new(), String::new(), ""),
+        };
         format!(
             "\
 graph(%x: {x_type}[1, 2, 3, 3]) {{
@@ -406,8 +417,8 @@ fn image() -> HostTensor {
 #[test]
 fn a_dequantize_conv_quantize_chain_folds_into_one_quantized_convolution() {
     for (bias, bias_constant, bias_operand, output) in [
-        (Some(BIAS_ON_GRID), "  %1 = const i32[2] [40, -25]\n", ", %1", "%2"),
-        (None, "", "", "%1"),
+        (Bias::Dequantized(BIAS_ON_GRID), "  %1 = const i32[2] [40, -25]\n", ", %1", "%2"),
+        (Bias::Absent, "", "", "%1"),
     ] {
         let text = Conv::on_grids(bias).text();
 
@@ -433,6 +444,42 @@ graph(%x: u8[1, 2, 3, 3]) {{
 }
 
 #[test]
+fn a_float_bias_is_folded_rounded_onto_the_grid_of_the_integer_sum() {
+    let text = Conv::on_grids(Bias::Float).text();
+
+    let (after, report) = run(&FoldQdq, &text);
+
+    let expected = format!(
+        "\
+graph(%x: u8[1, 2, 3, 3]) {{
+  %0 = const i8[2, 2, 2, 2] {values}
+  %1 = const i32[2] [41, -26]
+  %2 = qconv<groups=1, {CONV_AXES}, input={x}, weights={w}, output={y}> %x, %0, %1 : u8[1, 2, 2, 2]
+  return %2
+}}
+",
+        values = CONV_WEIGHTS.values,
+        x = CONV_INPUT.params,
+        w = CONV_WEIGHTS.grid.params,
+        y = CONV_OUTPUT.params,
+    );
+    assert_eq!(after, expected);
+    assert_eq!(report, CHANGED);
+    assert_matches_unfolded(&after, &text, &[image()], Tolerance::QUANTIZED);
+}
+
+#[test]
+fn a_float_bias_computed_at_run_time_stays_unfolded() {
+    let text = Conv::on_grids(Bias::Float)
+        .text()
+        .replace("graph(%x: u8[1, 2, 3, 3]) {", "graph(%x: u8[1, 2, 3, 3], %b: f32[2]) {")
+        .replace(&format!("  %1 = const f32[2] {FLOAT_BIAS}\n"), "")
+        .replace("%3, %1 :", "%3, %b :");
+
+    assert_unchanged(&text);
+}
+
+#[test]
 fn a_bias_off_the_grid_of_the_integer_sum_stays_unfolded() {
     for bias in [
         Grid { dtype: "i32", params: "[i32, 0, [[0.002, 0], [0.0009765625, 0]]]" },
@@ -440,7 +487,7 @@ fn a_bias_off_the_grid_of_the_integer_sum_stays_unfolded() {
         Grid { dtype: "i32", params: "[i32, [0.001953125, 0]]" },
         Grid { dtype: "i8", params: "[i8, 0, [[0.001953125, 0], [0.0009765625, 0]]]" },
     ] {
-        assert_unchanged(&Conv::on_grids(Some(bias)).text());
+        assert_unchanged(&Conv::on_grids(Bias::Dequantized(bias)).text());
     }
 }
 
@@ -451,7 +498,7 @@ fn a_convolution_on_or_onto_an_fp8_grid_stays_unfolded() {
         grid: Grid { dtype: "f8e4m3fn", params: "[f8e4m3fn, [0.25, 0]]" },
         values: "[1.0, -2.0, 0.5, 3.0, -1.5, 2.0, 4.0, -0.25, 1.0, -3.0, 0.75, 6.0, 0.5, -1.0, 2.0, -0.5]",
     };
-    let usual = Conv::on_grids(None);
+    let usual = Conv::on_grids(Bias::Absent);
 
     for conv in [
         Conv { input: fp8, ..usual },
@@ -464,14 +511,15 @@ fn a_convolution_on_or_onto_an_fp8_grid_stays_unfolded() {
 
 #[test]
 fn a_convolution_read_beside_its_quantization_stays_unfolded() {
-    assert_unchanged(&Conv { returned: "%6, %5", ..Conv::on_grids(None) }.text());
+    assert_unchanged(&Conv { returned: "%6, %5", ..Conv::on_grids(Bias::Absent) }.text());
 }
 
 #[test]
 fn the_standard_passes_fold_quantization_before_constant_folding_dequantizes_the_weights() {
     for (text, folded_op) in [
         (product(U8_INPUT, I8_WEIGHTS, &quantized("%4")), "qmatmul"),
-        (Conv::on_grids(Some(BIAS_ON_GRID)).text(), "qconv"),
+        (Conv::on_grids(Bias::Dequantized(BIAS_ON_GRID)).text(), "qconv"),
+        (Conv::on_grids(Bias::Float).text(), "qconv"),
     ] {
         let mut folded = graph(&text);
 

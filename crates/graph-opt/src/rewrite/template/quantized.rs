@@ -3,7 +3,7 @@
 
 use super::producer_op;
 use crate::rewrite::pattern::{Bindings, Capture};
-use ptxc_core::{Axis, Granularity, QuantParams};
+use ptxc_core::{Affine, Axis, Granularity, QuantDType, QuantParams, Scale, ZeroPoint};
 use ptxc_graph::{Graph, Op, Orientation, QConvAttrs, QMatMulAttrs, QMatMulOutput, ValueId};
 
 /// A quantized op on the grids of the quantization nodes a pattern
@@ -95,6 +95,32 @@ impl QuantizedTemplate {
             }
         }
     }
+}
+
+/// The step of a convolution's integer sum: its input's step times its
+/// weights'.
+pub(crate) fn accumulator_scale(input: Affine, weights: Affine) -> Scale {
+    Scale::new(input.scale.get() * weights.scale.get())
+}
+
+/// The `i32` grid of the integer sum of a convolution of `input`, on one
+/// map, and `weights`, on one map or one per output channel: zero point 0
+/// and the sum's step for each channel, as ONNX's `QLinearConv` defines
+/// its bias.
+pub(crate) fn bias_grid(input: &QuantParams, weights: &QuantParams) -> Option<QuantParams> {
+    let Granularity::PerTensor(input) = input.granularity() else { return None };
+    let on_grid = |weights: &Affine| Affine {
+        scale: accumulator_scale(*input, *weights),
+        zero_point: ZeroPoint::new(0),
+    };
+    let granularity = match weights.granularity() {
+        Granularity::PerTensor(map) => Granularity::PerTensor(on_grid(map)),
+        Granularity::PerAxis { axis, maps } if axis.index() == 0 => {
+            Granularity::PerAxis { axis: *axis, maps: maps.iter().map(on_grid).collect() }
+        }
+        Granularity::PerAxis { .. } => return None,
+    };
+    QuantParams::new(QuantDType::I32, granularity).ok()
 }
 
 /// The grid of the dequantization that gives `value`.

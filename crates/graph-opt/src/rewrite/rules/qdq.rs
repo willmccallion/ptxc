@@ -31,7 +31,9 @@ const OUTPUT: Capture = Capture("y");
 ///   folds in two steps;
 /// - a quantization of a convolution only it reads, of dequantized input
 ///   and weights and optionally a bias dequantized onto the grid of their
-///   integer sum, is a `QConv`.
+///   integer sum, is a `QConv`;
+/// - so is one adding a constant float bias, which the `QConv` adds
+///   rounded onto that grid.
 ///
 /// A rule whose op the type rule refuses does not apply: a requantized
 /// product of FP8 operands, or a grid varying along an axis the quantized
@@ -58,8 +60,9 @@ pub(crate) fn qdq() -> Vec<RewriteRule> {
     }
     rules.extend([
         requantized_product(),
-        quantized_conv("quantized-biased-conv", Bias::Present),
-        quantized_conv("quantized-conv", Bias::Absent),
+        quantized_conv("quantized-biased-conv", ConvBias::Quantized),
+        quantized_conv("float-biased-conv", ConvBias::Float),
+        quantized_conv("quantized-conv", ConvBias::Absent),
     ]);
     rules
 }
@@ -68,6 +71,20 @@ pub(crate) fn qdq() -> Vec<RewriteRule> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Bias {
     Present,
+    Absent,
+}
+
+/// The bias a folded convolution adds, if any.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ConvBias {
+    /// A dequantization from the grid of the integer sum.
+    Quantized,
+    /// A float constant.
+    // NOTE: ONNX adds a float bias to the float sum exactly. ptxc, as
+    // TensorRT does, rounds it onto the integer sum's grid instead, moving
+    // the sum by at most half a step of that grid, far finer than the
+    // output's.
+    Float,
     Absent,
 }
 
@@ -141,14 +158,13 @@ fn requantized_product() -> RewriteRule {
     RewriteRule { name: "requantized-product", lhs, rhs, guard: Guard::SoleReader(PRODUCT) }
 }
 
-/// The rule `name`: `quantize(conv(dequantize(x), dequantize(w)[,
-/// dequantize(b)]))`, the convolution's only reader, is `QConv(x, w[, b])`
-/// on the quantization's grid, where the bias is on the grid of the
-/// integer sum.
-fn quantized_conv(name: &'static str, bias: Bias) -> RewriteRule {
+/// The rule `name`: `quantize(conv(dequantize(x), dequantize(w)[, b]))`,
+/// the convolution's only reader, is `QConv(x, w[, b])` on the
+/// quantization's grid, its bias, if any, on the grid of the integer sum.
+fn quantized_conv(name: &'static str, bias: ConvBias) -> RewriteRule {
     let mut operands =
         vec![dequantized(X, DEQUANTIZED_X), dequantized(WEIGHTS, DEQUANTIZED_WEIGHTS)];
-    let mut quantized = vec![X, WEIGHTS];
+    let mut quantized = vec![Template::Captured(X), Template::Captured(WEIGHTS)];
     // NOTE: TensorRT folds FP8 convolutions too. `QConv` takes FP8 grids,
     // but neither the interpreter nor the lowering computes them yet, so
     // an FP8 chain stays unfolded.
@@ -158,14 +174,25 @@ fn quantized_conv(name: &'static str, bias: Bias) -> RewriteRule {
         Guard::IntegerElements(WEIGHTS),
         Guard::IntegerElements(OUTPUT),
     ];
-    if bias == Bias::Present {
-        operands.push(dequantized(BIAS, DEQUANTIZED_BIAS));
-        quantized.push(BIAS);
-        guards.push(Guard::BiasOnGrid {
-            bias: DEQUANTIZED_BIAS,
-            input: DEQUANTIZED_X,
-            weights: DEQUANTIZED_WEIGHTS,
-        });
+    match bias {
+        ConvBias::Quantized => {
+            operands.push(dequantized(BIAS, DEQUANTIZED_BIAS));
+            quantized.push(Template::Captured(BIAS));
+            guards.push(Guard::BiasOnGrid {
+                bias: DEQUANTIZED_BIAS,
+                input: DEQUANTIZED_X,
+                weights: DEQUANTIZED_WEIGHTS,
+            });
+        }
+        ConvBias::Float => {
+            operands.push(Pattern::Any(BIAS));
+            quantized.push(Template::BiasOnGrid {
+                bias: BIAS,
+                input: DEQUANTIZED_X,
+                weights: DEQUANTIZED_WEIGHTS,
+            });
+        }
+        ConvBias::Absent => {}
     }
     let conv = Pattern::Op { op: "conv", operands, capture: CONV };
     let lhs = Pattern::Op { op: "quantize", operands: vec![conv], capture: OUTPUT };
@@ -175,7 +202,7 @@ fn quantized_conv(name: &'static str, bias: Bias) -> RewriteRule {
         weights: DEQUANTIZED_WEIGHTS,
         quantized: OUTPUT,
     };
-    let rhs = quantized_node(template, &quantized);
+    let rhs = Template::Node { op: OpTemplate::Quantized(template), operands: quantized };
     RewriteRule { name, lhs, rhs, guard: Guard::All(guards) }
 }
 

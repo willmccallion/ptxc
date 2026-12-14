@@ -5,11 +5,17 @@ mod replacement;
 
 use super::pattern::{Bindings, Capture};
 use crate::attention::{fused_attention, score_scale};
-use ptxc_core::float::{Bf16, F16};
+use ptxc_core::float::{Bf16, F16, Overflow};
 use ptxc_core::{Axis, DType, Dim, HostTensor, Shape, TensorData};
-use ptxc_graph::{AttentionMask, Graph, Op, TensorType, TransposeAttrs};
+use ptxc_graph::{
+    AttentionMask, Graph, Layout, Op, QuantizeAttrs, TensorType, TransposeAttrs, ValueDef,
+};
+use ptxc_interp::evaluate_op;
 
-pub(crate) use quantized::{ProductOperand, QuantizedTemplate, dequantized_params};
+use quantized::bias_grid;
+pub(crate) use quantized::{
+    ProductOperand, QuantizedTemplate, accumulator_scale, dequantized_params,
+};
 pub(crate) use replacement::Replacement;
 
 /// What a match is replaced with, as MLIR's declarative rewrites build
@@ -32,6 +38,17 @@ pub(crate) enum Template {
         of: Capture,
         /// A value of the scalar's type.
         like: Capture,
+    },
+    /// The captured constant float bias quantized onto the grid of the
+    /// integer sum of a convolution of the two captured dequantizations,
+    /// where `QConv` adds it.
+    BiasOnGrid {
+        /// The constant bias.
+        bias: Capture,
+        /// The convolution's input's dequantization.
+        input: Capture,
+        /// Its weights' dequantization.
+        weights: Capture,
     },
 }
 
@@ -86,8 +103,30 @@ impl Template {
                 let dtype = graph.value(*bindings.get(like)?).ty().dtype();
                 float_scalar(dtype, attrs.epsilon.get()).map(Replacement::Constant)
             }
+            Self::BiasOnGrid { bias, input, weights } => {
+                bias_on_grid(graph, bindings, [bias, input, weights]).map(Replacement::Constant)
+            }
         }
     }
+}
+
+/// The constant `bias` quantized onto the grid of the integer sum of the
+/// convolution of the dequantized `input` and `weights`, rounded and
+/// saturated as `QuantizeLinear` does; `None` if `bias` is not a constant.
+fn bias_on_grid(
+    graph: &Graph,
+    bindings: &Bindings,
+    [bias, input, weights]: [&Capture; 3],
+) -> Option<HostTensor> {
+    let ValueDef::Constant(constant) = graph.value(*bindings.get(bias)?).def() else {
+        return None;
+    };
+    let params = |capture: &Capture| dequantized_params(graph, *bindings.get(capture)?);
+    let grid = bias_grid(params(input)?, params(weights)?)?;
+    let bias = graph.constant(constant);
+    let ty = TensorType::new(DType::I32, bias.shape().clone(), Layout::RowMajor);
+    let quantize = Op::Quantize(QuantizeAttrs::new(grid, Overflow::Saturate));
+    evaluate_op(&quantize, &[bias], &[&ty]).ok()?.into_iter().next()
 }
 
 impl OpTemplate {
