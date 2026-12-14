@@ -1,9 +1,9 @@
 //! `RewriteRule`: a named pattern, template and guard, held as data.
 
 use super::pattern::{Bindings, Capture, Pattern};
-use super::template::{Template, dequantized_params};
+use super::template::{Template, accumulator_scale, dequantized_params};
 use ptxc_core::float::{Bf16, F16};
-use ptxc_core::{Affine, DType, Granularity, QuantParams, Scale, TensorData, ZeroPoint};
+use ptxc_core::{Affine, DType, Granularity, QuantParams, TensorData, ZeroPoint};
 use ptxc_graph::{F32Attr, Graph, Op, Orientation, SoftmaxKind, Use, ValueDef, ValueId};
 
 /// A rewrite: where `lhs` matches and `guard` holds, the matched value's
@@ -198,7 +198,7 @@ fn is_bias_on_grid(bias: &QuantParams, input: &QuantParams, weights: &QuantParam
         match (map_of_channel(bias_maps, channel), map_of_channel(weight_maps, channel)) {
             (Some(bias), Some(weights)) => {
                 bias.zero_point == ZeroPoint::new(0)
-                    && bias.scale == Scale::new(input.scale.get() * weights.scale.get())
+                    && bias.scale == accumulator_scale(*input, weights)
             }
             _ => false,
         }
