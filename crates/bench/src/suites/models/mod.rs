@@ -10,7 +10,7 @@ pub(crate) mod tune;
 use super::Timing;
 use crate::clocks::{ClockError, GpuIdentity, ensure_idle};
 use crate::results::{Case, Framework, Results, ResultsError};
-use cases::{ModelCase, ModelParams, cases, inputs};
+use cases::{ModelCase, ModelParams, cases};
 use ptxc_compiler::{Compilation, Lowered, RecordError, StaleRecord, TuningRecords};
 use ptxc_core::{ByteSize, HostTensor};
 use ptxc_cuda::{Context, CudaError, Device, DeviceBuffer, DeviceOrdinal, Driver, Stream};
@@ -116,7 +116,7 @@ fn run_case(
     device: &Device,
 ) -> Result<Result<[Case<ModelParams>; 3], String>, ModelsError> {
     let program = compile(case, records)?;
-    let inputs = inputs(&program).ok_or(ModelsError::Inputs)?;
+    let inputs = case.inputs(&program).ok_or(ModelsError::Inputs)?;
     let eager = Executor::eager(load(program, device)?);
     let expected = eager.run(&inputs)?;
     let mut graphed = eager.capture()?;

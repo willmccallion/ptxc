@@ -192,9 +192,10 @@ PyTorch with cuDNN, with `cudnn.benchmark = True`.
 
 Reported: latency (median, p10, p90) and throughput (samples per second).
 
-`bench/models.json` lists the cases both harnesses run: ResNet-50 and
-BERT-base in f32 and f16 at the batch sizes above (D91). The MLP, GPT-2,
-torch.compile and TensorRT join them in M6.
+`bench/models.json` lists the cases both harnesses run: each model in
+f32 and f16 at the batch sizes and sequence lengths above (D91). A case of
+a model of sequences has its length in its id, as
+`models/gpt2/f16/b8/s512`. torch.compile and TensorRT join them in M6.
 
 - **ptxc:** each model is compiled for the case's batch, captured by
   `Executor<Graphed>`, and its replays timed on the executor's stream.
@@ -211,8 +212,11 @@ torch.compile and TensorRT join them in M6.
   graphs and its default graph optimisations, but TF32 off, which it would
   otherwise turn on for f32; its inputs and outputs bound on the device. It queues on PyTorch's stream without waiting, so the same
   CUDA events time every baseline.
-- **Inputs:** float inputs a fixed pattern of values in [-1, 1), integer
-  inputs zeros, so every framework sees the same data without input sets.
+- **Inputs:** float inputs a fixed pattern of values in [-1, 1); GPT-2's
+  token ids 7919 apart, wrapping around its vocabulary, as repeating one
+  token grows its logits past 300, where f16's steps are coarse; BERT's
+  integer inputs zeros, padding under a zero mask. Every framework sees
+  the same data without input sets.
 - **Checks:** ptxc's graphed outputs must equal its eager executor's, bit for
   bit; ONNX Runtime's must be within the type's tolerance of PyTorch's.
 
