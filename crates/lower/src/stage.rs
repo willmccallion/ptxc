@@ -81,8 +81,33 @@ impl Stage {
     }
 }
 
+/// A value that is another's bytes read with a new shape.
+///
+/// A reshape of a row-major tensor to a row-major tensor moves no element,
+/// so its output shares its input's buffer, as XLA's buffer assignment
+/// shares a bitcast's buffer with its operand.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct View {
+    input: ValueId,
+    output: ValueId,
+}
+
+impl View {
+    /// The value whose bytes `output` reads.
+    pub const fn input(self) -> ValueId {
+        self.input
+    }
+
+    /// The value the view gives.
+    pub const fn output(self) -> ValueId {
+        self.output
+    }
+}
+
 /// A group's stages, the intermediate buffers joining them, and the
 /// constant tables they read.
+///
+/// A group that is a view has no stages and runs no kernel.
 ///
 /// The stages run in order. Each reads graph values computed by earlier
 /// groups and intermediates written by earlier stages.
@@ -91,6 +116,7 @@ pub struct LoweredGroup {
     intermediates: IndexVec<IntermediateId, TensorType>,
     tables: IndexVec<TableId, HostTensor>,
     stages: Vec<Stage>,
+    view: Option<View>,
 }
 
 impl LoweredGroup {
@@ -99,7 +125,18 @@ impl LoweredGroup {
         tables: IndexVec<TableId, HostTensor>,
         stages: Vec<Stage>,
     ) -> Self {
-        Self { intermediates, tables, stages }
+        Self { intermediates, tables, stages, view: None }
+    }
+
+    /// The group that is `output`, `input`'s bytes read with a new shape:
+    /// no stages, nothing computed.
+    pub(crate) fn view(input: ValueId, output: ValueId) -> Self {
+        Self { view: Some(View { input, output }), ..Self::default() }
+    }
+
+    /// The view the group is, if it is one.
+    pub const fn as_view(&self) -> Option<View> {
+        self.view
     }
 
     /// The intermediates' types, the tables and the stages, taken apart.
@@ -131,7 +168,7 @@ impl LoweredGroup {
         self,
         mut split: impl FnMut(&Arc<ComputeDef>) -> Result<Option<Rfactored>, E>,
     ) -> Result<Self, E> {
-        let Self { mut intermediates, tables, stages } = self;
+        let Self { mut intermediates, tables, stages, view } = self;
         let mut split_stages = Vec::with_capacity(stages.len());
         for stage in stages {
             let Some(rfactored) = split(stage.compute())? else {
@@ -142,6 +179,6 @@ impl LoweredGroup {
             let ty = TensorType::new(held.dtype, held.shape.clone(), Layout::RowMajor);
             split_stages.extend(stage.rfactored(rfactored, intermediates.push(ty)));
         }
-        Ok(Self { intermediates, tables, stages: split_stages })
+        Ok(Self { intermediates, tables, stages: split_stages, view })
     }
 }

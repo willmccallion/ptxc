@@ -10,7 +10,7 @@ use ptxc_core::{HostTensor, Idx, LayoutError, TensorError};
 use ptxc_graph::{Graph, PartitionError, Partitioned, ValueDef, ValueId};
 use ptxc_graph_opt::{GreedyPartitioner, Partitioner, PassManager, PipelineError};
 use ptxc_loop::{ComputeDef, LoweredKernel, ScheduleError};
-use ptxc_lower::{Binding, IntermediateId, LowerError, LoweredGroup};
+use ptxc_lower::{Binding, IntermediateId, LowerError, LoweredGroup, View};
 use ptxc_schedule::RuleError;
 use ptxc_target::{SmVersion, UnsupportedSm, preset};
 use std::collections::HashMap;
@@ -83,6 +83,10 @@ pub fn run_partitioned<E>(
     for group in groups {
         let split = |compute: &Arc<ComputeDef>| ptxc_schedule::split_k(compute, &target);
         let group = group.with_split_reductions(split)?;
+        if let Some(view) = group.as_view() {
+            tensors.view(view)?;
+            continue;
+        }
         tensors.intermediates.clear();
         tensors.tables = group.tables().iter().cloned().collect();
         for stage in group.stages() {
@@ -133,6 +137,15 @@ impl Tensors<'_> {
             Binding::Intermediate(id) => self.intermediates.get(&id).cloned().ok_or_else(missing),
             Binding::Table(id) => self.tables.get(id.index()).cloned().ok_or_else(missing),
         }
+    }
+
+    /// Stores `view`'s output: its input's elements, in the same order,
+    /// with the output's shape.
+    fn view<E>(&mut self, view: View) -> Result<(), LoweredError<E>> {
+        let (_, data) = self.read(Binding::Value(view.input()))?.into_parts();
+        let shape = self.graph.value(view.output()).ty().shape().clone();
+        let _new = self.values.insert(view.output(), HostTensor::new(shape, data)?);
+        Ok(())
     }
 
     /// Stores a stage's flat output with the shape of the tensor it binds.

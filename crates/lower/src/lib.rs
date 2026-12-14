@@ -11,4 +11,4 @@ mod stage;
 
 pub use error::LowerError;
 pub use group::lower;
-pub use stage::{Binding, IntermediateId, LoweredGroup, Stage, TableId};
+pub use stage::{Binding, IntermediateId, LoweredGroup, Stage, TableId, View};

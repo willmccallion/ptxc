@@ -6,7 +6,7 @@ use crate::error::LowerError;
 use crate::ops::{NodeContext, lower_node};
 use crate::stage::{Binding, IntermediateId, LoweredGroup, Stage, TableId};
 use ptxc_core::{HostTensor, Idx, IndexVec, Layout};
-use ptxc_graph::{FusedGroup, Graph, GroupId, NodeId, TensorType, ValueId};
+use ptxc_graph::{FusedGroup, Graph, GroupId, NodeId, Op, TensorType, ValueId};
 use ptxc_loop::{InlineError, Inlined, InlinedInput, TensorParamId, inline};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -19,6 +19,9 @@ pub(crate) fn lower_group(
     id: GroupId,
     group: &FusedGroup,
 ) -> Result<LoweredGroup, LowerError> {
+    if let Some((input, output)) = viewed(graph, group) {
+        return Ok(LoweredGroup::view(input, output));
+    }
     let mut merged = Merged::default();
     for &node in group.nodes() {
         let Some(contents) = graph.node(node) else { continue };
@@ -28,6 +31,26 @@ pub(crate) fn lower_group(
     }
     merged.inline_within(id, group.outputs())?;
     Ok(merged.finish())
+}
+
+/// The input and output of `group` if it is one reshape between tensors
+/// each stored in row-major order: the same elements in the same order, so
+/// its output is its input's bytes.
+fn viewed(graph: &Graph, group: &FusedGroup) -> Option<(ValueId, ValueId)> {
+    let &[node] = group.nodes() else { return None };
+    let node = graph.node(node)?;
+    let (&[input], &[output]) =
+        (node.operands().iter().as_slice(), node.outputs().iter().as_slice())
+    else {
+        return None;
+    };
+    let row_major = |value: ValueId| {
+        let ty = graph.value(value).ty();
+        let rank = ty.shape().rank();
+        ty.layout().memory_order(rank).into_iter().eq(rank.axes())
+    };
+    (matches!(node.op(), Op::Reshape(_)) && row_major(input) && row_major(output))
+        .then_some((input, output))
 }
 
 /// `lowered`, node `node`'s stages, each storing the graph values it reads

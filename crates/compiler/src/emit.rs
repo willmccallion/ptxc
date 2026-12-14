@@ -2,7 +2,8 @@
 //! and the steps into a `Program`.
 //!
 //! Graph inputs, and outputs a node produces, are bound to the caller's
-//! memory before any group runs, so stages write outputs in place.
+//! memory before any group runs, so stages write outputs in place. A view
+//! shares its input's buffer.
 //! Constants and tables get their own place in the blob. Other values and
 //! each group's intermediates go in the arena, placed once every step is
 //! emitted, so buffers never live at the same step can share its bytes.
@@ -14,7 +15,7 @@ use ptxc_codegen::generate;
 use ptxc_core::{ByteOffset, DType, HostTensor, Idx, IndexVec, Shape};
 use ptxc_graph::{Graph, ValueDef, ValueId, ValueName};
 use ptxc_loop::{Access, LoweredKernel};
-use ptxc_lower::{Binding, LoweredGroup};
+use ptxc_lower::{Binding, LoweredGroup, View};
 use ptxc_program::{
     BUFFER_ALIGNMENT, BufferId, InputIndex, IoBinding, KernelId, KernelSpec, LaunchConfig,
     Location, OutputIndex, Program, ProgramParts, Step,
@@ -181,6 +182,20 @@ impl<'g> Emitter<'g> {
         self.buffers.push(Unplaced { dtype, elements, place: Place::Arena })
     }
 
+    /// `view`'s output as its input's buffer, so no step runs; or, where
+    /// the output is already bound to a graph output's memory, a copy into
+    /// it.
+    fn view(&mut self, view: View) -> Result<(), CompileError> {
+        let input = self.value_buffer(view.input())?;
+        match self.values.get(&view.output()) {
+            Some(&output) => self.steps.push(Step::Copy { from: input, to: output }),
+            None => {
+                let _new = self.values.insert(view.output(), input);
+            }
+        }
+        Ok(())
+    }
+
     /// Each of `group`'s stages as a kernel and a launch.
     fn group(
         &mut self,
@@ -188,6 +203,9 @@ impl<'g> Emitter<'g> {
         kernels: &[LoweredKernel],
         target: &Target,
     ) -> Result<(), CompileError> {
+        if let Some(view) = group.as_view() {
+            return self.view(view);
+        }
         let tables = group
             .tables()
             .iter()

@@ -1,12 +1,14 @@
 use crate::elementwise::lowered;
-use crate::{stages, tensor_type};
+use crate::{add_one, stages, tensor_type};
 use ptxc_core::{Axis, DType, Dim, Shape};
 use ptxc_graph::{
     AxisPadding, DiagonalOffset, GraphBuilder, Op, PadAttrs, PadMode, Padding, RepeatCount,
     SliceAttrs, SliceAxis, SliceStep, SplitAttrs, TileAttrs, TransposeAttrs, TriangularPart,
     TriluAttrs,
 };
+use ptxc_graph::{Layout, Partitioned};
 use ptxc_loop::print_compute;
+use ptxc_lower::lower;
 use ptxc_testkit::golden;
 
 fn tile(repeats: &[u64]) -> TileAttrs {
@@ -17,12 +19,39 @@ const fn padding(begin: u64, end: u64) -> AxisPadding {
     AxisPadding { begin: Padding::new(begin), end: Padding::new(end) }
 }
 
+/// A reshape of a channels-last `[2, 3, 2]` tensor to `[3, 4]`, whose
+/// elements it reads in another order than they are stored, so it runs.
+fn channels_last_reshape() -> String {
+    let mut builder = GraphBuilder::new();
+    let ty = tensor_type(DType::F32, &[2, 3, 2]).with_layout(Layout::ChannelsLast);
+    let x = builder.add_input(ty);
+    let target = Shape::new(vec![Dim::new(3), Dim::new(4)]).unwrap();
+    let out = add_one(&mut builder, Op::Reshape(target), &[x]);
+    let graph = builder.finish(vec![out]).unwrap();
+    stages(graph).unwrap().iter().map(|stage| print_compute(stage.compute())).collect()
+}
+
+#[test]
+fn a_reshape_between_row_major_tensors_is_a_view_with_no_stages() {
+    let mut builder = GraphBuilder::new();
+    let x = builder.add_input(tensor_type(DType::F32, &[2, 3]));
+    let target = Shape::new(vec![Dim::new(3), Dim::new(2)]).unwrap();
+    let out = add_one(&mut builder, Op::Reshape(target), &[x]);
+    let graph = builder.finish(vec![out]).unwrap();
+    let partitioned = Partitioned::one_node_per_group(graph).unwrap();
+
+    let groups = lower(&partitioned).unwrap();
+
+    let view = groups.iter().next().unwrap().as_view().unwrap();
+    assert_eq!((view.input(), view.output()), (x, out));
+    assert!(groups.iter().all(|group| group.stages().is_empty()));
+}
+
 #[test]
 fn views_and_permutations_read_through_index_arithmetic() {
-    let target = Shape::new(vec![Dim::new(3), Dim::new(2)]).unwrap();
     let permutation = [2, 0, 1].map(Axis::new).to_vec();
     let definitions = [
-        lowered(Op::Reshape(target), &[(DType::F32, &[2, 3])]),
+        channels_last_reshape(),
         lowered(Op::Transpose(TransposeAttrs { permutation }), &[(DType::I8, &[2, 3, 4])]),
         lowered(
             Op::Expand(Shape::new(vec![Dim::new(2), Dim::new(1)]).unwrap()),
