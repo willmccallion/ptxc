@@ -3,7 +3,7 @@
 
 use super::OpText;
 use super::window::{conv_attrs, decode_conv};
-use crate::ops::{DequantizeAttrs, Op, QConvAttrs, QMatMulAttrs, QMatMulOutput, QuantizeAttrs};
+use crate::ops::{DequantizeAttrs, Op, QConvAttrs, QMatMulAttrs, QuantizeAttrs, QuantizedOutput};
 use crate::text::attr::{Attr, AttrValue, Attrs, TextWord, text_words};
 use crate::text::error::ParseError;
 use ptxc_core::float::Overflow;
@@ -57,8 +57,8 @@ pub(super) fn encode_dequantize(attrs: &DequantizeAttrs) -> OpText {
 /// `result=` its type.
 pub(super) fn encode_qmatmul(attrs: &QMatMulAttrs) -> OpText {
     let output = match &attrs.output {
-        QMatMulOutput::Quantized(params) => ("output", params_value(params)),
-        QMatMulOutput::Float(dtype) => ("result", AttrValue::word(dtype.word())),
+        QuantizedOutput::Quantized(params) => ("output", params_value(params)),
+        QuantizedOutput::Float(dtype) => ("result", AttrValue::word(dtype.word())),
     };
     OpText::new(
         "qmatmul",
@@ -105,8 +105,8 @@ fn decode_dequantize(attrs: &mut Attrs) -> Result<Op, ParseError> {
 fn decode_qmatmul(attrs: &mut Attrs) -> Result<Op, ParseError> {
     let (a, b) = (decode_params(&attrs.take("a")?)?, decode_params(&attrs.take("b")?)?);
     let output = match attrs.take_optional("output") {
-        Some(params) => QMatMulOutput::Quantized(decode_params(&params)?),
-        None => QMatMulOutput::Float(attrs.take("result")?.enumerated()?),
+        Some(params) => QuantizedOutput::Quantized(decode_params(&params)?),
+        None => QuantizedOutput::Float(attrs.take("result")?.enumerated()?),
     };
     Ok(Op::QMatMul(QMatMulAttrs { a, b, output }))
 }

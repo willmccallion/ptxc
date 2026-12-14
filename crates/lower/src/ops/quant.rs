@@ -13,7 +13,7 @@ use crate::precision::{convert, promote};
 use crate::stage::{Binding, LoweredGroup, TableId};
 use ptxc_core::{DType, Granularity, HostTensor, QuantParams};
 use ptxc_graph::{
-    DequantizeAttrs, QConvAttrs, QMatMulAttrs, QMatMulOutput, QuantizeAttrs, ValueId,
+    DequantizeAttrs, QConvAttrs, QMatMulAttrs, QuantizeAttrs, QuantizedOutput, ValueId,
 };
 use ptxc_loop::{ExprId, ReduceOp, Scalar, TensorExpr, UnaryOp};
 
@@ -206,8 +206,8 @@ pub(super) fn qmatmul(
     let mut group = cx.group();
     let (a_maps, b_maps) = (Maps::of(&mut group, &attrs.a), Maps::of(&mut group, &attrs.b));
     let y_maps = match &attrs.output {
-        QMatMulOutput::Quantized(params) => Some(Maps::of(&mut group, params)),
-        QMatMulOutput::Float(_) => None,
+        QuantizedOutput::Quantized(params) => Some(Maps::of(&mut group, params)),
+        QuantizedOutput::Float(_) => None,
     };
     let mut stage = group.stage(cx.name(), cx.graph.value(output).ty().shape());
     let product = product_reads(cx, &mut stage, lhs, rhs)?;

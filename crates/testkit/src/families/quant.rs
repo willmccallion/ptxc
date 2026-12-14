@@ -15,7 +15,7 @@ use ptxc_core::{
 };
 use ptxc_graph::{
     ConvAttrs, DequantizeAttrs, Dilation, Groups, Op, Padding, QConvAttrs, QMatMulAttrs,
-    QMatMulOutput, QuantizeAttrs, Stride, WindowAxis,
+    QuantizeAttrs, QuantizedOutput, Stride, WindowAxis,
 };
 
 const GRIDS: [QuantDType; 4] =
@@ -121,8 +121,8 @@ pub fn qmatmul_cases() -> impl Strategy<Value = (Op, Vec<HostTensor>)> {
             let a_params = params(a, per_axis[0].then_some((0, rows)));
             let b_params = params(b, per_axis[1].then_some((1, columns)));
             let output = match y {
-                Ok(grid) => params(grid, None).prop_map(QMatMulOutput::Quantized).boxed(),
-                Err(dtype) => Just(QMatMulOutput::Float(dtype)).boxed(),
+                Ok(grid) => params(grid, None).prop_map(QuantizedOutput::Quantized).boxed(),
+                Err(dtype) => Just(QuantizedOutput::Float(dtype)).boxed(),
             };
             let lhs = tensor(a.dtype(), vec![rows, inner], Domain::Any);
             let rhs = tensor(b.dtype(), vec![inner, columns], Domain::Any);
