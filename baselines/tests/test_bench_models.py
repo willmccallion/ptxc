@@ -1,5 +1,7 @@
 """The whole-model suite's cases, inputs and checks, without a GPU."""
 
+import weakref
+
 import numpy as np
 import torch
 
@@ -105,3 +107,35 @@ def test_pytorch_is_timed_accumulating_in_f32_with_cudnn_free_to_pick_its_fastes
     assert not torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction
     assert torch.backends.cudnn.benchmark
     assert not torch.backends.cudnn.deterministic
+
+
+class Launch:
+    """A baseline's launch, whose release a weak reference sees."""
+
+    def __call__(self):
+        pass
+
+
+def test_each_baseline_is_released_before_the_next_is_built(monkeypatch):
+    built = []
+    live_at_build = []
+
+    def baseline(*_):
+        live_at_build.append([launch() is not None for launch in built])
+        launch = Launch()
+        built.append(weakref.ref(launch))
+        return launch, [np.zeros(2, dtype=np.float32)]
+
+    for runner in ("torch_run", "compiled_run", "ort_run", "tensorrt_run"):
+        monkeypatch.setattr(bench_models, runner, baseline)
+    monkeypatch.setattr(bench_models, "timed", lambda case, launch: {"id": case.id})
+    monkeypatch.setattr(bench_models, "configure_for_timing", lambda: None)
+    monkeypatch.setattr(bench_models, "case_inputs", lambda case, spec: [])
+    monkeypatch.setattr(models, "in_dtype", lambda spec, dtype: spec)
+    case = bench_models.cases()[0]
+
+    entries, problems = bench_models.run_case(case)
+
+    assert sorted(entries) == ["ort", "pytorch", "tensorrt", "torch-compile"]
+    assert problems == []
+    assert live_at_build == [[], [False], [False, False], [False, False, False]]

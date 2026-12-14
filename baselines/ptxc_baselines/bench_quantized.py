@@ -58,6 +58,7 @@ def run_case(case: bench_models.ModelCase) -> tuple[dict[str, dict], list[str]]:
     spec = models.in_dtype(models.MODELS[case.model](), "f32")
     arrays = bench_models.case_inputs(case, spec)
     _, f32 = bench_models.torch_run(case, spec, arrays)
+    bench_models.release_device_memory()
     path = paths.model_path(models.dtype_suffixed(case.model, case.dtype))
     ort = ort_cpu_outputs(path, spec.input_names, arrays)
     ran = bench_models.tensorrt_run(case, spec, arrays)
