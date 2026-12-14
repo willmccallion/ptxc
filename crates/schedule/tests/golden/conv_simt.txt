@@ -2,7 +2,7 @@ schedule conv
   for %n_p_q.0_m.0 in 1 bind(blockIdx.x)
     for %n_p_q.1 in 16 bind(threadIdx.y)
       for %m.1 in 16 bind(threadIdx.x)
-        for %c_r_s.0 in 1 reduce pipeline(3)
+        for %c_r_s.0 in 1 reduce pipeline(2)
           for %c_r_s.1 in 8 reduce unroll
             for %c_r_s.2 in 4 reduce unroll
               for %n_p_q.2 in 4 unroll
@@ -19,7 +19,7 @@ schedule conv
   guard %c_r_s.2 + %c_r_s.1 * 4 + %c_r_s.0 * 32 < 27
 trace
   reindex x [n, p, q] [c, r, s]
-  reindex w [m] [c, r, s]
+  reindex w [c, r, s] [m]
   reorder %n, %p, %q, %m, %c, %r, %s
   fuse %n, %p, %q
   fuse %c, %r, %s
@@ -33,7 +33,8 @@ trace
   bind %m.1 threadIdx.x
   cache_read x %c_r_s.0
   cache_read w %c_r_s.0
-  pipeline %c_r_s.0 3
+  pad_rows w 4
+  pipeline %c_r_s.0 2
   cache_local x %c_r_s.1
   cache_local w %c_r_s.1
   unroll %c_r_s.1

@@ -64,18 +64,14 @@ const PADDING_BYTES: u64 = 16;
 /// first copies its rows and columns of both operands over them into
 /// registers, as CUTLASS's SIMT warp iterators load a thread's fragments,
 /// with 16-byte loads along whichever of the two the tile holds adjacent
-/// (D97). A `product`'s right operand stored depth innermost is staged
-/// depth by columns, its tile's rows padded. The block's share is `tile`,
-/// whose depth is a multiple of `FRAGMENT_DEPTH`.
+/// (D97). The right operand `transposed`, if any, is staged depth by
+/// columns transposed from how it is stored, its tile's rows padded. The
+/// block's share is `tile`, whose depth is a multiple of `FRAGMENT_DEPTH`.
 pub(crate) fn tiled_on_cuda_cores(
     schedule: &mut Schedule<Open>,
-    (loops, product): (&GemmLoops, Option<Product>),
+    (loops, transposed): (&GemmLoops, Option<TensorParamId>),
     (tile, target): (BlockTile, &Target),
 ) -> Result<(), ScheduleError> {
-    let by_depth = match product {
-        Some(product) => stage_rhs_by_depth(schedule, product)?,
-        None => None,
-    };
     let [row_block, row_thread, row_own] =
         parts(schedule, loops.row, &[tile.threads.rows, tile.per_thread.rows])?;
     let [column_block, column_thread, column_own] =
@@ -90,7 +86,7 @@ pub(crate) fn tiled_on_cuda_cores(
     bind(schedule, row_thread, ThreadAxis::ThreadY)?;
     bind(schedule, column_thread, ThreadAxis::ThreadX)?;
     stage_operands(schedule, loops.operands, step)?;
-    if let Some(tensor) = by_depth {
+    if let Some(tensor) = transposed {
         pad_rows_by_depth(schedule, tensor)?;
     }
     pipeline_step(schedule, (step, tile.stages), target)?;
@@ -110,7 +106,7 @@ pub(crate) fn tiled_on_cuda_cores(
 /// the operand along the depth and writes the tile's columns, as CUTLASS's
 /// SIMT tile iterators transpose a column-major operand (#189). The
 /// operand, if it is staged so.
-fn stage_rhs_by_depth(
+pub(crate) fn stage_rhs_by_depth(
     schedule: &mut Schedule<Open>,
     product: Product,
 ) -> Result<Option<TensorParamId>, ScheduleError> {

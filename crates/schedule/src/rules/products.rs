@@ -2,7 +2,7 @@
 //! cores, or on tensor cores where the target has an `mma` for its types,
 //! the block's tile left open as knobs.
 
-use super::conv_implicit_gemm::{gemm_loops, implicit_gemm};
+use super::conv_implicit_gemm::{RightTile, gemm_loops, implicit_gemm};
 use super::matmul_loops::{GemmLoops, product_loops};
 use super::matmul_shape::{Product, product};
 use super::{matmul_mma, matmul_simt};
@@ -38,7 +38,30 @@ fn gemm(
         return Ok(Some((product_loops(schedule, found)?, Some(found))));
     }
     match implicit_gemm(schedule.compute()) {
-        Some(convolution) => Ok(Some((gemm_loops(schedule, &convolution)?, None))),
+        Some(convolution) => {
+            let (loops, _) = gemm_loops(schedule, &convolution, RightTile::AsStored)?;
+            Ok(Some((loops, None)))
+        }
+        None => Ok(None),
+    }
+}
+
+/// `schedule`'s nest as `gemm` gives it, for CUDA cores: the right
+/// operand's tile rows of depth by columns, transposed from how it is
+/// stored where it stores its depth innermost (D97, #328); and that
+/// operand, if it is transposed. None where `schedule` computes neither a
+/// product nor a convolution.
+fn cuda_core_gemm(
+    schedule: &mut Schedule<Open>,
+) -> Result<Option<(GemmLoops, Option<TensorParamId>)>, ScheduleError> {
+    if let Some(found) = product(schedule.compute()) {
+        let loops = product_loops(schedule, found)?;
+        return Ok(Some((loops, matmul_simt::stage_rhs_by_depth(schedule, found)?)));
+    }
+    match implicit_gemm(schedule.compute()) {
+        Some(convolution) => {
+            Ok(Some(gemm_loops(schedule, &convolution, RightTile::DepthByColumns)?))
+        }
         None => Ok(None),
     }
 }
@@ -115,10 +138,10 @@ impl ScheduleRule for CudaCoreProduct {
             depth,
             stages: stage_count(stages),
         };
-        let Some((loops, found)) = gemm(schedule)? else {
+        let Some(nest) = cuda_core_gemm(schedule)? else {
             return Err(RuleError::NotApplicable { rule: self.name() });
         };
-        Ok(matmul_simt::tiled_on_cuda_cores(schedule, (&loops, found), (tile, target))?)
+        Ok(matmul_simt::tiled_on_cuda_cores(schedule, (&nest.0, nest.1), (tile, target))?)
     }
 }
 
