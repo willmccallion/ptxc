@@ -3265,3 +3265,26 @@ the old one.
   configuration and times every framework the same way. A build is timed
   from parsing the file to the serialized engine, as `trtexec` reports
   it.
+
+## D127. Symmetric quantized products sum plain 8-bit products in i32
+
+- **Context:** `ptxc profile` showed every `QMatMul` and `QConv` of the
+  int8 models running one block per output element: BERT-base int8 at
+  batch 8 took 3.4 s, ResNet-50 int8 0.65 s, against TensorRT's 2.7 and
+  1.1 ms. Both lowered each term as `(a - za) * (b - zb)` in `i64`, a
+  body the tensor-core rules do not recognise as the product of two
+  loads. `MatMulInteger` multiplies the raw 8-bit values in `i32` and
+  corrects for its zero points outside the sum (D61).
+- **Options:** D61's corrections for `QMatMul` and `QConv`, which serve
+  any zero points but for a convolution must also correct its padding;
+  or the plain product where every zero point is 0.
+- **Choice:** where every zero point of both operands is 0, and the sum is
+  at most 131,072 terms long, so 8-bit products sum exactly in `i32`, a
+  quantized product's terms are its operands widened to `i32` and
+  multiplied, summed in `i32`. Other zero points keep the exact
+  zero-centred `i64` sum.
+- **Reason:** TensorRT runs only symmetric int8 (D124), so every model the
+  comparison times has zero points of 0, and the plain product is what
+  tensor cores compute. BERT-base int8 drops to 11.3 ms and ResNet-50 int8
+  to 5.9 ms, summed over `ptxc profile`'s eager steps. D61's corrections
+  remain the way to bring asymmetric models onto tensor cores.
