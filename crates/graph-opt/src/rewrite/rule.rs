@@ -2,6 +2,7 @@
 
 use super::pattern::{Bindings, Capture, Pattern};
 use super::template::{Template, accumulator_scale, dequantized_params};
+use ptxc_core::convert::f64_to_f32;
 use ptxc_core::float::{Bf16, F16};
 use ptxc_core::{Affine, DType, Granularity, QuantParams, TensorData, ZeroPoint};
 use ptxc_graph::{F32Attr, Graph, Op, Orientation, SoftmaxKind, Use, ValueDef, ValueId};
@@ -36,6 +37,10 @@ pub(crate) enum Guard {
     SoleReader(Capture),
     /// The value is a constant whose every element is `Fill`'s.
     Filled(Capture, Fill),
+    /// The value is a float constant whose every element is the real
+    /// number rounded to its element type, as an exporter writes a
+    /// formula's constant in the model's type.
+    Rounds(Capture, Real),
     /// The value's elements are integers.
     IntegerElements(Capture),
     /// The value is a `Gemm` reading `A` and `B` in these orientations
@@ -65,6 +70,22 @@ pub(crate) enum Guard {
     HalfPrecision(Capture),
     /// Every guard holds.
     All(Vec<Self>),
+}
+
+/// A real number a constant is compared with, held as its `f64` bits so
+/// guards stay `Eq`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Real(u64);
+
+impl Real {
+    /// `value`.
+    pub(crate) const fn new(value: f64) -> Self {
+        Self(value.to_bits())
+    }
+
+    const fn get(self) -> f64 {
+        f64::from_bits(self.0)
+    }
 }
 
 /// A constant's every element, for `Guard::Filled`.
@@ -99,6 +120,10 @@ impl Guard {
             Self::Filled(capture, fill) => value(capture).is_some_and(|constant| {
                 let ValueDef::Constant(id) = graph.value(constant).def() else { return false };
                 is_filled(graph.constant(id).data(), *fill)
+            }),
+            Self::Rounds(capture, real) => value(capture).is_some_and(|constant| {
+                let ValueDef::Constant(id) = graph.value(constant).def() else { return false };
+                is_rounded(graph.constant(id).data(), *real)
             }),
             Self::IntegerElements(capture) => value(capture).is_some_and(|integers| {
                 matches!(
@@ -152,6 +177,24 @@ fn is_filled(data: &TensorData, fill: Fill) -> bool {
         TensorData::I32(v) => v.iter().all(|&x| integer(i64::from(x))),
         TensorData::I64(v) => v.iter().all(|&x| integer(x)),
         TensorData::F8E4M3Fn(_) | TensorData::F8E5M2(_) | TensorData::Bool(_) => false,
+    }
+}
+
+/// Whether every element of the float `data` is `real` rounded to nearest,
+/// ties to even, in its type.
+fn is_rounded(data: &TensorData, real: Real) -> bool {
+    let real = real.get();
+    match data {
+        TensorData::F32(v) => v.iter().all(|x| x.to_bits() == f64_to_f32(real).to_bits()),
+        TensorData::F16(v) => v.iter().all(|x| x.to_bits() == F16::from_f64(real).to_bits()),
+        TensorData::Bf16(v) => v.iter().all(|x| x.to_bits() == Bf16::from_f64(real).to_bits()),
+        TensorData::F8E4M3Fn(_)
+        | TensorData::F8E5M2(_)
+        | TensorData::I8(_)
+        | TensorData::U8(_)
+        | TensorData::I32(_)
+        | TensorData::I64(_)
+        | TensorData::Bool(_) => false,
     }
 }
 

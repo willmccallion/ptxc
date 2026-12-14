@@ -3,6 +3,7 @@
 mod algebraic;
 mod attention;
 mod canonical;
+mod gelu;
 mod qdq;
 
 pub(crate) use algebraic::algebraic;

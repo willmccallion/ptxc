@@ -23,7 +23,8 @@ const OUTPUT: Capture = Capture("y");
 ///   it, left for constant folding to compute;
 /// - `x * 1` and `x + 0` are `x` where the constant does not broadcast `x`;
 /// - a transpose of a transpose is one transpose, and a reshape of a
-///   reshape one reshape.
+///   reshape one reshape;
+/// - GELU's tanh approximation, written out, is one `Gelu`.
 pub(crate) fn algebraic() -> Vec<RewriteRule> {
     let mut rules = vec![
         batch_norm_into_conv("batch-norm-into-biased-conv", ConvBias::Present),
@@ -45,6 +46,7 @@ pub(crate) fn algebraic() -> Vec<RewriteRule> {
         OpTemplate::Composed { inner: INNER, outer: OUTPUT },
     ));
     rules.push(merged("reshape-of-reshape", "reshape", OpTemplate::Of(OUTPUT)));
+    rules.push(super::gelu::gelu_tanh());
     rules
 }
 
