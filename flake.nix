@@ -38,6 +38,9 @@
         # package of the locked NVRTC (13.0.88) ships; the baselines' MetaSchedule
         # run links these, of the same release, beside the pip headers.
         PTXC_CUDA_CRT = "${pkgs.cudaPackages_13_0.cuda_crt}/include/crt";
+        # Triton, torch.compile's kernel compiler, finds libcuda through
+        # /sbin/ldconfig, which NixOS lacks, unless told the driver's directory.
+        TRITON_LIBCUDA_PATH = "/run/opengl-driver/lib";
         # ptxc-cuda dlopens libcuda.so.1, which NixOS keeps in the driver's directory,
         # and ptxc-bench dlopens libcublas.so from its package.
         # uv's standalone Python looks for CA certificates where NixOS keeps none, so

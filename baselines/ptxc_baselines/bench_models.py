@@ -1,6 +1,6 @@
 """`ptxc-baselines bench-models`: the whole-model suite of `bench/models.json`
-on PyTorch eager, running the module each model was exported from, and on
-ONNX Runtime's CUDA execution provider and TensorRT, running the exported
+on PyTorch eager, running the module each model was exported from, on
+torch.compile, and on ONNX Runtime's CUDA execution provider and TensorRT, running the exported
 file, each from a CUDA graph (BENCHMARKING.md). All are timed as
 `ptxc-bench models` times ptxc: from inputs already on the device to
 outputs on the device, queued on one stream between CUDA events. A
@@ -127,16 +127,41 @@ def within_tolerance(actual: np.ndarray, expected: np.ndarray, case: ModelCase) 
 
 def torch_run(case: ModelCase, spec: models.Export, arrays: list[np.ndarray]):
     """PyTorch eager's launch of the case on the device, and its outputs."""
+    return module_run(spec.module.to("cuda").eval(), arrays, calls=1)
+
+
+#: torch.compile's mode: Inductor's kernels autotuned, replayed from CUDA
+#: graphs, its documented fastest (BENCHMARKING.md).
+COMPILE_MODE = "max-autotune"
+
+#: The calls a compiled module takes before its outputs are read: the first
+#: compiles it, and its CUDA graphs are recorded over the next.
+COMPILED_CALLS = 3
+
+
+def compiled_run(case: ModelCase, spec: models.Export, arrays: list[np.ndarray]):
+    """torch.compile's launch of the case on the device, compiled for its
+    shapes alone, and its outputs."""
     import torch
 
-    module = spec.module.to("cuda").eval()
+    torch._dynamo.reset()
+    module = torch.compile(spec.module.to("cuda").eval(), mode=COMPILE_MODE, dynamic=False)
+    return module_run(module, arrays, calls=COMPILED_CALLS)
+
+
+def module_run(module, arrays: list[np.ndarray], calls: int):
+    """A launch of `module` on `arrays` on the device, and its outputs after
+    `calls` calls."""
+    import torch
+
     tensors = [torch.from_numpy(array).to("cuda") for array in arrays]
 
     def launch():
         with torch.no_grad():
             return module(*tensors)
 
-    outputs = launch()
+    for _ in range(calls):
+        outputs = launch()
     outputs = (outputs,) if isinstance(outputs, torch.Tensor) else tuple(outputs)
     return launch, [output.float().cpu().numpy() for output in outputs]
 
@@ -242,6 +267,7 @@ def run_case(case: ModelCase) -> tuple[dict[str, dict], list[str]]:
     entries = {"pytorch": timed(case, torch_launch)}
     shapes = [output.shape for output in expected]
     baselines = {
+        "torch-compile": ("torch.compile", lambda: compiled_run(case, spec, arrays)),
         "ort": ("ONNX Runtime", lambda: ort_run(case, arrays, shapes)),
         "tensorrt": ("TensorRT", lambda: tensorrt_run(case, spec, arrays)),
     }
@@ -277,6 +303,7 @@ def run(out: Path, only: str | None) -> list[str]:
     environment = gpu.identity()
     versions = {
         "pytorch": torch.__version__,
+        "torch-compile": f"{torch.__version__} {COMPILE_MODE}",
         "ort": f"{ort.__version__} cuda",
         "tensorrt": tensorrt_engines.trt.__version__,
     }
