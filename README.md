@@ -61,7 +61,8 @@ See [the roadmap](docs/ROADMAP.md).
 
 ## Results
 
-M5's sweeps on an RTX 4060 Ti with its SM locked at 2295 MHz, timed as
+M5's GEMM, convolution and tuning sweeps and M6's whole-model and build
+series, on an RTX 4060 Ti with its SM locked at 2295 MHz, timed as
 [docs/BENCHMARKING.md](docs/BENCHMARKING.md) describes and rendered from
 the committed results by `ptxc-baselines render`. Percentages are of the
 baseline's throughput, as a geometric mean over the problems.
@@ -124,24 +125,56 @@ device; ptxc's copies to and from the host are timed apart. "vs fastest"
 is ptxc's speed against the fastest baseline for the case.
 
 <!-- bench:models:begin -->
-| Model | Type | Batch | ptxc ms | PyTorch ms | ORT ms | vs PyTorch | vs ORT | ptxc samples/s | Copies ms |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| resnet50 | f32 | 1 | 8.28 | 2.91 | 2.65 | 0.35x | 0.32x | 121 | 0.07 |
-| resnet50 | f32 | 8 | 32.47 | 11.02 | 11.11 | 0.34x | 0.34x | 246 | 0.42 |
-| resnet50 | f32 | 32 | 121.10 | 49.69 | 51.74 | 0.41x | 0.43x | 264 | 1.60 |
-| resnet50 | f32 | 64 | 239.46 | 105.23 | 102.26 | 0.44x | 0.43x | 267 | 3.21 |
-| resnet50 | f16 | 1 | 1.28 | 1.65 | 4.49 | 1.29x | 3.51x | 781 | 0.04 |
-| resnet50 | f16 | 8 | 4.87 | 5.17 | 10.88 | 1.06x | 2.23x | 1,641 | 0.22 |
-| resnet50 | f16 | 32 | 17.54 | 23.35 | 35.09 | 1.33x | 2.00x | 1,825 | 0.82 |
-| resnet50 | f16 | 64 | 33.15 | 51.51 | 69.49 | 1.55x | 2.10x | 1,931 | 1.60 |
-| bert-base, 128 tokens | f32 | 1 | 3.70 | 4.17 | 3.50 | 1.13x | 0.95x | 270 | 0.06 |
-| bert-base, 128 tokens | f32 | 8 | 22.50 | 19.19 | 18.74 | 0.85x | 0.83x | 356 | 0.31 |
-| bert-base, 128 tokens | f32 | 32 | 88.95 | 81.72 | 79.52 | 0.92x | 0.89x | 360 | 1.05 |
-| bert-base, 128 tokens | f16 | 1 | 1.66 | 2.26 | 1.41 | 1.36x | 0.85x | 603 | 0.03 |
-| bert-base, 128 tokens | f16 | 8 | 10.52 | 7.17 | 6.79 | 0.68x | 0.65x | 761 | 0.18 |
-| bert-base, 128 tokens | f16 | 32 | 34.01 | 28.70 | 27.33 | 0.84x | 0.80x | 941 | 0.56 |
+| Model | Type | Batch | ptxc ms | PyTorch ms | torch.compile ms | ORT ms | TensorRT ms | vs fastest | ptxc samples/s | Copies ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| mlp | f32 | 1 | 0.01 | 0.03 | 0.04 | 0.02 | 0.01 | 0.62x | 79,821 | 0.01 |
+| mlp | f32 | 64 | 0.05 | 0.04 | 0.05 | 0.03 | 0.03 | 0.60x | 1,314,060 | 0.03 |
+| mlp | f32 | 1024 | 0.20 | 0.17 | 0.18 | 0.18 | 0.11 | 0.58x | 5,188,068 | 0.30 |
+| mlp | f16 | 1 | 0.01 | 0.03 | 0.04 | 0.02 | 0.01 | 0.53x | 80,697 | 0.01 |
+| mlp | f16 | 64 | 0.02 | 0.03 | 0.04 | 0.02 | 0.01 | 0.60x | 3,033,391 | 0.02 |
+| mlp | f16 | 1024 | 0.07 | 0.06 | 0.06 | 0.07 | 0.03 | 0.44x | 14,774,416 | 0.16 |
+| resnet50 | f32 | 1 | 8.30 | 2.91 | 2.60 | 2.65 | 1.37 | 0.17x | 121 | 0.07 |
+| resnet50 | f32 | 8 | 32.53 | 10.95 | 10.34 | 11.12 | 6.22 | 0.19x | 246 | 0.42 |
+| resnet50 | f32 | 32 | 121.26 | 49.82 | 40.46 | 51.76 | 23.78 | 0.20x | 264 | 1.61 |
+| resnet50 | f32 | 64 | 239.93 | 104.60 | 81.04 | 102.30 | 46.24 | 0.19x | 267 | 3.23 |
+| resnet50 | f16 | 1 | 1.29 | 1.61 | 0.88 | 4.47 | 0.47 | 0.37x | 777 | 0.04 |
+| resnet50 | f16 | 8 | 4.76 | 5.16 | 3.34 | 10.86 | 1.48 | 0.31x | 1,680 | 0.23 |
+| resnet50 | f16 | 32 | 17.46 | 23.31 | 14.30 | 35.04 | 7.46 | 0.43x | 1,833 | 0.82 |
+| resnet50 | f16 | 64 | 32.89 | 51.52 | 30.37 | 69.48 | 15.74 | 0.48x | 1,946 | 1.61 |
+| resnet50 | int8 | 1 | 1.35 | – | – | – | 0.35 | 0.26x | 743 | 0.07 |
+| resnet50 | int8 | 8 | 5.79 | – | – | – | 1.13 | 0.20x | 1,382 | 0.43 |
+| resnet50 | int8 | 32 | 20.06 | – | – | – | 4.76 | 0.24x | 1,595 | 1.61 |
+| resnet50 | int8 | 64 | 38.78 | – | – | – | 10.20 | 0.26x | 1,650 | 3.22 |
+| resnet50 | fp8 | 1 | 9.76 | – | – | – | 0.48 | 0.05x | 102 | 0.07 |
+| resnet50 | fp8 | 8 | 37.67 | – | – | – | 3.08 | 0.08x | 212 | 0.42 |
+| resnet50 | fp8 | 32 | 140.01 | – | – | – | 15.85 | 0.11x | 229 | 1.61 |
+| resnet50 | fp8 | 64 | 276.16 | – | – | – | 32.49 | 0.12x | 232 | 3.23 |
+| bert-base, 128 tokens | f32 | 1 | 3.69 | 4.08 | 3.68 | 3.51 | 2.62 | 0.71x | 271 | 0.06 |
+| bert-base, 128 tokens | f32 | 8 | 22.21 | 19.04 | 18.34 | 18.78 | 14.21 | 0.64x | 360 | 0.31 |
+| bert-base, 128 tokens | f32 | 32 | 87.95 | 79.22 | 74.82 | 79.65 | 62.75‡ | 0.71x | 364 | 1.05 |
+| bert-base, 128 tokens | f16 | 1 | 1.66 | 2.19 | 1.47 | 1.41 | 0.97 | 0.59x | 602 | 0.03 |
+| bert-base, 128 tokens | f16 | 8 | 10.15 | 7.02 | 6.21 | 6.81 | 3.41 | 0.34x | 788 | 0.18 |
+| bert-base, 128 tokens | f16 | 32 | 32.60 | 27.78 | 26.06 | 27.42 | 12.21 | 0.37x | 982 | 0.56 |
+| bert-base, 128 tokens | int8 | 1 | 1.92 | – | – | – | 0.75 | 0.39x | 521 | 0.06 |
+| bert-base, 128 tokens | int8 | 8 | 10.60 | – | – | – | 2.68 | 0.25x | 755 | 0.31 |
+| bert-base, 128 tokens | int8 | 32 | 37.17 | – | – | – | 8.84 | 0.24x | 861 | 1.05 |
+| bert-base, 128 tokens | fp8 | 1 | 1.77 | – | – | – | 0.72 | 0.40x | 564 | 0.06 |
+| bert-base, 128 tokens | fp8 | 8 | 9.51 | – | – | – | 3.14 | 0.33x | 841 | 0.31 |
+| bert-base, 128 tokens | fp8 | 32 | 34.39 | – | – | – | 15.05 | 0.44x | 930 | 1.05 |
+| gpt2, 128 tokens | f32 | 1 | 5.22 | 5.23 | 4.27 | 4.71 | 3.31 | 0.63x | 192 | 2.03 |
+| gpt2, 512 tokens | f32 | 1 | 19.72 | 16.40 | 13.65 | 15.85 | 11.43‡ | 0.58x | 51 | 7.98 |
+| gpt2, 128 tokens | f32 | 8 | 34.58 | 28.91 | 24.47 | 26.27 | 19.79‡ | 0.57x | 231 | 15.91 |
+| gpt2, 512 tokens | f32 | 8 | 175.02 | 174.71 | 119.08 | 136.65 | 99.97† | 0.57x | 46 | 63.35 |
+| gpt2, 128 tokens | f16 | 1 | 2.38 | 2.89 | 1.86 | 2.09 | 1.50 | 0.63x | 420 | 1.04 |
+| gpt2, 512 tokens | f16 | 1 | 7.79 | 7.21 | 5.83 | 6.56 | 3.56 | 0.46x | 128 | 4.01 |
+| gpt2, 128 tokens | f16 | 8 | 14.61 | 11.63 | 9.64 | 10.69 | 6.11 | 0.42x | 547 | 7.97 |
+| gpt2, 512 tokens | f16 | 8 | 57.11 | 75.62 | 43.62 | 55.80 | 24.00 | 0.42x | 140 | 31.70 |
 
-Every case: [bench/results/2026-12-06-4ec2a09/models.md](bench/results/2026-12-06-4ec2a09/models.md).
+† The GPU reported a power or thermal cap during the series; its clocks held.
+
+‡ The GPU's power cap pulled the SM clock below the lock during this baseline's series, which can only slow it; the lowest clock read at the end of one was 2235 MHz.
+
+Every case: [bench/results/2026-12-13-4eb6291/models.md](bench/results/2026-12-13-4eb6291/models.md).
 <!-- bench:models:end -->
 
 ### Tuning against TVM's MetaSchedule
@@ -176,6 +209,50 @@ the driver's load of its PTX, against TensorRT's engine build at its
 default optimization level and at level 5, its timed engines' (D128).
 
 <!-- bench:build:begin -->
+| Model | Type | Batch | ptxc compile s | ptxc load s | ptxc total s | TensorRT level 3 s | TensorRT level 5 s | vs level 3 | vs level 5 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| mlp | f32 | 1 | 0.0 | 0.0 | 0.0 | 0.7 | 1.5 | 29.04x | 58.28x |
+| mlp | f32 | 64 | 0.0 | 0.1 | 0.1 | 0.4 | 1.4 | 2.88x | 10.19x |
+| mlp | f32 | 1024 | 0.0 | 0.1 | 0.1 | 0.5 | 2.2 | 3.36x | 16.26x |
+| mlp | f16 | 1 | 0.0 | 0.0 | 0.0 | 0.4 | 3.1 | 20.83x | 144.69x |
+| mlp | f16 | 64 | 0.0 | 0.1 | 0.1 | 0.5 | 3.2 | 5.73x | 38.22x |
+| mlp | f16 | 1024 | 0.0 | 0.4 | 0.4 | 0.5 | 3.7 | 1.26x | 9.29x |
+| resnet50 | f32 | 1 | 0.5 | 1.9 | 2.4 | 11.2 | 27.8 | 4.65x | 11.58x |
+| resnet50 | f32 | 8 | 0.5 | 2.1 | 2.5 | 12.0 | 33.2 | 4.75x | 13.12x |
+| resnet50 | f32 | 32 | 0.5 | 1.9 | 2.4 | 19.3 | 58.3 | 7.93x | 24.04x |
+| resnet50 | f32 | 64 | 0.5 | 1.9 | 2.4 | 31.0 | 92.3 | 12.86x | 38.25x |
+| resnet50 | f16 | 1 | 0.3 | 3.0 | 3.3 | 12.2 | 35.0 | 3.72x | 10.65x |
+| resnet50 | f16 | 8 | 0.4 | 6.4 | 6.7 | 12.2 | 38.5 | 1.82x | 5.73x |
+| resnet50 | f16 | 32 | 0.4 | 7.0 | 7.4 | 14.6 | 54.1 | 1.99x | 7.33x |
+| resnet50 | f16 | 64 | 0.4 | 6.7 | 7.1 | 19.2 | 78.9 | 2.72x | 11.14x |
+| resnet50 | int8 | 1 | 0.5 | 6.3 | 6.8 | 14.3 | 38.1 | 2.10x | 5.57x |
+| resnet50 | int8 | 8 | 0.7 | 12.5 | 13.2 | 60.4 | 85.9 | 4.58x | 6.51x |
+| resnet50 | int8 | 32 | 0.8 | 14.9 | 15.7 | 63.5 | 99.5 | 4.04x | 6.34x |
+| resnet50 | int8 | 64 | 0.7 | 15.0 | 15.7 | 67.2 | 111.2 | 4.27x | 7.07x |
+| resnet50 | fp8 | 1 | 0.2 | 2.7 | 2.9 | 3.0 | 16.2 | 1.04x | 5.67x |
+| resnet50 | fp8 | 8 | 0.2 | 2.8 | 3.0 | 3.2 | 17.5 | 1.07x | 5.79x |
+| resnet50 | fp8 | 32 | 0.2 | 2.7 | 2.9 | 4.9 | 26.5 | 1.67x | 9.12x |
+| resnet50 | fp8 | 64 | 0.2 | 2.7 | 2.9 | 7.2 | 40.0 | 2.46x | 13.71x |
+| bert-base, 128 tokens | f32 | 1 | 1.3 | 4.1 | 5.4 | 2.1 | 13.4 | 0.38x | 2.47x |
+| bert-base, 128 tokens | f32 | 8 | 1.3 | 4.1 | 5.4 | 2.9 | 22.9 | 0.54x | 4.25x |
+| bert-base, 128 tokens | f32 | 32 | 1.3 | 4.1 | 5.4 | 5.4 | 44.5 | 1.00x | 8.31x |
+| bert-base, 128 tokens | f16 | 1 | 0.6 | 5.9 | 6.5 | 11.2 | 32.7 | 1.73x | 5.03x |
+| bert-base, 128 tokens | f16 | 8 | 0.6 | 6.8 | 7.4 | 11.3 | 35.8 | 1.52x | 4.82x |
+| bert-base, 128 tokens | f16 | 32 | 0.7 | 6.8 | 7.4 | 17.1 | 51.9 | 2.30x | 6.97x |
+| bert-base, 128 tokens | int8 | 1 | 1.0 | 6.2 | 7.2 | 2.2 | 16.9 | 0.31x | 2.34x |
+| bert-base, 128 tokens | int8 | 8 | 1.2 | 18.9 | 20.1 | 2.3 | 18.6 | 0.11x | 0.92x |
+| bert-base, 128 tokens | int8 | 32 | 1.2 | 19.1 | 20.4 | 2.5 | 22.6 | 0.12x | 1.11x |
+| bert-base, 128 tokens | fp8 | 1 | 0.6 | 4.2 | 4.8 | 2.6 | 12.1 | 0.54x | 2.52x |
+| bert-base, 128 tokens | fp8 | 8 | 0.7 | 9.7 | 10.4 | 3.0 | 14.1 | 0.29x | 1.35x |
+| bert-base, 128 tokens | fp8 | 32 | 0.7 | 9.6 | 10.3 | 3.1 | 19.2 | 0.30x | 1.87x |
+| gpt2, 128 tokens | f32 | 1 | 1.5 | 3.7 | 5.2 | 3.2 | 22.3 | 0.60x | 4.25x |
+| gpt2, 512 tokens | f32 | 1 | 1.5 | 3.7 | 5.2 | 5.1 | 39.1 | 0.99x | 7.54x |
+| gpt2, 128 tokens | f32 | 8 | 1.5 | 3.7 | 5.3 | 7.6 | 59.6 | 1.45x | 11.34x |
+| gpt2, 512 tokens | f32 | 8 | 1.5 | 3.8 | 5.3 | 20.5 | 110.6 | 3.85x | 20.75x |
+| gpt2, 128 tokens | f16 | 1 | 0.7 | 4.7 | 5.3 | 3.4 | 22.4 | 0.63x | 4.18x |
+| gpt2, 512 tokens | f16 | 1 | 0.7 | 4.0 | 4.7 | 3.9 | 26.2 | 0.82x | 5.58x |
+| gpt2, 128 tokens | f16 | 8 | 0.7 | 4.2 | 5.0 | 5.3 | 34.4 | 1.06x | 6.94x |
+| gpt2, 512 tokens | f16 | 8 | 1.0 | 4.3 | 5.3 | 17.8 | 89.6 | 3.34x | 16.81x |
 <!-- bench:build:end -->
 
 ## Pipeline
