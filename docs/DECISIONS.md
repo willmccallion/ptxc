@@ -3351,3 +3351,25 @@ the old one.
   upper bound and ptxc's ratio against it is conservative, at most by the
   clock's dip; ptxc's own times stay at the lock. A lower lock would slow
   every framework on every case to suit three cells.
+
+## D130. Performance comes before calibration, as M7
+
+- **Context:** M6's table puts ptxc, as a geometric mean over each type's
+  cases, at 0.44x TensorRT on f32, 0.45x on f16, 0.26x on int8 and 0.16x
+  on FP8, and at 0.70x and 0.92x torch.compile on f32 and f16. Profiles
+  at batch 8 find the time in a few places: f32 and FP8 convolutions on
+  a CUDA-core kernel at about 2 TFLOPS (98% of f32 ResNet-50's 32.7 ms);
+  int8 convolutions slower than f16's; reshapes, splits, transposes and
+  GELU's tanh form run as separate kernels (about 15 ms of GPT-2's 57.8
+  ms at 512 tokens); transformer GEMMs of under a full wave (70% of
+  BERT-base's time); attention at about 5 TFLOPS.
+- **Options:** calibration (M7 until now), which changes no time in the
+  table; or a milestone on those causes first.
+- **Choice:** M7 is performance, with the exit of ROADMAP.md: f32 and f16
+  at least 1.0x torch.compile and 0.6x TensorRT, int8 and FP8 at least
+  0.5x TensorRT. Calibration becomes M8, unchanged.
+- **Reason:** the table measures speed, where ptxc trails most, and every
+  cause found is a compiler change rather than a model's. Beating
+  torch.compile is the bar for a compiler worth using; 0.6x of TensorRT
+  is a target that can be met without promising its hand-tuned kernels'
+  parity.

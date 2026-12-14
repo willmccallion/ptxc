@@ -2,8 +2,8 @@
 
 Each milestone ends with a demo that can be run and exit criteria that are
 measured, not asserted. README numbers change only at milestones, from
-committed code. The first release, v0.1.0, follows M6; M7 and everything
-under Later come after it.
+committed code. The first release, v0.1.0, followed M6; M7, M8 and
+everything under Later come after it.
 
 The percentage targets for M3 to M6 are goals to calibrate against once M2
 gives us real measurements. They will be revised in DECISIONS.md, with the
@@ -185,7 +185,32 @@ torch.compile, the ORT CUDA EP and TensorRT, with f16, int8 and FP8 rows.
   - every table cell is reproducible from `bench/results/` with one command;
   - TensorRT's engine build time is compared with `ptxc compile`.
 
-## M7: Calibration (stretch)
+## M7: Performance
+
+**Demo:** the README table, republished, with ptxc faster than
+torch.compile on f32 and f16 and the gap to TensorRT at least halved on
+int8 and FP8 (D130).
+
+- A register-tiled CUDA-core GEMM and implicit-GEMM convolution, each
+  thread computing a block of outputs from shared memory, as CUTLASS's
+  SIMT kernels: f32 models, and the float stem of quantized ones.
+- FP8 convolutions on tensor cores, their QDQ folded as int8's are.
+- int8 tensor-core tiles and pipelines sized for 8-bit operands.
+- Reshape, transpose and split as views, or folded into the indexing of
+  the kernels beside them, rather than copies.
+- GELU's tanh form recognised and fused into its matmul's epilogue.
+- GEMM schedules for transformer shapes that fill the GPU by default:
+  split-K or smaller tiles where the tiles make less than a full wave.
+- Attention with K/V tiles double-buffered through `cp.async`, and larger
+  tiles.
+- Max pool at memory bandwidth, and the 3-channel stem on tensor cores.
+- **Exit,** on a published series of M6's cases, as a geometric mean over
+  each type's cases:
+  - f32 and f16: at least 1.0x torch.compile and 0.6x TensorRT;
+  - int8 and FP8: at least 0.5x TensorRT;
+  - every accuracy check of M4 and M6 still passes.
+
+## M8: Calibration (stretch)
 
 - A `Calibrator` trait with min-max, percentile and entropy implementations,
   so ptxc quantizes float models itself.

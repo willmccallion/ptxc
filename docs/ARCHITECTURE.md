@@ -1032,7 +1032,7 @@ implementations.
 | `MemoryPlanner` | compiler | greedy (by size, by area), linear scan |
 | `SearchStrategy` | autotune | random, evolutionary |
 | `Measurer` | autotune | GPU, model-only |
-| `Calibrator` (M7) | graph-opt | min-max, percentile, entropy |
+| `Calibrator` (M8) | graph-opt | min-max, percentile, entropy |
 
 New architectures add a preset and mma table rows in `ptxc-target`, and new
 selection cases in `ptxc-codegen` where the ISA differs. Nothing else names an
