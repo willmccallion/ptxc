@@ -108,20 +108,32 @@ impl Lowerer<'_> {
         };
         let rescale = exp(binary(BinaryOp::Sub, aligned(rows.previous), aligned(rows.shift)));
         let element = |tile: FragmentTile| ValueExpr::Element(tile.buffer);
+        let block: Vec<_> = steps.block.into_iter().collect();
+        let each_score =
+            |this: &mut Self, stmts: Vec<Stmt>| this.wrap_loops(&block, Stmt::Seq(stmts));
         let mut stmts = vec![update(rows.previous, aligned(rows.max))];
-        stmts
-            .extend(fragments.scores.iter().map(|&scores| reduce(ReduceOp::Max, scores, rows.max)));
+        let maxima = fragments
+            .scores
+            .iter()
+            .map(|&scores| reduce(ReduceOp::Max, scores, rows.max))
+            .collect();
+        stmts.push(each_score(self, maxima));
         stmts.extend([update(rows.shift, shift), update(rows.rescale, rescale)]);
+        let mut weights = Vec::new();
         for &scores in &fragments.scores {
             let [row, column] = self.element_place();
             let weight = exp(binary(BinaryOp::Sub, element(scores), aligned(rows.shift)));
-            stmts.push(Stmt::FragmentUpdate { fragment: scores, row, column, value: weight });
+            weights.push(Stmt::FragmentUpdate { fragment: scores, row, column, value: weight });
         }
+        stmts.push(each_score(self, weights));
         let total = binary(BinaryOp::Mul, element(rows.total), aligned(rows.rescale));
         stmts.push(update(rows.total, total));
-        stmts.extend(
-            fragments.scores.iter().map(|&scores| reduce(ReduceOp::Sum, scores, rows.total)),
-        );
+        let sums = fragments
+            .scores
+            .iter()
+            .map(|&scores| reduce(ReduceOp::Sum, scores, rows.total))
+            .collect();
+        stmts.push(each_score(self, sums));
         let output = fragments.output;
         let rescaled = binary(BinaryOp::Mul, element(output), aligned(rows.rescale));
         let [row, column] = self.element_place();

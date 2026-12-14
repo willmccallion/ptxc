@@ -137,6 +137,9 @@ fn flash(
     for tensor in [found.queries, found.keys, found.values] {
         schedule.apply(Primitive::CacheRead { tensor, at: key_steps })?;
     }
+    for loop_ in [key_tiles, depth_steps, element_steps] {
+        schedule.apply(Primitive::Unroll { loop_ })?;
+    }
     let stages = u32::try_from(stages).ok().and_then(StageCount::new);
     pipeline_step(schedule, (key_steps, stages), target)?;
     schedule.apply(Primitive::Tensorize { m, n, k, instruction: found.instruction })

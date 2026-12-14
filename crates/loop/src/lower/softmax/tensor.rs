@@ -4,7 +4,10 @@
 //! tiles, applies the logit's epilogue to them, updates the maximum,
 //! rescales the sum and the output, exponentiates the scores, adds their
 //! sums, packs them into the probabilities' multiplicand, and multiplies it
-//! by V into the output tiles. The output is each tile over its row's sum.
+//! by V into the output tiles. Where the innermost step over the keys is
+//! unrolled, its steps' scores are all computed before one update, as
+//! FlashAttention-2 updates once per block of keys (D136). The output is
+//! each tile over its row's sum.
 
 mod online;
 
@@ -12,15 +15,18 @@ use crate::compute::{BinaryOp, IterVarId, Scalar, TensorExpr};
 use crate::expr::{ExprId, VarId};
 use crate::lower::context::Lowerer;
 use crate::lower::guards::largest_at;
-use crate::schedule::{LoopId, LoopKind, TensorizedSoftmax};
+use crate::schedule::{LoopAnnotation, LoopId, LoopKind, TensorizedSoftmax};
 use crate::stmt::{BufferId, Condition, FragmentTile, KernelVar, Stmt, ValueExpr};
 use ptxc_core::{DType, Idx};
 use ptxc_target::MmaShape;
 
 /// The serial loops outside a tensorized softmax sum's tile, by role.
 struct Steps {
-    /// Over the keys, outermost.
+    /// Over the keys, outermost, but for `block`.
     keys: Vec<LoopId>,
+    /// The innermost step over the keys, where it is unrolled: its steps
+    /// fold into one online-softmax update.
+    block: Option<LoopId>,
     /// Over the first product's depth.
     depth: Vec<LoopId>,
     /// Over the output's elements: the output tiles a warp holds.
@@ -61,13 +67,19 @@ impl Lowerer<'_> {
         let rows = self.warp_rows(tile);
         let init = self.initial_state(&rows, &fragments, &steps);
         let visible = visible.map(|visible| self.key_visible(axis, visible));
-        let per_key = Stmt::Seq(vec![
+        let block: Vec<LoopId> = steps.block.into_iter().collect();
+        let scored = Stmt::Seq(vec![
             self.scores(tile, &fragments, &steps),
             self.logits(tile, (logit, visible), &fragments),
-            self.online_softmax(&rows, &fragments, &steps),
-            self.weighted_values(tile, &fragments, &steps),
         ]);
-        let per_key = match visible.and_then(|visible| self.seen_by_warp(tile, visible)) {
+        let weighted = self.weighted_values(tile, &fragments, &steps);
+        let per_key = Stmt::Seq(vec![
+            self.wrap_loops(&block, scored),
+            self.online_softmax(&rows, &fragments, &steps),
+            self.wrap_loops(&block, weighted),
+        ]);
+        let seen = visible.and_then(|visible| self.seen_by_warp(tile, visible, steps.block));
+        let per_key = match seen {
             Some(condition) => Stmt::If { condition, then: Box::new(per_key), otherwise: None },
             None => per_key,
         };
@@ -89,7 +101,13 @@ impl Lowerer<'_> {
             head.iter().partition(|id| key_index.contains(&VarId::new(id.index())));
         let (depth, elements) =
             rest.iter().partition(|&&id| self.tree.loops()[id].kind == LoopKind::Reduce);
-        Steps { keys, depth, elements }
+        let mut keys = keys;
+        let unrolled = |id: &LoopId| self.tree.loops()[*id].annotation == LoopAnnotation::Unrolled;
+        let block = keys.last().filter(|id| unrolled(id)).copied();
+        if block.is_some() {
+            let _block = keys.pop();
+        }
+        Steps { keys, block, depth, elements }
     }
 
     fn softmax_fragments(&mut self, tile: &TensorizedSoftmax, steps: &Steps) -> Fragments {
@@ -97,8 +115,11 @@ impl Lowerer<'_> {
         let MmaShape { m, n, k } = instruction.shape;
         let (half, float) = (instruction.multiplicands, DType::F32);
         let score_tiles = k.get() / n.get();
-        let scores = self.fragment_buffer(("scores", float), [m, n], score_tiles);
-        let scores = (0..score_tiles).map(|tile| self.constant_tile(scores, tile)).collect();
+        let blocked = steps.block.map_or(1, |id| self.tree.loops()[id].extent.get());
+        let buffer = self.fragment_buffer(("scores", float), [m, n], score_tiles * blocked);
+        let scores = (0..score_tiles)
+            .map(|tile| self.score_tile(buffer, (tile, score_tiles), steps))
+            .collect();
         Fragments {
             queries: self.fragment_array(("queries", half), [m, k], &[]),
             keys: self.fragment_array(("keys", half), [k, n], &[]),
@@ -109,10 +130,22 @@ impl Lowerer<'_> {
         }
     }
 
-    /// Tile `tile` of `buffer`.
-    fn constant_tile(&mut self, buffer: BufferId, tile: u64) -> FragmentTile {
+    /// Score tile `tile` of the `per_step` the current step of the keys
+    /// holds, in `buffer`: within a block, the tiles of its steps side by
+    /// side, the block's step first.
+    fn score_tile(
+        &mut self,
+        buffer: BufferId,
+        (tile, per_step): (u64, u64),
+        steps: &Steps,
+    ) -> FragmentTile {
         let tile = self.constant(i64::try_from(tile).unwrap_or(i64::MAX));
-        FragmentTile { buffer, tile }
+        let Some(block) = steps.block else { return FragmentTile { buffer, tile } };
+        let per_step = self.constant(i64::try_from(per_step).unwrap_or(i64::MAX));
+        let step = self.exprs.var(VarId::new(block.index()));
+        let first = self.exprs.mul(step, per_step);
+        let index = self.exprs.add(first, tile);
+        FragmentTile { buffer, tile: self.simplify(index) }
     }
 
     /// The scores of the current keys: each score tile zeroed, then for each
@@ -167,16 +200,24 @@ impl Lowerer<'_> {
         Stmt::Seq(updates)
     }
 
-    /// That the current 16 keys hold one the warp's last row sees: their
-    /// first at or before that row's limit, where `visible` limits each
-    /// row's keys and the limit grows with the row; `None` where it does
-    /// not provably grow, and every step runs.
-    fn seen_by_warp(&mut self, tile: &TensorizedSoftmax, visible: Condition) -> Option<Condition> {
+    /// That the current keys, 16 or a `block` of steps of them, hold one the
+    /// warp's last row sees: their first at or before that row's limit,
+    /// where `visible` limits each row's keys and the limit grows with the
+    /// row; `None` where it does not provably grow, and every step runs.
+    fn seen_by_warp(
+        &mut self,
+        tile: &TensorizedSoftmax,
+        visible: Condition,
+        block: Option<LoopId>,
+    ) -> Option<Condition> {
         let [m, _, k] = tile.tile.loops.map(|id| VarId::new(id.index()));
         let last_row = i64::try_from(tile.tile.instruction.shape.m.get()).ok()? - 1;
         let bound = largest_at(&mut self.exprs, visible.bound, &[(m, last_row)])?;
         let zero = self.constant(0);
-        let first_key = self.exprs.substitute(visible.index, k, zero);
+        let mut first_key = self.exprs.substitute(visible.index, k, zero);
+        if let Some(block) = block {
+            first_key = self.exprs.substitute(first_key, VarId::new(block.index()), zero);
+        }
         Some(Condition { index: self.simplify(first_key), bound: self.simplify(bound) })
     }
 
