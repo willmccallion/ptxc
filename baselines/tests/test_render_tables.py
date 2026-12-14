@@ -81,6 +81,29 @@ def test_results_from_uncommitted_code_unverified_or_with_moving_clocks_are_refu
     ]
 
 
+def test_a_baselines_series_slowed_by_the_power_cap_is_published_marked():
+    sagged = case(*gemm(256, 256, 256), 8.0, held=False, events=["sw_power_cap"])
+    theirs = document("gemm", "cublas", [sagged])
+
+    timing = tables.results(theirs).timings["gemm/f16/NN/256x256x256"]
+
+    assert tables.problems(theirs, "gemm-cublas.json") == []
+    assert tables.microseconds(timing) == "8.0\u2021"
+    assert (
+        "\u2021 The GPU's power cap pulled the SM clock below the lock during this "
+        "baseline's series, which can only slow it; the lowest clock read at the end "
+        "of one was 2610 MHz" in tables.capped_note({"cublas": tables.results(theirs)})
+    )
+
+
+def test_ptxcs_series_must_hold_its_clocks_even_under_the_power_cap():
+    sagged = case(*gemm(256, 256, 256), 8.0, held=False, events=["sw_power_cap"])
+
+    found = tables.problems(document("gemm", "ptxc", [sagged]), "gemm-ptxc.json")
+
+    assert found == ["gemm-ptxc.json: gemm/f16/NN/256x256x256's clocks moved during its series"]
+
+
 def test_loading_refuses_every_file_that_may_not_be_published(tmp_path):
     ours = document("gemm", "ptxc", [case(*gemm(256, 256, 256), 10.0)], dirty=True)
     theirs = document("gemm", "cublas", [case(*gemm(256, 256, 256), 8.0, held=False)])

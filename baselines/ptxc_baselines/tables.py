@@ -13,6 +13,16 @@ SCHEMA = 1
 #: cap, though its clocks held.
 CAPPED = "†"
 
+#: The mark of a baseline's series during which the GPU's power cap pulled
+#: the SM clock below the lock (D129).
+SAGGED = "\u2021"
+
+#: The reason `nvidia-smi` gives for the power cap holding the clocks down.
+POWER_CAP = "sw_power_cap"
+
+#: The framework whose series must hold their clocks in every case.
+PTXC = "ptxc"
+
 #: A cell with no value: an en dash.
 NONE = "\u2013"
 
@@ -23,13 +33,15 @@ class RenderError(Exception):
 
 @dataclass(frozen=True)
 class Timing:
-    """A case's time per run, in microseconds, and whether the GPU reported
-    a cap during its series."""
+    """A case's time per run, in microseconds, whether the GPU reported a
+    cap during its series, and the SM clock read at its end if the power
+    cap had pulled it below the lock."""
 
     median_us: float
     p10_us: float
     p90_us: float
     capped: bool
+    sagged_to_mhz: int | None = None
 
 
 @dataclass(frozen=True)
@@ -56,9 +68,16 @@ def problems(document: dict, name: str) -> list[str]:
     for case in document["cases"]:
         if not case["verified"]:
             found.append(f"{name}: {case['id']} was not verified")
-        if not case["clocks"]["held"]:
+        if not case["clocks"]["held"] and not may_sag(document, case):
             found.append(f"{name}: {case['id']}'s clocks moved during its series")
     return found
+
+
+def may_sag(document: dict, case: dict) -> bool:
+    """Whether `case` may be published though its clocks moved: a
+    baseline's series, its SM clock pulled down by the power cap (D129)."""
+    after = case["clocks"]["after"]
+    return document["framework"]["name"] != PTXC and POWER_CAP in after["events"]
 
 
 def results(document: dict) -> Results:
@@ -69,7 +88,10 @@ def results(document: dict) -> Results:
     for case in document["cases"]:
         before, after = case["clocks"]["before"], case["clocks"]["after"]
         capped = bool(before["events"] or after["events"])
-        timings[case["id"]] = Timing(case["median_us"], case["p10_us"], case["p90_us"], capped)
+        sagged = None if case["clocks"]["held"] else after["sm_mhz"]
+        timings[case["id"]] = Timing(
+            case["median_us"], case["p10_us"], case["p90_us"], capped, sagged
+        )
         clocks.add(before["sm_mhz"])
     return Results(
         framework=framework["name"],
@@ -113,8 +135,15 @@ def microseconds(timing: Timing | None) -> str:
     """`timing`'s median, marked if the GPU reported a cap during it."""
     if timing is None:
         return NONE
-    mark = CAPPED if timing.capped else ""
-    return f"{timing.median_us:,.1f}{mark}"
+    return f"{timing.median_us:,.1f}{mark(timing)}"
+
+
+def mark(timing: Timing) -> str:
+    """The mark of a series the GPU capped, or whose clock the cap pulled
+    down; nothing for one that ran uncapped."""
+    if timing.sagged_to_mhz is not None:
+        return SAGGED
+    return CAPPED if timing.capped else ""
 
 
 def speed(ours: Timing, theirs: Timing | None) -> float | None:
@@ -154,12 +183,22 @@ def provenance(loaded: dict[str, Results]) -> str:
 
 
 def capped_note(loaded: dict[str, Results]) -> str:
-    """A note on the marked series, if there are any."""
-    if not any(timing.capped for result in loaded.values() for timing in result.timings.values()):
-        return ""
-    return (
-        f"\n\n{CAPPED} The GPU reported a power or thermal cap during the series; its clocks held."
-    )
+    """A note on each kind of marked series there is."""
+    timings = [timing for result in loaded.values() for timing in result.timings.values()]
+    notes = ""
+    if any(timing.capped and timing.sagged_to_mhz is None for timing in timings):
+        notes += (
+            f"\n\n{CAPPED} The GPU reported a power or thermal cap during the series; "
+            "its clocks held."
+        )
+    sagged = [timing.sagged_to_mhz for timing in timings if timing.sagged_to_mhz is not None]
+    if sagged:
+        notes += (
+            f"\n\n{SAGGED} The GPU's power cap pulled the SM clock below the lock during "
+            f"this baseline's series, which can only slow it; the lowest clock read at the "
+            f"end of one was {min(sagged)} MHz."
+        )
+    return notes
 
 
 def write_full(path: Path, title: str, loaded: dict[str, Results], body: str) -> None:

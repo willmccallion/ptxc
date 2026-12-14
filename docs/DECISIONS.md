@@ -3331,3 +3331,23 @@ the old one.
   its time: at batch 8 in f16 it compiles ResNet-50 in 0.4 s and loads it
   in 6.3 s, where TensorRT builds it in 13 s at level 3 and 39 s at
   level 5.
+
+## D129. A baseline's series slowed by the power cap is published, marked ‡
+
+- **Context:** at the 2295 MHz lock, TensorRT's f32 engines draw past the
+  card's 160 W limit on BERT-base at batch 32 and GPT-2 at 512 tokens
+  batch 1 and 128 tokens batch 8. The power cap pulled the SM clock to
+  2220 to 2280 MHz during their series, in M6's run and again on a cold
+  re-run, so `render_tables.py` refused them as clocks that moved. Their
+  medians moved by under 0.5% between the runs. Every other series held,
+  ptxc's included.
+- **Options:** a lower lock for every framework and a new series; leaving
+  those cells empty; or publishing them marked.
+- **Choice:** a baseline's series whose clock moved is published when
+  `nvidia-smi` gave the power cap as a reason, its cell marked ‡ and the
+  lowest clock read at the end of such a series given beneath the table. ptxc's series must hold in
+  every case.
+- **Reason:** a lower clock can only slow the baseline, so its cell is an
+  upper bound and ptxc's ratio against it is conservative, at most by the
+  clock's dip; ptxc's own times stay at the lock. A lower lock would slow
+  every framework on every case to suit three cells.
