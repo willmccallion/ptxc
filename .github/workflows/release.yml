@@ -1,0 +1,81 @@
+name: Release
+
+# A pushed `v*` tag, or one named by hand, becomes a GitHub release: its
+# commit passes CI's checks, its tag matches the workspace version, and the
+# `ptxc` binary for Linux x86-64 is attached with its SHA-256.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing tag to release, such as v0.1.0.
+        required: true
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - name: Check the tag names the workspace version
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 --locked \
+            | jq -r '.packages[] | select(.name == "ptxc-cli") | .version')
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::tag $TAG does not match the workspace version $version"
+            exit 1
+          fi
+
+  check:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ inputs.tag || github.ref_name }}
+
+  release:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG }}
+      - id: toolchain
+        run: echo "channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+      # The release profile keeps debug info for profiling; users need none.
+      - run: cargo build --release --locked -p ptxc-cli
+        env:
+          CARGO_PROFILE_RELEASE_STRIP: debuginfo
+      - name: Package the binary
+        run: |
+          name="ptxc-$TAG-x86_64-linux"
+          mkdir "$name"
+          cp target/release/ptxc README.md LICENSE-APACHE LICENSE-MIT "$name/"
+          tar -czf "$name.tar.gz" "$name"
+          sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<NOTES
+          ptxc compiles ONNX models to PTX and runs them through the CUDA driver API.
+          Results against cuBLAS, cuDNN, PyTorch, torch.compile, ONNX Runtime and
+          TensorRT: [README](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md#results).
+
+          The binary is for Linux on x86-64 and needs an NVIDIA driver but no CUDA
+          toolkit. It emits code for Ada GPUs (sm_89) only.
+          NOTES
+          gh release create "$TAG" --verify-tag --title "ptxc $TAG" \
+            --notes-file notes.md --generate-notes \
+            "ptxc-$TAG-x86_64-linux.tar.gz" "ptxc-$TAG-x86_64-linux.tar.gz.sha256"
