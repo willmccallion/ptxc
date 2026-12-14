@@ -1,7 +1,7 @@
-compute reshape_0(%in0: f32[2, 3]) {
+compute reshape_0(%in0: f32[2, 3, 2] channels_last) {
   %i0 = spatial 3
-  %i1 = spatial 2
-  %out0: f32[3, 2] = %in0[floormod(floordiv(%i0 * 2 + %i1, 3), 2), floormod(%i0 * 2 + %i1, 3)]
+  %i1 = spatial 4
+  %out0: f32[3, 4] = %in0[floormod(floordiv(%i0 * 4 + %i1, 6), 2), floormod(floordiv(%i0 * 4 + %i1, 2), 3), floormod(%i0 * 4 + %i1, 2)]
 }
 
 compute transpose_0(%in0: i8[2, 3, 4]) {

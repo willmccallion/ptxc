@@ -3373,3 +3373,23 @@ the old one.
   torch.compile is the bar for a compiler worth using; 0.6x of TensorRT
   is a target that can be met without promising its hand-tuned kernels'
   parity.
+
+## D131. A reshape between row-major tensors shares its input's buffer
+
+- **Context:** every `Reshape` ran as a kernel copying its input: 132 of
+  GPT-2's 389 kernels at batch 8 and 512 tokens and 50 of BERT-base's,
+  8.3 ms and 0.5 ms of their time (#331). A reshape between tensors both
+  stored in row-major order moves no element.
+- **Options:** fold reshapes into their readers' index arithmetic, whose
+  floor divisions and remainders tile loads cannot stage; or share the
+  buffer, as XLA's buffer assignment shares a bitcast's with its operand.
+- **Choice:** a group that is one such reshape lowers to a view, with no
+  stages. The emitter gives its output its input's buffer, so each later
+  reader extends that buffer's lifetime in the memory plan; where the
+  output is a graph output, bound to the caller's memory, one copy fills
+  it. A reshape of a tensor stored in another order still runs.
+- **Reason:** no kernel, no bytes, and the plan needs nothing new: a
+  buffer is live from the first step that touches it to the last. GPT-2
+  at batch 8 and 512 tokens drops from 270 to 222 kernels and 46.6 to
+  45.2 ms, BERT-base at batch 8 from 268 to 218 and 10.68 to 10.16 ms,
+  each arena still at its lower bound.
