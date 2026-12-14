@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from . import (
+    bench_build,
     bench_models,
     conv_bench,
     imagenet,
@@ -92,10 +93,16 @@ def parse(argv: list[str]) -> argparse.Namespace:
     conv.add_argument("--out", default=str(paths.ROOT / "bench" / "results" / "scratch"))
     conv.add_argument("--only", help="only the problems whose names contain this")
     whole = commands.add_parser(
-        "bench-models", help="time PyTorch eager and ONNX Runtime on bench/models.json's models"
+        "bench-models",
+        help="time PyTorch eager, torch.compile, ONNX Runtime and TensorRT on bench/models.json",
     )
     whole.add_argument("--out", default=str(paths.ROOT / "bench" / "results" / "scratch"))
     whole.add_argument("--only", help="only the cases whose ids contain this")
+    build = commands.add_parser(
+        "bench-build", help="time TensorRT's engine builds of bench/models.json's cases"
+    )
+    build.add_argument("--out", default=str(paths.ROOT / "bench" / "results" / "scratch"))
+    build.add_argument("--only", help="only the cases whose ids contain this")
     tuned = commands.add_parser(
         "tune-metaschedule",
         help="tune bench/models.json's models with TVM's MetaSchedule, then time them",
@@ -248,6 +255,14 @@ def run_bench_models(args: argparse.Namespace) -> Path:
     return out
 
 
+def run_bench_build(args: argparse.Namespace) -> Path:
+    out = Path(args.out)
+    failed = bench_build.run(out, args.only)
+    if failed:
+        sys.exit(f"{len(failed)} cases TensorRT could not build:\n" + "\n".join(failed))
+    return out
+
+
 def run_tune_metaschedule(args: argparse.Namespace) -> Path:
     out = Path(args.out)
     try:
@@ -280,6 +295,7 @@ COMMANDS = {
     "fuzz-reference": run_fuzz_reference,
     "bench-conv": run_bench_conv,
     "bench-models": run_bench_models,
+    "bench-build": run_bench_build,
     "tune-metaschedule": run_tune_metaschedule,
     "render": run_render,
 }

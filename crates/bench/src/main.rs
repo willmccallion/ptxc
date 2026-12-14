@@ -13,6 +13,7 @@ use clap::{Parser, Subcommand};
 use std::process::ExitCode;
 use suites::conv::{self, ConvArgs};
 use suites::gemm::{self, GemmArgs};
+use suites::models::build::{self, BuildArgs};
 use suites::models::tune::{self, TuneArgs};
 use suites::models::{self, ModelsArgs};
 
@@ -34,6 +35,8 @@ enum Command {
     Models(ModelsArgs),
     /// Each target model's case tuned for a trial budget.
     Tune(TuneArgs),
+    /// How long each target model's case takes to compile and load.
+    Build(BuildArgs),
 }
 
 fn main() -> ExitCode {
@@ -46,6 +49,9 @@ fn main() -> ExitCode {
                 models::run(&args, &repository).map_err(|error| error.to_string())
             }
             Command::Tune(args) => tune::run(&args, &repository).map_err(|error| error.to_string()),
+            Command::Build(args) => {
+                build::run(&args, &repository).map_err(|error| error.to_string())
+            }
         });
     match outcome {
         Ok(()) => ExitCode::SUCCESS,

@@ -254,9 +254,15 @@ a model of sequences has its length in its id, as
   as `ptxc tune` does, appending to one tuning database and writing each
   case's trials and wall time to `tune-ptxc.json`, and `ptxc-bench models
   --tuning-db` times the tuned models as `ptxc-tuned` (D109).
-- **Build:** `ptxc compile` (with an existing tuning database) against
-  TensorRT's engine build (its builder API, as `trtexec` builds, D125), as
-  wall-clock time.
+- **Build:** the wall-clock time from an ONNX file to a model ready to run,
+  for every case of `bench/models.json` (D128). `ptxc-bench build` times
+  ptxc's compilation, import to PTX, and the driver's load of the PTX,
+  which compiles it to machine code, three times each, with
+  `CUDA_CACHE_DISABLE=1` so no load reads the driver's cache.
+  `ptxc-baselines bench-build` times TensorRT's builder, from parsing the
+  file to the serialized engine, at its default optimization level, 3,
+  and at level 5, the timed engines' (D125). A serialized engine already
+  holds machine code.
 
 ## Layout and commands
 
@@ -274,6 +280,8 @@ uv run --project baselines ptxc-baselines bench-conv --out bench/results/scratch
 ptxc-bench models --out bench/results/scratch/            # --only resnet50 or --only f16/b8 for a subset
 ptxc-bench tune --trials 1000 --tuning-db bench/results/scratch/tuning.jsonl --out bench/results/scratch/
 ptxc-bench models --tuning-db bench/results/scratch/tuning.jsonl --out bench/results/scratch/
+CUDA_CACHE_DISABLE=1 ptxc-bench build --out bench/results/scratch/
+uv run --project baselines ptxc-baselines bench-build --out bench/results/scratch/
 uv run --project baselines ptxc-baselines bench-models --out bench/results/scratch/
 uv run --project baselines ptxc-baselines tune-metaschedule --trials 1000 --out bench/results/scratch/
 uv run --project baselines ptxc-baselines render --results bench/results/<run>/ --readme README.md
