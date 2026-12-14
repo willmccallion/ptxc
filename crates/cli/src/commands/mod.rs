@@ -5,6 +5,7 @@ mod compile;
 mod conformance;
 mod fuzz;
 mod inspect;
+mod profile;
 mod rank;
 mod run;
 mod runner;
@@ -18,6 +19,7 @@ pub(crate) fn run(args: &Args) -> anyhow::Result<ExitCode> {
     match &args.command {
         Command::Compile(compile) => compile::run(compile),
         Command::Run(run) => run::run(run),
+        Command::Profile(profile) => profile::run(profile),
         Command::Conformance(conformance) => conformance::run(conformance),
         Command::Fuzz(fuzz) => fuzz::run(fuzz),
         Command::FuzzExport(export) => fuzz::export::run(export),
