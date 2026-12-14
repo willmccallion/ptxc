@@ -17,6 +17,7 @@ mod kernels;
 mod layouts;
 mod models;
 mod products;
+mod profile;
 mod programs;
 mod split_products;
 mod tensor_products;

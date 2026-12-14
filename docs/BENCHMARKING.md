@@ -271,6 +271,13 @@ uv run --project baselines ptxc-baselines tune-metaschedule --trials 1000 --out 
 uv run --project baselines ptxc-baselines render --results bench/results/<run>/ --readme README.md
 ```
 
+`ptxc profile <model> --dim batch=8` shows where a model's time goes: each
+step of an eager run timed between CUDA events over repeated runs, the
+slowest kernels listed by median with their launch shapes and their names,
+which name the ops each was fused from. Events between launches add their
+gaps to the step after, so the total runs above the graphed time; it is for
+finding the kernels to work on, not for published numbers.
+
 ## Results schema
 
 One file per suite and framework:

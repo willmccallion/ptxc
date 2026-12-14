@@ -5,8 +5,8 @@ use crate::arena::Memory;
 use crate::error::RuntimeError;
 use crate::io::{download, input_buffers, output_buffers, stage, upload};
 use crate::load::LoadedProgram;
-use ptxc_core::HostTensor;
-use ptxc_cuda::{BlockDim, DeviceBuffer, GraphExec, GridDim, Stream};
+use ptxc_core::{HostTensor, Microseconds};
+use ptxc_cuda::{BlockDim, DeviceBuffer, Event, GraphExec, GridDim, Stream};
 use ptxc_program::Step;
 use ptxc_target::{BlockCount, ThreadsPerBlock};
 
@@ -44,6 +44,35 @@ impl Bound<'_> {
     /// as the steps `enqueue` queued there, in the program's declared order.
     pub fn outputs(&self, stream: &Stream) -> Result<Vec<HostTensor>, RuntimeError> {
         download(stream, &self.executor.loaded.program, &self.outputs)
+    }
+
+    /// Each step's time over `runs` runs on `stream`, in the program's step
+    /// order, one sample a run: the time between events recorded before
+    /// and after it, as Nsight Systems attributes a stream's time to its
+    /// kernels. The gaps between launches count toward the step after.
+    pub fn profile(
+        &self,
+        stream: &Stream,
+        runs: usize,
+    ) -> Result<Vec<Vec<Microseconds>>, RuntimeError> {
+        let loaded = &self.executor.loaded;
+        let memory = memory(loaded, &self.inputs, &self.outputs);
+        let steps = loaded.program.steps();
+        let marks: Vec<Event> =
+            (0..=steps.len()).map(|_| loaded.context.event()).collect::<Result<_, _>>()?;
+        let mut times = vec![Vec::with_capacity(runs); steps.len()];
+        for _ in 0..runs {
+            marks[0].record(stream)?;
+            for (step, mark) in steps.iter().zip(&marks[1..]) {
+                queue_step(loaded, stream, &memory, step)?;
+                mark.record(stream)?;
+            }
+            marks[steps.len()].synchronize()?;
+            for (samples, pair) in times.iter_mut().zip(marks.windows(2)) {
+                samples.push(pair[1].elapsed_since(&pair[0])?);
+            }
+        }
+        Ok(times)
     }
 }
 

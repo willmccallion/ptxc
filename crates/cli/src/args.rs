@@ -21,6 +21,8 @@ pub(crate) enum Command {
     Compile(CompileArgs),
     /// Run an ONNX model or program file on the GPU.
     Run(RunArgs),
+    /// Time each kernel of a model on the GPU, ranked by where the time goes
+    Profile(ProfileArgs),
     /// Run the ONNX backend node tests and write report.json and report.md.
     Conformance(ConformanceArgs),
     /// Run random graphs on every executor and shrink any mismatch.
@@ -183,6 +185,27 @@ pub(crate) struct RunArgs {
     /// How the program runs.
     #[arg(long, value_enum, default_value_t = ExecutorKind::Eager)]
     pub(crate) executor: ExecutorKind,
+}
+
+/// `ptxc profile`'s arguments.
+#[derive(Debug, clap::Args)]
+pub(crate) struct ProfileArgs {
+    /// A program file, or an ONNX model to compile first.
+    pub(crate) model: PathBuf,
+    /// The inputs in order, each a serialised ONNX `TensorProto`; zeros of
+    /// each input's type and shape if none are given, as kernels take as
+    /// long on any values.
+    #[arg(long = "input", value_name = "FILE.pb")]
+    pub(crate) inputs: Vec<PathBuf>,
+    /// A size for a symbolic dimension, when compiling a model.
+    #[arg(long = "dim", value_name = "NAME=SIZE", value_parser = parse_dim)]
+    pub(crate) dims: Vec<(String, Dim)>,
+    /// The runs each kernel's median time is taken over, after one to warm up.
+    #[arg(long, default_value_t = 20)]
+    pub(crate) runs: usize,
+    /// The slowest kernels to list.
+    #[arg(long, default_value_t = 25)]
+    pub(crate) top: usize,
 }
 
 /// How `ptxc run` runs a program.

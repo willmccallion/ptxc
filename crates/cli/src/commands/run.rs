@@ -4,7 +4,7 @@ use crate::args::{ExecutorKind, RunArgs};
 use crate::commands::compile::{compile_model, describe, extents};
 use crate::ui;
 use anyhow::Context;
-use ptxc_core::HostTensor;
+use ptxc_core::{Dim, HostTensor};
 use ptxc_cuda::{DeviceOrdinal, Driver};
 use ptxc_program::{FormatError, Program};
 use ptxc_runtime::{Executor, load};
@@ -16,7 +16,7 @@ use std::process::ExitCode;
 pub(crate) fn run(args: &RunArgs) -> anyhow::Result<ExitCode> {
     ui::section("Run");
     ui::header("Model", &args.model.display().to_string());
-    let program = program(&args.model, args)?;
+    let program = program(&args.model, &args.dims)?;
     describe(&program)?;
     let inputs =
         args.inputs.iter().map(|path| read_tensor(path)).collect::<anyhow::Result<Vec<_>>>()?;
@@ -36,17 +36,19 @@ pub(crate) fn run(args: &RunArgs) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// The program in `path`: a program file as it is, an ONNX model compiled.
-fn program(path: &Path, args: &RunArgs) -> anyhow::Result<Program> {
+/// The program in `path`: a program file as it is, an ONNX model compiled
+/// with `dims` bound.
+pub(crate) fn program(path: &Path, dims: &[(String, Dim)]) -> anyhow::Result<Program> {
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     match ptxc_program::load(&bytes) {
         Ok(program) => Ok(program),
-        Err(FormatError::Magic) => compile_model(path, &args.dims),
+        Err(FormatError::Magic) => compile_model(path, dims),
         Err(error) => Err(error).with_context(|| format!("loading {}", path.display())),
     }
 }
 
-fn read_tensor(path: &Path) -> anyhow::Result<HostTensor> {
+/// The tensor serialised in `path` as an ONNX `TensorProto`.
+pub(crate) fn read_tensor(path: &Path) -> anyhow::Result<HostTensor> {
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     ptxc_onnx::tensor_from_bytes(&bytes).with_context(|| format!("decoding {}", path.display()))
 }
