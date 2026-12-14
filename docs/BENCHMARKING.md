@@ -45,7 +45,7 @@ upgrade shows up in the data.
   - from inputs already on the device to outputs on the device;
   - one stream, with CUDA graphs where the framework supports them (ptxc
     `Executor<Graphed>`, torch.compile `mode="max-autotune"`, ORT with CUDA
-    graphs enabled, TensorRT enqueue);
+    graphs enabled, TensorRT's enqueue captured in a CUDA graph);
   - with host-to-device and device-to-host copies reported separately.
 - **Fairness.**
   - The same ONNX file feeds ptxc, ORT and TensorRT. PyTorch runs the module
@@ -195,7 +195,7 @@ Reported: latency (median, p10, p90) and throughput (samples per second).
 `bench/models.json` lists the cases both harnesses run: each model in
 f32 and f16 at the batch sizes and sequence lengths above (D91). A case of
 a model of sequences has its length in its id, as
-`models/gpt2/f16/b8/s512`. torch.compile and TensorRT join them in M6.
+`models/gpt2/f16/b8/s512`. torch.compile joins them in M6.
 
 - **ptxc:** each model is compiled for the case's batch, captured by
   `Executor<Graphed>`, and its replays timed on the executor's stream.
@@ -212,6 +212,10 @@ a model of sequences has its length in its id, as
   graphs and its default graph optimisations, but TF32 off, which it would
   otherwise turn on for f32; its inputs and outputs bound on the device. It queues on PyTorch's stream without waiting, so the same
   CUDA events time every baseline.
+- **TensorRT:** the same file, built by TensorRT 11.5's builder for the
+  case's shapes alone, strongly typed, TF32 off, at optimization level 5;
+  its enqueue captured in a CUDA graph and replayed on PyTorch's stream
+  (D125).
 - **Inputs:** float inputs a fixed pattern of values in [-1, 1); integer
   inputs as `bench/models.json` describes each: token ids 7919 apart,
   wrapping around the model's vocabulary, BERT's attention mask all ones
@@ -222,7 +226,8 @@ a model of sequences has its length in its id, as
   masked leaves each softmax to its implementation's handling of a row of
   large negatives.
 - **Checks:** ptxc's graphed outputs must equal its eager executor's, bit for
-  bit; ONNX Runtime's must be within the type's tolerance of PyTorch's.
+  bit; each baseline's must be within the type's tolerance of PyTorch's,
+  or it is not timed, and the run fails naming it.
 
 ### Tuning time and build time (M5, M6)
 
@@ -237,7 +242,8 @@ a model of sequences has its length in its id, as
   case's trials and wall time to `tune-ptxc.json`, and `ptxc-bench models
   --tuning-db` times the tuned models as `ptxc-tuned` (D109).
 - **Build:** `ptxc compile` (with an existing tuning database) against
-  TensorRT's engine build (`trtexec`), as wall-clock time.
+  TensorRT's engine build (its builder API, as `trtexec` builds, D125), as
+  wall-clock time.
 
 ## Layout and commands
 

@@ -1,10 +1,11 @@
 """`ptxc-baselines bench-models`: the whole-model suite of `bench/models.json`
 on PyTorch eager, running the module each model was exported from, and on
-ONNX Runtime's CUDA execution provider, running the exported file with CUDA
-graphs (BENCHMARKING.md). Both are timed as `ptxc-bench models` times ptxc:
-from inputs already on the device to outputs on the device, queued on one
-stream between CUDA events. Each case is checked before it is timed: ONNX
-Runtime's outputs against PyTorch's, within the tolerance of their type."""
+ONNX Runtime's CUDA execution provider and TensorRT, running the exported
+file, each from a CUDA graph (BENCHMARKING.md). All are timed as
+`ptxc-bench models` times ptxc: from inputs already on the device to
+outputs on the device, queued on one stream between CUDA events. A
+baseline is checked before it is timed: its outputs against PyTorch's,
+within the tolerance of their type."""
 
 import json
 import math
@@ -14,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import gpu, models, paths, results, timing
+from . import gpu, models, paths, results, tensorrt_engines, timing
 
 DEFINITION = paths.ROOT / "bench" / "models.json"
 
@@ -208,26 +209,55 @@ def configure_for_timing() -> None:
     torch.backends.cudnn.benchmark = True
 
 
-def run_case(case: ModelCase) -> tuple[dict, dict] | str:
-    """The case timed on PyTorch eager and on ONNX Runtime; or how ONNX
-    Runtime's outputs differ from PyTorch's."""
+def tensorrt_run(case: ModelCase, spec: models.Export, arrays: list[np.ndarray]):
+    """TensorRT's launch of the case's exported file on the device, from a
+    CUDA graph on PyTorch's current stream, and its outputs; or why
+    TensorRT would not build it."""
+    path = paths.model_path(models.dtype_suffixed(case.model, case.dtype))
+    inputs = dict(zip(spec.input_names, arrays, strict=True))
+    try:
+        return tensorrt_engines.engine_run(path, inputs, spec.output_names)
+    except tensorrt_engines.BuildError as error:
+        return str(error)
+
+
+def mismatch(actual: list[np.ndarray], expected: list[np.ndarray], case: ModelCase) -> str | None:
+    """How the first output of `actual` outside the case's tolerance of
+    `expected` differs from it, if one is."""
+    for index, (ours, theirs) in enumerate(zip(actual, expected, strict=True)):
+        if not within_tolerance(ours, theirs, case):
+            gap = float(np.abs(ours - theirs).max())
+            return f"output {index} is {gap} from PyTorch's"
+    return None
+
+
+def run_case(case: ModelCase) -> tuple[dict[str, dict], list[str]]:
+    """The case timed on PyTorch eager and on each baseline whose outputs
+    are within the case's tolerance of PyTorch's, each framework's results
+    entry by its name; and why each other baseline was not timed."""
     configure_for_timing()
     spec = models.in_dtype(models.MODELS[case.model](), case.dtype)
     arrays = case_inputs(case, spec)
     torch_launch, expected = torch_run(case, spec, arrays)
-    ran = ort_run(case, arrays, [output.shape for output in expected])
-    if isinstance(ran, str):
-        return ran
-    ort_launch, actual = ran
-    for index, (ours, theirs) in enumerate(zip(actual, expected, strict=True)):
-        if not within_tolerance(ours, theirs, case):
-            gap = float(np.abs(ours - theirs).max())
-            return f"ONNX Runtime's output {index} is {gap} from PyTorch's"
-    return timed(case, torch_launch), timed(case, ort_launch)
+    entries = {"pytorch": timed(case, torch_launch)}
+    shapes = [output.shape for output in expected]
+    baselines = {
+        "ort": ("ONNX Runtime", lambda: ort_run(case, arrays, shapes)),
+        "tensorrt": ("TensorRT", lambda: tensorrt_run(case, spec, arrays)),
+    }
+    problems = []
+    for name, (label, run_baseline) in baselines.items():
+        ran = run_baseline()
+        problem = ran if isinstance(ran, str) else mismatch(ran[1], expected, case)
+        if problem is not None:
+            problems.append(f"{label}: {problem}")
+            continue
+        entries[name] = timed(case, ran[0])
+    return entries, problems
 
 
 def run(out: Path, only: str | None) -> list[str]:
-    """Times every selected case on both frameworks and writes each one's
+    """Times every selected case on each framework and writes each one's
     results under `out`; the checks that failed."""
     gpu.ensure_idle()
     import onnxruntime as ort
@@ -236,18 +266,20 @@ def run(out: Path, only: str | None) -> list[str]:
     ort.set_default_logger_severity(ERRORS_ONLY)
 
     selected = [case for case in cases() if only is None or only in case.id]
-    found: dict[str, list[dict]] = {"pytorch": [], "ort": []}
+    found: dict[str, list[dict]] = {}
     failed = []
     for index, case in enumerate(selected):
         print(f"[{index + 1}/{len(selected)}] {case.id}", flush=True)
-        ran = run_case(case)
-        if isinstance(ran, str):
-            failed.append(f"{case.id}: {ran}")
-            continue
-        found["pytorch"].append(ran[0])
-        found["ort"].append(ran[1])
+        entries, problems = run_case(case)
+        failed += [f"{case.id}: {problem}" for problem in problems]
+        for name, entry in entries.items():
+            found.setdefault(name, []).append(entry)
     environment = gpu.identity()
-    versions = {"pytorch": torch.__version__, "ort": f"{ort.__version__} cuda"}
+    versions = {
+        "pytorch": torch.__version__,
+        "ort": f"{ort.__version__} cuda",
+        "tensorrt": tensorrt_engines.trt.__version__,
+    }
     for name, entries in found.items():
         framework = results.framework(name, versions[name], paths.ROOT)
         results.write(out / f"models-{name}.json", "models", framework, environment, entries)

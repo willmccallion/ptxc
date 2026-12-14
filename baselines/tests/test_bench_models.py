@@ -78,6 +78,16 @@ def test_outputs_are_within_the_type_s_tolerance_widened_for_the_longest_reducti
     assert not bench_models.within_tolerance(far, expected, case)
 
 
+def test_a_baseline_s_mismatch_names_its_first_output_outside_the_tolerance():
+    case = bench_models.ModelCase("bert-base", "f16", 1, 128)
+    expected = [np.array([10.0, -2.0]), np.array([1.0])]
+
+    assert bench_models.mismatch(expected, expected, case) is None
+    assert bench_models.mismatch([expected[0], np.array([3.0])], expected, case) == (
+        "output 1 is 2.0 from PyTorch's"
+    )
+
+
 def test_onnx_runtime_replays_cuda_graphs_on_pytorch_s_stream_without_tf32():
     options = bench_models.ort_provider(123456)
 
