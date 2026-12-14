@@ -290,6 +290,10 @@ cargo xtask check-deps        # crate dependency rules
 Target hardware: NVIDIA RTX 4060 Ti (Ada, sm_89). Architectures are
 described as data in `ptxc-target`.
 
+Pushing a tag `v<version>` that matches the workspace version releases it:
+`.github/workflows/release.yml` runs CI's checks on the tagged commit and
+attaches the `ptxc` binary for Linux x86-64.
+
 ## Licence
 
 MIT or Apache-2.0, at your option.
