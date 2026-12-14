@@ -3236,3 +3236,32 @@ the old one.
   0.078 and 0.327 (from 0.067 and 0.269). ORT's run of the same files
   strays 0.175 and 0.842, and 0.079 and 0.340, so D121's check still
   holds. ptxc compiles ResNet-50 int8 to 58 kernels.
+
+## D125. TensorRT runs from its Python wheel, strongly typed, at optimization level 5
+
+- **Context:** M6 compares ptxc with TensorRT on the same ONNX files, in
+  time per run and in build time (#68, #69). TensorRT 11.5 is unfree
+  software with no nixpkgs package that downloads without a login, and its
+  `trtexec` ships only in NVIDIA's archives, not in its Python wheels.
+- **Choice:**
+  - `tensorrt-cu13` 11.5.0.63 is a dependency of `baselines/`, locked by
+    uv as ONNX Runtime and PyTorch are; engines are built through its
+    builder API, which `trtexec` drives.
+  - Networks are strongly typed: every tensor keeps the ONNX file's type,
+    and a QDQ model's quantization is explicit. TensorRT 11 has no flags
+    that lower precision. TF32 is off.
+  - Each case's engine is built for its shapes alone, min, opt and max
+    equal, as ptxc compiles a model for one batch size and sequence
+    length.
+  - The builder runs at optimization level 5, its most thorough. Against
+    the default level 3, at batch 8 in f16, it builds 3 to 5 times slower
+    (ResNet-50 in 40 s, GPT-2 at 512 tokens in 90 s) and runs BERT-base
+    4% faster, ResNet-50 and GPT-2 no faster.
+  - The engine's `execute_async_v3` is captured in a CUDA graph after a
+    first enqueue, as its documentation allows, and the graph replayed on
+    PyTorch's stream, so TensorRT is timed as ptxc's and ONNX Runtime's
+    graphs are.
+- **Reason:** BENCHMARKING.md gives each baseline its best documented
+  configuration and times every framework the same way. A build is timed
+  from parsing the file to the serialized engine, as `trtexec` reports
+  it.
