@@ -20,6 +20,18 @@ SAGGED = "\u2021"
 #: The reason `nvidia-smi` gives for the power cap holding the clocks down.
 POWER_CAP = "sw_power_cap"
 
+#: The reasons that are a power or thermal cap; the others, such as
+#: `gpu_idle` between launches, are not.
+CAPS = frozenset(
+    {
+        POWER_CAP,
+        "hw_slowdown",
+        "sw_thermal_slowdown",
+        "hw_thermal_slowdown",
+        "hw_power_brake_slowdown",
+    }
+)
+
 #: The framework whose series must hold their clocks in every case.
 PTXC = "ptxc"
 
@@ -87,7 +99,7 @@ def results(document: dict) -> Results:
     clocks = set()
     for case in document["cases"]:
         before, after = case["clocks"]["before"], case["clocks"]["after"]
-        capped = bool(before["events"] or after["events"])
+        capped = not CAPS.isdisjoint(before["events"] + after["events"])
         sagged = None if case["clocks"]["held"] else after["sm_mhz"]
         timings[case["id"]] = Timing(
             case["median_us"], case["p10_us"], case["p90_us"], capped, sagged

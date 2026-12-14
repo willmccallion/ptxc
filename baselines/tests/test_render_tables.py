@@ -96,6 +96,14 @@ def test_a_baselines_series_slowed_by_the_power_cap_is_published_marked():
     )
 
 
+def test_a_series_the_gpu_only_called_idle_is_not_marked_capped():
+    idle = case(*gemm(256, 256, 256), 8.0, events=["gpu_idle"])
+
+    timing = tables.results(document("gemm", "cublas", [idle])).timings[idle["id"]]
+
+    assert tables.microseconds(timing) == "8.0"
+
+
 def test_ptxcs_series_must_hold_its_clocks_even_under_the_power_cap():
     sagged = case(*gemm(256, 256, 256), 8.0, held=False, events=["sw_power_cap"])
 
