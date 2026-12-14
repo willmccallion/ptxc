@@ -3478,3 +3478,23 @@ the old one.
   10.73 to 8.76 in int8 and 9.65 to 8.45 in FP8, ResNet-50 from 4.88 to
   4.64 in f16 and 5.43 to 4.94 in int8, GPT-2 at 512 tokens from 43.1 to
   40.8; GPT-2's logits, 50257 wide, keep the large tile.
+
+## D136. FlashAttention-2's steps of keys share one softmax update, in registers
+
+- **Context:** the tensorized softmax sum (D115) ran its online softmax
+  every 16 keys, rescaling every output tile each time, and the rule left
+  its steps over the depth and the output's elements as loops, so a warp's
+  output tiles, indexed by a loop variable, lived in local memory: each
+  `P · V` product read and wrote them there. Attention ran at about 5
+  TFLOPS, 7.8 ms of GPT-2 at batch 8 and 512 tokens (#334).
+- **Choice:** where the innermost step over the keys is unrolled, lowering
+  computes every one of its steps' score tiles first, then folds them all
+  into one update of the rows' maximum and sum and one rescale of the
+  output, as FlashAttention-2 updates once per block of keys; a warp skips
+  a block only where all of it lies past its rows, and masks each hidden
+  key within one. The rule unrolls that step, the depth's and the
+  elements', so every fragment index is a constant and every fragment a
+  register (D62). A schedule without the unrolled step lowers as before.
+- **Reason:** in f16 at batch 8 attention drops from 7.79 to 4.74 ms on
+  GPT-2 at 512 tokens and from 1.21 to 0.71 ms on BERT-base, the models
+  to 37.8 and 7.32 ms.

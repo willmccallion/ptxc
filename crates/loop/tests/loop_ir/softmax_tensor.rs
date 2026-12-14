@@ -176,3 +176,64 @@ fn a_warp_skips_the_keys_past_its_rows_after(past: u64) {
         |kernel: &ptxc_loop::LoweredKernel| ptxc_loop::print_kernel(kernel).matches("if ").count();
     assert_eq!(branches(&kernel), branches(&unlimited) + 1, "the skip of hidden keys");
 }
+
+/// The flash nest with its steps of 16 keys split into blocks of `steps`,
+/// Q, K and V staged at each block and its steps unrolled, so they share
+/// one online-softmax update (D136).
+fn blocked(compute: &Arc<ComputeDef>, steps: u64) -> Schedule<Open> {
+    let (mut schedule, nest) = flash_nest(compute);
+    let factor = ptxc_loop::SplitFactor::new(steps).unwrap();
+    let parts = schedule.split(nest.key_steps, vec![factor]).unwrap();
+    let [blocks, block] = [parts[0], parts[1]];
+    let order = vec![
+        nest.warps,
+        blocks,
+        block,
+        nest.depth_steps,
+        nest.element_steps,
+        nest.rows,
+        nest.elements,
+        nest.keys,
+        nest.depth,
+    ];
+    schedule.apply(Primitive::Reorder { order }).unwrap();
+    schedule.apply(Primitive::Bind { loop_: nest.warps, axis: ThreadAxis::ThreadY }).unwrap();
+    for tensor in 0..3 {
+        let tensor = TensorParamId::new(tensor);
+        schedule.apply(Primitive::CacheRead { tensor, at: blocks }).unwrap();
+    }
+    for loop_ in [block, nest.depth_steps, nest.element_steps] {
+        schedule.apply(Primitive::Unroll { loop_ }).unwrap();
+    }
+    schedule.apply(tensorize(&nest)).unwrap();
+    schedule
+}
+
+#[test]
+fn an_unrolled_step_of_keys_updates_the_softmax_once_for_all_its_keys() {
+    let extents = Attention { keys: 64, ..EXTENTS };
+    let compute = typed_attention(extents, false, DType::F16);
+    let inputs = AttentionInputs::new(extents, None);
+
+    let kernel = lower(blocked(&compute, 2));
+    let outputs = run(&kernel, &inputs.typed_tensors(extents, DType::F16)).unwrap();
+
+    assert_close(&halves(&outputs[0]), &expected(&inputs, extents));
+    // Two steps' two 16 by 8 score tiles each.
+    let text = ptxc_loop::print_kernel(&kernel);
+    assert!(text.contains("alloc %scores: f32[512] fragment<16x8>"), "{text}");
+}
+
+#[test]
+fn a_block_of_keys_across_the_diagonal_masks_each_hidden_key() {
+    let extents = Attention { keys: 64, ..EXTENTS };
+    let compute = keyed_attention(extents, (false, Keys::UpToRow { past: 8 }), DType::F16);
+    let inputs = AttentionInputs::new(extents, None);
+    let hidden = (0..extents.rows).flat_map(|row| (0..extents.keys).map(move |key| key > row + 8));
+    let reference = AttentionInputs { hidden: Some(hidden.collect()), ..inputs.clone() };
+
+    let kernel = lower(blocked(&compute, 2));
+    let outputs = run(&kernel, &inputs.typed_tensors(extents, DType::F16)).unwrap();
+
+    assert_close(&halves(&outputs[0]), &expected(&reference, extents));
+}
