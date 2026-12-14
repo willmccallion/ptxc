@@ -3201,3 +3201,38 @@ the old one.
   computes the same from its own logits as each part runs. PyTorch scores
   the split at 29.951 in f32 and 29.960 in f16; `ptxc check-model gpt2`
   scores 29.951 (0.000% off) and 29.961 (+0.006%), in about two minutes.
+
+## D124. int8 models are quantized as TensorRT's explicit quantization reads them
+
+- **Supersedes:** D120's int8 settings: ORT's default set of ops, asymmetric
+  activations and int32 biases.
+- **Context:** M6 times ptxc and TensorRT on the same QDQ files (#68), and
+  TensorRT 11.5 cannot build D120's int8 models:
+  - it refuses a `DequantizeLinear` of int32, which is how ORT's quantizer
+    stores biases;
+  - its int8 is symmetric, and min-max calibration gave activations zero
+    points such as -128 and -63;
+  - it folds quantized constants only into products, so BERT's attention
+    scale, quantized as an input of `Mul`, stops the build;
+  - it has no int8 kernel for ResNet-50's three-channel stem fused with its
+    ReLU and max pool, at any batch size.
+- **Options:** a separate file for TensorRT, which breaks BENCHMARKING.md's
+  rule that both compilers read the same QDQ model; NVIDIA's Model
+  Optimizer, another quantizer with its own calibration; or ORT's
+  quantizer configured as TensorRT needs.
+- **Choice:** `quantize --dtype int8` keeps ORT's quantizer, weights per
+  output channel and min-max calibration on D120's data, and adds:
+  - `ActivationSymmetric`, so every zero point is 0;
+  - `QuantizeBias` off, so biases stay f32;
+  - only `Conv`, `MatMul` and `Gemm` inputs quantized, the products FP8's
+    recipe (D122) quantizes;
+  - convolutions of a graph input, ResNet-50's stem, left in float.
+  ptxc folds a convolution's constant float bias into `QConv`, rounding it
+  onto the integer sum's grid as TensorRT does (#312).
+- **Reason:** both compilers read one file, made by the quantizer D120
+  chose. Symmetric activations waste the sign of ReLU outputs, so the
+  models stray further from f32: ResNet-50's logits by 0.172 and 0.815
+  (median and p99, from 0.101 and 0.475), BERT-base's hidden states by
+  0.078 and 0.327 (from 0.067 and 0.269). ORT's run of the same files
+  strays 0.175 and 0.842, and 0.079 and 0.340, so D121's check still
+  holds. ptxc compiles ResNet-50 int8 to 58 kernels.

@@ -42,6 +42,65 @@ def test_int8_quantizes_the_product_to_qdq(tmp_path):
     assert not list(out.parent.glob("*prepared*"))
 
 
+def conv_model(path: Path) -> None:
+    """Two 1 by 1 convolutions with biases, the first of the input `x`,
+    with a ReLU between them."""
+    rng = np.random.default_rng(0)
+    initializers = [
+        numpy_helper.from_array(rng.standard_normal(shape, dtype=np.float32), name)
+        for name, shape in [("w1", (4, 3, 1, 1)), ("b1", (4,)), ("w2", (2, 4, 1, 1)), ("b2", (2,))]
+    ]
+    nodes = [
+        helper.make_node("Conv", ["x", "w1", "b1"], ["c1"], name="stem"),
+        helper.make_node("Relu", ["c1"], ["r1"], name="relu"),
+        helper.make_node("Conv", ["r1", "w2", "b2"], ["y"], name="body"),
+    ]
+    graph = helper.make_graph(
+        nodes,
+        "convs",
+        [helper.make_tensor_value_info("x", TensorProto.FLOAT, ["batch", 3, 4, 4])],
+        [helper.make_tensor_value_info("y", TensorProto.FLOAT, ["batch", 2, 4, 4])],
+        initializers,
+    )
+    onnx.save(helper.make_model(graph, opset_imports=[helper.make_opsetid("", 21)]), path)
+
+
+def conv_batches() -> list[list[np.ndarray]]:
+    rng = np.random.default_rng(0)
+    return [[rng.standard_normal((2, 3, 4, 4), dtype=np.float32)] for _ in range(3)]
+
+
+def quantized_conv_model(tmp_path: Path) -> onnx.GraphProto:
+    source, out = tmp_path / "model.onnx", tmp_path / "int8" / "model.onnx"
+    conv_model(source)
+    quantize.quantize_int8(source, out, conv_batches())
+    return onnx.load(str(out)).graph
+
+
+def test_int8_zero_points_are_all_zero_as_tensorrt_requires(tmp_path):
+    graph = quantized_conv_model(tmp_path)
+
+    initializers = {tensor.name: tensor for tensor in graph.initializer}
+    zero_points = [
+        numpy_helper.to_array(initializers[node.input[2]])
+        for node in graph.node
+        if node.op_type in ("QuantizeLinear", "DequantizeLinear")
+    ]
+    assert zero_points
+    assert all(not point.any() for point in zero_points)
+
+
+def test_int8_keeps_biases_in_float_and_the_inputs_convolution_unquantized(tmp_path):
+    graph = quantized_conv_model(tmp_path)
+
+    convs = {node.name: node for node in graph.node if node.op_type == "Conv"}
+    assert convs["stem"].input == ["x", "w1", "b1"]
+    assert [convs["body"].input[2]] == ["b2"]
+    dequantized = {node.output[0] for node in graph.node if node.op_type == "DequantizeLinear"}
+    assert set(convs["body"].input[:2]) <= dequantized
+    assert all(tensor.data_type != TensorProto.INT32 for tensor in graph.initializer)
+
+
 def test_fp8_quantizes_the_product_to_qdq(tmp_path):
     source, out = tmp_path / "model.onnx", tmp_path / "fp8" / "model.onnx"
     product_model(source)

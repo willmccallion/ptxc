@@ -1,7 +1,8 @@
 """QDQ models of the target models: the same files ptxc and TensorRT's
 explicit quantization read (BENCHMARKING.md). int8 comes from ONNX
-Runtime's static quantizer, FP8 from `fp8`'s max-scaled recipe (D122);
-both calibrate their activations on data the accuracy checks never read."""
+Runtime's static quantizer configured as TensorRT needs (D124), FP8 from
+`fp8`'s max-scaled recipe (D122); both quantize only products and
+calibrate their activations on data the accuracy checks never read."""
 
 from collections.abc import Iterator
 from pathlib import Path
@@ -32,6 +33,12 @@ CALIBRATION_SEED = 1
 CALIBRATION_BATCH = 8
 SEQUENCE = 128
 
+
+#: What TensorRT's explicit quantization needs of ORT's quantizer: zero
+#: points of 0, as its int8 is symmetric, and float biases, as it refuses a
+#: `DequantizeLinear` of int32 and rounds a float bias onto its products'
+#: grid itself.
+TENSORRT_OPTIONS = {"ActivationSymmetric": True, "QuantizeBias": False}
 
 #: The quantized types, by the name a quantized model is suffixed with.
 KINDS = ("int8", "fp8")
@@ -113,9 +120,9 @@ def prepare(source: Path, out: Path) -> Path:
 
 def quantize_int8(source: Path, out: Path, batches: list[list[np.ndarray]]) -> None:
     """Quantizes the ONNX file `source` to `out` in int8 with ONNX Runtime's
-    static quantizer (D120): ORT's default set of ops, weights per output
-    channel, activations calibrated by their minima and maxima on
-    `batches`."""
+    static quantizer (D124): the products' inputs, but for convolutions of
+    a graph input, weights per output channel, activations symmetric and
+    calibrated by their absolute maxima on `batches`, biases in float."""
     out.parent.mkdir(parents=True, exist_ok=True)
     prepared = prepare(source, out)
     try:
@@ -127,10 +134,24 @@ def quantize_int8(source: Path, out: Path, batches: list[list[np.ndarray]]) -> N
             activation_type=QuantType.QInt8,
             weight_type=QuantType.QInt8,
             per_channel=True,
+            op_types_to_quantize=list(fp8.PRODUCTS),
+            nodes_to_exclude=input_convolutions(prepared),
             calibrate_method=CalibrationMethod.MinMax,
+            extra_options=TENSORRT_OPTIONS,
         )
     finally:
         prepared.unlink(missing_ok=True)
+
+
+def input_convolutions(model: Path) -> list[str]:
+    """The convolutions of a graph input of the ONNX file `model`, such as
+    ResNet-50's stem, which stay in float: TensorRT 11 has no int8 kernel
+    for a stem of three channels fused with its ReLU and max pool."""
+    graph = onnx.load(str(model)).graph
+    graph_inputs = {graph_input.name for graph_input in graph.input}
+    return [
+        node.name for node in graph.node if node.op_type == "Conv" and node.input[0] in graph_inputs
+    ]
 
 
 def calibration_reader(model: Path, batches: list[list[np.ndarray]]) -> CalibrationDataReader:

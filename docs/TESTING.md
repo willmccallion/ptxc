@@ -229,9 +229,9 @@ cargo test --release -p ptxc-runtime --features gpu --test gpu -- --ignored mode
 ```
 
 The int8 QDQ models are quantized from the f32 exports with ONNX
-Runtime's quantizer (D120), the FP8 ones with NVIDIA's max-scaled recipe
-(D122), both calibrated on ImageNetV2 images and random sequences no
-check reads. For `--dtype fp8`, swap `int8` for `fp8` throughout:
+Runtime's quantizer, configured as TensorRT needs (D124), the FP8 ones
+with NVIDIA's max-scaled recipe (D122), both calibrated on ImageNetV2
+images and random sequences no check reads. For `--dtype fp8`, swap `int8` for `fp8` throughout:
 
 ```
 uv run --project baselines ptxc-baselines quantize --model resnet50 --dtype int8   # data/models/resnet50-int8/
