@@ -24,8 +24,9 @@ fn wide(stage: &mut StageBuilder<'_>, value: ValueId, index: Vec<ExprId>) -> Ten
 }
 
 /// The index of `point` in a tensor of `layout` with `size` elements per
-/// head: 4-D `(batch, head, position, element)`, or packed 3-D
-/// `(batch, position, head * size + element)`.
+/// head: 4-D `(batch, head, position, element)`, sequence-major
+/// `(batch, position, head, element)`, or packed 3-D `(batch, position,
+/// head * size + element)`.
 pub(super) fn laid_out(
     cx: &NodeContext<'_>,
     stage: &mut StageBuilder<'_>,
@@ -35,6 +36,7 @@ pub(super) fn laid_out(
 ) -> Result<Vec<ExprId>, LowerError> {
     Ok(match layout {
         AttentionLayout::Heads => vec![batch, head, at, element],
+        AttentionLayout::SequenceMajor => vec![batch, at, head, element],
         AttentionLayout::Packed { .. } => {
             let size = stage.constant(cx.signed(size)?);
             let start = stage.exprs().mul(head, size);

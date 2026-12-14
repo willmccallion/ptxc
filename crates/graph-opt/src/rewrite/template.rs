@@ -8,7 +8,8 @@ use crate::attention::{fused_attention, score_scale};
 use ptxc_core::float::{Bf16, F16, Overflow};
 use ptxc_core::{Axis, DType, Dim, HostTensor, Shape, TensorData};
 use ptxc_graph::{
-    AttentionMask, Graph, Layout, Op, QuantizeAttrs, TensorType, TransposeAttrs, ValueDef,
+    AttentionAttrs, AttentionLayout, AttentionMask, Graph, Layout, Op, QuantizeAttrs, TensorType,
+    TransposeAttrs, ValueDef,
 };
 use ptxc_interp::evaluate_op;
 
@@ -79,6 +80,12 @@ pub(crate) enum OpTemplate {
     },
     /// A quantized op on the grids of captured quantization nodes.
     Quantized(QuantizedTemplate),
+    /// The captured `attention` in the sequence-major layout, its other
+    /// attributes the same.
+    SequenceMajor {
+        /// The attention in the heads layout.
+        attention: Capture,
+    },
     /// Fused attention scaling its scores by the constant `scale` holds,
     /// with the mask operand `mask`.
     Attention {
@@ -173,6 +180,13 @@ impl OpTemplate {
                 }))
             }
             Self::Quantized(quantized) => quantized.resolve(graph, bindings),
+            Self::SequenceMajor { attention } => {
+                let Op::Attention(attrs) = producer_op(graph, bindings, attention)? else {
+                    return None;
+                };
+                let layout = AttentionLayout::SequenceMajor;
+                Some(Op::Attention(AttentionAttrs { layout, ..*attrs }))
+            }
             Self::Attention { scale, mask } => {
                 let scale = score_scale(graph, *bindings.get(scale)?)?;
                 Some(Op::Attention(fused_attention(scale, *mask)))

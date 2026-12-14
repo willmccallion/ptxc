@@ -13,6 +13,7 @@ mod gelu;
 mod layout;
 mod manager;
 mod partition;
+mod sequence_major;
 mod simplify;
 mod unflattened_gemm;
 

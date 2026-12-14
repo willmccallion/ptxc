@@ -9,7 +9,7 @@ use ptxc_testkit::compare::Tolerance;
 use ptxc_testkit::families::attention::attention_cases;
 use ptxc_testkit::families::cases::single_node;
 use ptxc_testkit::lowered::run_lowered;
-use ptxc_testkit::softmax_sum::{Hiding, half_attention};
+use ptxc_testkit::softmax_sum::{HalfLayout, Hiding, half_attention};
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(crate::cases(1024)))]
@@ -26,8 +26,11 @@ proptest! {
 
 #[test]
 fn attention_whose_tiles_divide_it_runs_on_tensor_cores_and_agrees_with_the_reference() {
-    for hiding in [Hiding::Mask, Hiding::Causal] {
-        let ([_, _, sequence, size], (graph, inputs)) = half_attention(hiding);
+    let cases = [Hiding::Mask, Hiding::Causal].into_iter().flat_map(|hiding| {
+        [HalfLayout::Heads, HalfLayout::SequenceMajor].map(|layout| (hiding, layout))
+    });
+    for (hiding, layout) in cases {
+        let ([_, _, sequence, size], (graph, inputs)) = half_attention(hiding, layout);
         let mut tensorized = false;
 
         let lowered = run_lowered(graph.clone(), &inputs, |kernel, arguments| {
@@ -35,7 +38,7 @@ fn attention_whose_tiles_divide_it_runs_on_tensor_cores_and_agrees_with_the_refe
             ptxc_loop::run(kernel, arguments)
         });
 
-        assert!(lowered.is_ok() && tensorized, "{hiding:?}: {lowered:?}");
+        assert!(lowered.is_ok() && tensorized, "{hiding:?} {layout:?}: {lowered:?}");
         let length = ElementCount::new(sequence * size);
         let tolerance = |dtype| Tolerance::for_dtype(dtype).for_reduction(length);
         check_within(graph, &inputs, tolerance).unwrap();

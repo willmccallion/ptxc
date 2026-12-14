@@ -51,6 +51,14 @@ fn extents(
             let [.., v_head_size] = dims(v)[..] else { return Err(missing()) };
             Ok(([batch, q_heads, q_sequence, head_size], [kv_heads, kv_sequence, v_head_size]))
         }
+        AttentionLayout::SequenceMajor => {
+            let [batch, q_sequence, q_heads, head_size] = dims(q)[..] else {
+                return Err(missing());
+            };
+            let [_, kv_sequence, kv_heads, _] = dims(k)[..] else { return Err(missing()) };
+            let [.., v_head_size] = dims(v)[..] else { return Err(missing()) };
+            Ok(([batch, q_heads, q_sequence, head_size], [kv_heads, kv_sequence, v_head_size]))
+        }
         AttentionLayout::Packed { q_heads, kv_heads } => {
             let [batch, q_sequence, q_hidden] = dims(q)[..] else { return Err(missing()) };
             let [_, kv_sequence, _] = dims(k)[..] else { return Err(missing()) };
@@ -141,8 +149,8 @@ impl Geometry {
     }
 
     /// The `(batch, head, query, element)` point of a `Y` stage's output
-    /// element: 4-D directly, or packed `(batch, query, head * size +
-    /// element)` split.
+    /// element: 4-D directly, sequence-major with its query and head
+    /// swapped, or packed `(batch, query, head * size + element)` split.
     pub(super) fn y_point(
         &self,
         cx: &NodeContext<'_>,
@@ -151,7 +159,10 @@ impl Geometry {
         let missing = || LowerError::Operands(cx.id);
         let spatial = stage.spatial().to_vec();
         match (self.layout, &spatial[..]) {
-            (AttentionLayout::Heads, &[batch, head, at, element]) => Ok([batch, head, at, element]),
+            (AttentionLayout::Heads, &[batch, head, at, element])
+            | (AttentionLayout::SequenceMajor, &[batch, at, head, element]) => {
+                Ok([batch, head, at, element])
+            }
             (AttentionLayout::Packed { .. }, &[batch, at, packed]) => {
                 let size = stage.constant(cx.signed(self.v_head_size)?);
                 let head = stage.exprs().floor_div(packed, size);

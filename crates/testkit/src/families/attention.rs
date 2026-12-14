@@ -65,7 +65,7 @@ fn layout(sizes: Sizes) -> impl Strategy<Value = AttentionLayout> {
         q_heads: HeadCount::new(sizes.q_heads).unwrap(),
         kv_heads: HeadCount::new(sizes.kv_heads).unwrap(),
     };
-    prop_oneof![Just(AttentionLayout::Heads), Just(packed)]
+    prop_oneof![Just(AttentionLayout::Heads), Just(AttentionLayout::SequenceMajor), Just(packed)]
 }
 
 /// An operand of `heads` heads of `length` positions of `size` elements.
@@ -76,6 +76,7 @@ fn heads_dims(
 ) -> Vec<u64> {
     match layout {
         AttentionLayout::Heads => vec![batch, heads, length, size],
+        AttentionLayout::SequenceMajor => vec![batch, length, heads, size],
         AttentionLayout::Packed { .. } => vec![batch, length, heads * size],
     }
 }

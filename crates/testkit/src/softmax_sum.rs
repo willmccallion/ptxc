@@ -298,16 +298,30 @@ pub enum Hiding {
     Causal,
 }
 
+/// The 4-D layouts a `half_attention` takes its operands in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HalfLayout {
+    /// `[batch, heads, sequence, size]`, as ONNX's 4-D `Attention`.
+    Heads,
+    /// `[batch, sequence, heads, size]`, as the attention rules leave
+    /// BERT's and GPT-2's.
+    SequenceMajor,
+}
+
 /// BERT's or GPT-2's attention in miniature: a graph of one f16
-/// `Attention` over `[batch, heads, sequence, size]` hiding keys as
-/// `hiding` says, its inputs, and those extents.
-pub fn half_attention(hiding: Hiding) -> ([u64; 4], (Graph, Vec<HostTensor>)) {
+/// `Attention` of `[batch, heads, sequence, size]` extents laid out as
+/// `layout` says, hiding keys as `hiding` says; its inputs, and those
+/// extents.
+pub fn half_attention(hiding: Hiding, layout: HalfLayout) -> ([u64; 4], (Graph, Vec<HostTensor>)) {
     let (mask, causality) = match hiding {
         Hiding::Mask => (AttentionMask::Additive, Causality::Full),
         Hiding::Causal => (AttentionMask::None, Causality::Causal),
     };
     let attrs = AttentionAttrs {
-        layout: AttentionLayout::Heads,
+        layout: match layout {
+            HalfLayout::Heads => AttentionLayout::Heads,
+            HalfLayout::SequenceMajor => AttentionLayout::SequenceMajor,
+        },
         mask,
         causality,
         past: Presence::Absent,
@@ -319,11 +333,15 @@ pub fn half_attention(hiding: Hiding) -> ([u64; 4], (Graph, Vec<HostTensor>)) {
         softmax_precision: DType::F32,
     };
     let extents = [2, 2, 64, 64];
-    let [batch, _, sequence, _] = extents;
+    let [batch, heads, sequence, size] = extents;
+    let dims = match layout {
+        HalfLayout::Heads => extents,
+        HalfLayout::SequenceMajor => [batch, sequence, heads, size],
+    };
     let hidden = |at: u64| F16::from_f32(if at.is_multiple_of(13) { -10_000.0 } else { 0.0 });
     let mask = TensorData::F16((0..batch * sequence).map(hidden).collect());
     let mask = HostTensor::new(shape(&[batch, 1, 1, sequence]), mask).unwrap();
-    let mut inputs: Vec<HostTensor> = (0..3).map(|salt| halves(&extents, salt)).collect();
+    let mut inputs: Vec<HostTensor> = (0..3).map(|salt| halves(&dims, salt)).collect();
     if hiding == Hiding::Mask {
         inputs.push(mask);
     }

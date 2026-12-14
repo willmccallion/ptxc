@@ -41,6 +41,30 @@ pub(super) fn heads_extents(
     Ok(extents)
 }
 
+/// Extents of 4-D Q `(B, Sq, Hq, D)`, K `(B, Skv, Hkv, D)` and V
+/// `(B, Skv, Hkv, Dv)`.
+pub(super) fn sequence_major_extents(
+    q_shape: &Shape,
+    k_shape: &Shape,
+    v_shape: &Shape,
+) -> Result<Extents, TypeError> {
+    for shape in [q_shape, k_shape, v_shape] {
+        require_rank(shape, Rank::new(4))?;
+    }
+    let (q, k, v) = (q_shape.dims(), k_shape.dims(), v_shape.dims());
+    check_dims(k_shape, &[(0, q[0]), (3, q[3])])?;
+    check_dims(v_shape, &[(0, q[0]), (1, k[1]), (2, k[2])])?;
+    Ok(Extents {
+        batch: q[0],
+        q_heads: q[2].get(),
+        q_sequence: q[1],
+        head_size: q[3],
+        kv_heads: k[2].get(),
+        kv_sequence: k[1],
+        v_head_size: v[3],
+    })
+}
+
 /// Extents of 3-D Q `(B, Sq, Hq * D)`, K `(B, Skv, Hkv * D)` and V
 /// `(B, Skv, Hkv * Dv)`.
 pub(super) fn packed_extents(
