@@ -13,6 +13,12 @@ pub enum UnaryOp {
     Exp,
     /// `e^x - 1`, accurate near zero.
     Expm1,
+    /// `e^x` as the GPU's `ex2.approx` computes it from `x * log2(e)`:
+    /// within about 2^-17 of `e^x`, relatively, for `x` of at most 88 in
+    /// magnitude. Only a tensorized softmax sum's weights take it, which
+    /// tensor cores already compare within a tolerance (D60, D137); every
+    /// other `e^x` is the math program both executors run (D51).
+    FastExp,
     /// The natural logarithm.
     Log,
     /// `ln(1 + x)`, accurate near zero.
@@ -137,6 +143,7 @@ impl UnaryOp {
             Self::Neg => "neg",
             Self::Exp => "exp",
             Self::Expm1 => "expm1",
+            Self::FastExp => "fast_exp",
             Self::Log => "log",
             Self::Log1p => "log1p",
             Self::Sqrt => "sqrt",

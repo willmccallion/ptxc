@@ -43,6 +43,10 @@ pub(super) fn unary(op: UnaryOp, value: Value, dtype: DType) -> Value {
         UnaryOp::Neg => -x,
         UnaryOp::Exp => f64::from(math::exp().eval(f64_to_f32(x))),
         UnaryOp::Expm1 => f64::from(math::expm1().eval(f64_to_f32(x))),
+        // NOTE: the GPU's `ex2.approx` is specified only by an error bound,
+        // which no host computation reproduces; the interpreter computes
+        // `e^x` exactly and the two agree within that bound (D137).
+        UnaryOp::FastExp => x.exp(),
         UnaryOp::Log => f64::from(math::log().eval(f64_to_f32(x))),
         UnaryOp::Log1p => f64::from(math::log1p().eval(f64_to_f32(x))),
         UnaryOp::Sqrt => x.sqrt(),

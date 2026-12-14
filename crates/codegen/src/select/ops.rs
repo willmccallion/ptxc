@@ -71,6 +71,10 @@ impl Selector<'_> {
             UnaryOp::Exp => self.math(math::exp(), x),
             UnaryOp::Log => self.math(math::log(), x),
             UnaryOp::Expm1 => self.math(math::expm1(), x),
+            UnaryOp::FastExp => {
+                let power = b.float(Op::Mul, x.into(), Value::f32(std::f32::consts::LOG2_E));
+                b.float_unary(PtxUnary::Ex2Approx, power.into())
+            }
             UnaryOp::Log1p => self.math(math::log1p(), x),
             UnaryOp::Tanh => self.math(math::tanh(), x),
             UnaryOp::Erf => self.math(math::erf(), x),

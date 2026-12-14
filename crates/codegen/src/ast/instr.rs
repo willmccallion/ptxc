@@ -94,6 +94,8 @@ pub(crate) enum UnaryOp {
     Not,
     Sqrt,
     Rcp,
+    /// `2^x`, approximately, subnormals kept.
+    Ex2Approx,
 }
 
 /// A comparison `setp` makes; on floats, ordered except `Unordered`.

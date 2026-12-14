@@ -3498,3 +3498,25 @@ the old one.
 - **Reason:** in f16 at batch 8 attention drops from 7.79 to 4.74 ms on
   GPT-2 at 512 tokens and from 1.21 to 0.71 ms on BERT-base, the models
   to 37.8 and 7.32 ms.
+
+## D137. A tensorized softmax sum's weights use the GPU's approximate exponential
+
+- **Context:** a tensorized softmax sum (D115) computes an exponential for
+  every score and every row's rescale, each the math program of D51: about
+  twenty instructions on the FMA pipe, against the 64 `mma`s of a step of 64
+  keys. FlashAttention-2 computes them with `ex2.approx`, one instruction
+  on the special-function units, which run beside the FMA pipe (#334).
+- **Options:** keep the exact program; a shorter program for arguments of
+  at most 0 rounded to f16, which both executors still run; or the
+  hardware instruction, which no host computation reproduces.
+- **Choice:** `UnaryOp::FastExp`, `e^x` as `ex2.approx.f32` of `x * log2(e)`,
+  within 2^-17 of `e^x` relatively over every f32 from -88 to 88, and exact
+  at 0, the infinities, NaN and where `e^x` rounds to 0. The tensorized
+  softmax sum's weights and rescale take it; nothing else does, and no
+  graph op lowers to it. The loop interpreter computes `e^x` exactly.
+- **Reason:** the exact agreement D51 keeps between the executors is what
+  makes the interpreter an oracle for codegen, and a tensor-core kernel is
+  already compared with it within a tolerance (D60), which an error of
+  2^-17 under weights rounded to f16 (2^-11) leaves untouched. In f16 at
+  batch 8 attention drops from 4.74 to 4.42 ms on GPT-2 at 512 tokens and
+  from 0.71 to 0.66 ms on BERT-base.

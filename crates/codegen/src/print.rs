@@ -157,6 +157,7 @@ const fn unary_name(op: UnaryOp) -> &'static str {
         UnaryOp::Not => "not",
         UnaryOp::Sqrt => "sqrt.rn",
         UnaryOp::Rcp => "rcp.rn",
+        UnaryOp::Ex2Approx => "ex2.approx",
     }
 }
 
