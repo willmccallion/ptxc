@@ -113,12 +113,15 @@ over ptxc NCHW.
 Every case: [bench/results/2026-12-06-4ec2a09/conv.md](bench/results/2026-12-06-4ec2a09/conv.md).
 <!-- bench:conv:end -->
 
-### Whole models against PyTorch eager and ONNX Runtime
+### Whole models against PyTorch, torch.compile, ONNX Runtime and TensorRT
 
-ptxc replays each model as one CUDA graph. PyTorch runs eager, and ONNX
-Runtime runs the same file on its CUDA execution provider with CUDA graphs.
-Times are per batch, with the inputs and outputs on the device; ptxc's
-copies to and from the host are timed apart.
+ptxc replays each model as one CUDA graph. PyTorch runs eager and compiled
+with `torch.compile(mode="max-autotune")`; ONNX Runtime runs the same file
+on its CUDA execution provider and TensorRT builds an engine from it, both
+replayed from CUDA graphs. Quantized models are compared with TensorRT
+alone (D126). Times are per batch, with the inputs and outputs on the
+device; ptxc's copies to and from the host are timed apart. "vs fastest"
+is ptxc's speed against the fastest baseline for the case.
 
 <!-- bench:models:begin -->
 | Model | Type | Batch | ptxc ms | PyTorch ms | ORT ms | vs PyTorch | vs ORT | ptxc samples/s | Copies ms |
@@ -165,6 +168,15 @@ tuning times are wall-clock, from the first trial to the last.
 | bert-base, 128 tokens | f16 | 8 | 10.52 | 7.54 | 1.40x | 5.16 | 0.68x | 1,000 | 96 | 1,057 | 1,070 |
 | bert-base, 128 tokens | f16 | 32 | 34.01 | 27.72 | 1.23x | 19.54 | 0.70x | 1,000 | 229 | 1,053 | 1,102 |
 <!-- bench:tuning:end -->
+
+### Build time against TensorRT
+
+The wall time from an ONNX file to a model ready to run: ptxc's compile and
+the driver's load of its PTX, against TensorRT's engine build at its
+default optimization level and at level 5, its timed engines' (D128).
+
+<!-- bench:build:begin -->
+<!-- bench:build:end -->
 
 ## Pipeline
 

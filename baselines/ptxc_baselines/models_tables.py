@@ -1,13 +1,19 @@
 """The whole-model suite's tables: ptxc's graphed executor against PyTorch
-eager and ONNX Runtime's CUDA execution provider, by model, type and batch
-size, with ptxc's host copies beside them."""
+eager, torch.compile, ONNX Runtime's CUDA execution provider and TensorRT,
+by model, type, batch size and sequence length, with ptxc's host copies
+beside them. Quantized cases have TensorRT alone to compare with (D126)."""
 
 from dataclasses import dataclass
 
 from .tables import NONE, Results, Timing, speed, table
 
-#: The baselines' framework names.
-PYTORCH, ORT = "pytorch", "ort"
+#: The baselines, by framework name, with the names their columns take.
+BASELINES = {
+    "pytorch": "PyTorch",
+    "torch-compile": "torch.compile",
+    "ort": "ORT",
+    "tensorrt": "TensorRT",
+}
 
 #: The ids of ptxc's copies of a case's inputs and outputs end so.
 UPLOAD, DOWNLOAD = "/upload", "/download"
@@ -15,19 +21,23 @@ UPLOAD, DOWNLOAD = "/upload", "/download"
 
 @dataclass(frozen=True)
 class Row:
-    """One model at one batch size: its parameters, each framework's
-    timing, and ptxc's copies."""
+    """One case: its parameters, ptxc's timing and each baseline's by
+    framework name, and ptxc's copies."""
 
     params: dict
     ptxc: Timing
-    pytorch: Timing | None
-    ort: Timing | None
+    baselines: dict[str, Timing | None]
     upload: Timing | None
     download: Timing | None
 
     def throughput(self) -> float:
         """ptxc's samples per second."""
         return self.params["batch"] / (self.ptxc.median_us * 1e-6)
+
+    def fastest_baseline(self) -> Timing | None:
+        """The baseline that ran the case fastest, if any ran it."""
+        timed = [timing for timing in self.baselines.values() if timing is not None]
+        return min(timed, key=lambda timing: timing.median_us, default=None)
 
 
 def rows(loaded: dict[str, Results]) -> list[Row]:
@@ -42,8 +52,7 @@ def rows(loaded: dict[str, Results]) -> list[Row]:
         Row(
             ptxc.params[case],
             run,
-            timing(PYTORCH, case),
-            timing(ORT, case),
+            {name: timing(name, case) for name in BASELINES},
             ptxc.timings.get(case + UPLOAD),
             ptxc.timings.get(case + DOWNLOAD),
         )
@@ -69,30 +78,19 @@ def label(row: Row) -> str:
 
 
 def summary(found: list[Row]) -> str:
-    """Each model, type and batch size: each framework's time, ptxc's speed
-    against each baseline, its throughput, and its copies."""
-    header = [
-        "Model",
-        "Type",
-        "Batch",
-        "ptxc ms",
-        "PyTorch ms",
-        "ORT ms",
-        "vs PyTorch",
-        "vs ORT",
-        "ptxc samples/s",
-        "Copies ms",
-    ]
+    """Each case: every framework's time, ptxc's speed against the fastest
+    baseline, its throughput, and its copies."""
+    header = ["Model", "Type", "Batch", "ptxc ms"]
+    header += [f"{name} ms" for name in BASELINES.values()]
+    header += ["vs fastest", "ptxc samples/s", "Copies ms"]
     body = [
         [
             label(row),
             row.params["dtype"],
             str(row.params["batch"]),
             milliseconds(row.ptxc),
-            milliseconds(row.pytorch),
-            milliseconds(row.ort),
-            times(speed(row.ptxc, row.pytorch)),
-            times(speed(row.ptxc, row.ort)),
+            *(milliseconds(timing) for timing in row.baselines.values()),
+            times(speed(row.ptxc, row.fastest_baseline())),
             f"{row.throughput():,.0f}",
             copies(row),
         ]
@@ -116,22 +114,14 @@ def full(found: list[Row]) -> str:
             return NONE
         return f"{timing.p10_us / 1000:,.2f} to {timing.p90_us / 1000:,.2f}"
 
-    header = ["Model", "Type", "Batch", "ptxc ms", "p10 to p90", "PyTorch ms", "p10 to p90"]
-    header += ["ORT ms", "p10 to p90", "Upload ms", "Download ms"]
-    body = [
-        [
-            label(row),
-            row.params["dtype"],
-            str(row.params["batch"]),
-            milliseconds(row.ptxc),
-            spread(row.ptxc),
-            milliseconds(row.pytorch),
-            spread(row.pytorch),
-            milliseconds(row.ort),
-            spread(row.ort),
-            milliseconds(row.upload),
-            milliseconds(row.download),
-        ]
-        for row in found
-    ]
+    header = ["Model", "Type", "Batch", "ptxc ms", "p10 to p90"]
+    for name in BASELINES.values():
+        header += [f"{name} ms", "p10 to p90"]
+    header += ["Upload ms", "Download ms"]
+    body = []
+    for row in found:
+        cells = [label(row), row.params["dtype"], str(row.params["batch"])]
+        for timing in (row.ptxc, *row.baselines.values()):
+            cells += [milliseconds(timing), spread(timing)]
+        body.append([*cells, milliseconds(row.upload), milliseconds(row.download)])
     return table(header, body)

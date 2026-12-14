@@ -4,7 +4,8 @@ results, `bench/results/<run>/`, as BENCHMARKING.md describes (D77).
 The README gets a summary per suite between its `<!-- bench:<suite>:begin
 -->` and `<!-- bench:<suite>:end -->` markers, which links to `<suite>.md`
 beside the results, where every case is; and where the run tuned the
-models, a table of the tuning against TVM's between the `tuning` markers.
+models, a table of the tuning against TVM's between the `tuning` markers,
+and where it timed builds, a table of them between the `build` markers.
 A suite with no ptxc results in the run is left as it was. Results from
 uncommitted code, a case that was not verified, and a series whose clocks
 moved are refused."""
@@ -13,7 +14,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
-from . import conv_tables, gemm_tables, models_tables, tuning_tables
+from . import build_tables, conv_tables, gemm_tables, models_tables, tuning_tables
 from .tables import RenderError, Results, capped_note, load, replace_between, write_full
 
 __all__ = ["RenderError", "render"]
@@ -28,7 +29,7 @@ SUITES: dict[str, tuple[str, Callable[[dict[str, Results]], list], Callable, Cal
         conv_tables.full,
     ),
     "models": (
-        "Whole models against PyTorch eager and ONNX Runtime",
+        "Whole models against PyTorch, torch.compile, ONNX Runtime and TensorRT",
         models_tables.rows,
         models_tables.summary,
         models_tables.full,
@@ -57,5 +58,9 @@ def render(directory: Path, readme: Path) -> list[str]:
         found = tuning_tables.rows(load(directory, "models"), tuned)
         text = replace_between(text, "tuning", tuning_tables.summary(found))
         rendered.append("tuning")
+    built = build_tables.builds(directory)
+    if built is not None:
+        text = replace_between(text, "build", build_tables.summary(built))
+        rendered.append("build")
     readme.write_text(text)
     return rendered
