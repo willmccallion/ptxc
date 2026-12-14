@@ -5,35 +5,27 @@ model, optimises and fuses its graph, schedules each fused kernel for the
 GPU, emits PTX directly, and runs the result through the CUDA driver API
 with a statically planned memory arena and CUDA graphs.
 
-**Status:** M5, the autotuner and cost model, is done. `ptxc tune`
-searches each model's kernels from sketch rules, checks every candidate
-on the GPU against the default schedule's outputs before timing it, and
-stores the best in a records file the compiler reads.
-- Tuning for 1,000 trials makes every model case faster than its default
-  schedules: ResNet-50 f32 2.07–3.00x, ResNet-50 f16 1.19–1.57x and
-  BERT-base 1.06–1.40x.
-- Against TVM's MetaSchedule tuning the same files for as many trials,
-  ptxc's tuned models are faster in 10 of 14 cases, and its tuning takes
-  46–730 s to MetaSchedule's 804–1,127 s.
-- The learned cost model ranks held-out records with a Kendall τ of
-  0.48–0.82, against 0.22–0.43 for the roofline model alone (−0.03 on
-  BERT f16 at batch 32).
-- New default schedules for the CUDA-core products lifted f32 GEMMs from
-  55–56% to 94–98% of cuBLAS.
-- From M4, ResNet-50 and BERT-base compile from ONNX in f32 and f16 and
-  replay as one CUDA graph each, from an arena planned at compile time.
-  ResNet-50 in f16 scores 76.54% top-1 on 5,000 ImageNet validation
-  images, against PyTorch's 76.56%, and BERT-base matches ONNX Runtime and
-  PyTorch within each type's tolerance.
-- Where ptxc loses, the [results](#results) show it:
-  - Tuned ResNet-50 in f32 at batches 8 to 64 runs at 0.70–0.97x of
-    PyTorch eager.
-  - Tuned BERT-base in f16 at batches 8 and 32 is about 1.4x slower than
-    MetaSchedule's, and at batch 8 slower than PyTorch eager and ONNX
-    Runtime.
-  - The default schedules, without a records file, are still well behind
-    on f32: ResNet-50 runs at 0.34–0.44x of PyTorch.
-- M2's correctness checks, from the ONNX node tests to fuzzing against ONNX
+**Status:** M6 is done and released as v0.1.0; M7, performance, is in
+progress (D130).
+- GPT-2 124M runs with FlashAttention-2-style fused attention. Its
+  perplexity on WikiText-2 is within 0.005% of PyTorch's in f16 and equal
+  in f32; ResNet-50 in f16 scores 76.56% top-1 on 5,000 ImageNet
+  validation images, as PyTorch does.
+- The [results](#results) compare MLP, ResNet-50, BERT-base and GPT-2 in
+  f32 and f16 with PyTorch eager, torch.compile, ONNX Runtime and
+  TensorRT, and int8 and FP8 ResNet-50 and BERT-base with TensorRT.
+- Where ptxc loses, the table shows it. TensorRT is the fastest framework
+  on every case. ptxc is faster than PyTorch eager in 12 of the 28 float
+  cases, mostly in f16, and runs at 0.44x TensorRT in f32, 0.45x in f16,
+  0.26x in int8 and 0.16x in FP8, as geometric means over each type's
+  cases. M7 targets those gaps.
+- From an ONNX file to a model ready to run, ptxc's compile and the
+  driver's load of its PTX are faster than TensorRT's build at its
+  thorough level 5 in 41 of 42 cases, and at its default level 3 in 30.
+- From M5, `ptxc tune` searches each model's kernels with a learned cost
+  model, and tuned models beat TVM's MetaSchedule in 10 of 14 cases in a
+  fraction of its tuning time.
+- The correctness checks, from the ONNX node tests to fuzzing against ONNX
   Runtime, are described in [docs/TESTING.md](docs/TESTING.md).
 
 See [the roadmap](docs/ROADMAP.md).
