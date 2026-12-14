@@ -212,11 +212,15 @@ a model of sequences has its length in its id, as
   graphs and its default graph optimisations, but TF32 off, which it would
   otherwise turn on for f32; its inputs and outputs bound on the device. It queues on PyTorch's stream without waiting, so the same
   CUDA events time every baseline.
-- **Inputs:** float inputs a fixed pattern of values in [-1, 1); GPT-2's
-  token ids 7919 apart, wrapping around its vocabulary, as repeating one
-  token grows its logits past 300, where f16's steps are coarse; BERT's
-  integer inputs zeros, padding under a zero mask. Every framework sees
-  the same data without input sets.
+- **Inputs:** float inputs a fixed pattern of values in [-1, 1); integer
+  inputs as `bench/models.json` describes each: token ids 7919 apart,
+  wrapping around the model's vocabulary, BERT's attention mask all ones
+  and its token types zeros. Every framework sees the same data without
+  input sets. Degenerate inputs make the frameworks' outputs disagree for
+  reasons other than their code: GPT-2 given one token repeated grows
+  logits past 300, where f16's steps are coarse, and BERT with every token
+  masked leaves each softmax to its implementation's handling of a row of
+  large negatives.
 - **Checks:** ptxc's graphed outputs must equal its eager executor's, bit for
   bit; ONNX Runtime's must be within the type's tolerance of PyTorch's.
 

@@ -1,9 +1,8 @@
-//! The suite's cases, from `bench/models.json`, and the inputs each runs on.
+//! The suite's cases, from `bench/models.json`.
 
-use ptxc_core::float::F16;
-use ptxc_core::{DType, Dim, HostTensor, TensorData};
+use super::inputs::IntegerInputs;
+use ptxc_core::Dim;
 use ptxc_onnx::ImportOptions;
-use ptxc_program::Program;
 use ptxc_testkit::data::{Export, Precision};
 use serde::{Deserialize, Serialize};
 
@@ -33,9 +32,9 @@ struct Model {
     batches: Vec<u64>,
     #[serde(default)]
     sequences: Vec<u64>,
-    /// The token ids' vocabulary, for a model whose integer inputs are
-    /// token ids.
-    vocabulary: Option<u64>,
+    /// What each integer input holds, by its name.
+    #[serde(default)]
+    integer_inputs: IntegerInputs,
 }
 
 impl Model {
@@ -57,9 +56,8 @@ pub(super) struct ModelCase {
     pub(super) batch: Dim,
     /// The sequence length, for a model of sequences.
     pub(super) sequence: Option<Dim>,
-    /// The token ids' vocabulary, for a model whose integer inputs are
-    /// token ids.
-    pub(super) vocabulary: Option<u64>,
+    /// What each integer input holds, by its name.
+    pub(super) integer_inputs: IntegerInputs,
 }
 
 /// A case's parameters, as its results record them.
@@ -114,8 +112,12 @@ pub(super) fn cases() -> Result<Vec<ModelCase>, serde_json::Error> {
             let export = Export { model: name, precision: dtype.into() };
             for &batch in &model.batches {
                 for sequence in model.sequence_lengths() {
-                    let (batch, vocabulary) = (Dim::new(batch), model.vocabulary);
-                    cases.push(ModelCase { export, batch, sequence, vocabulary });
+                    cases.push(ModelCase {
+                        export,
+                        batch: Dim::new(batch),
+                        sequence,
+                        integer_inputs: model.integer_inputs.clone(),
+                    });
                 }
             }
         }
@@ -140,57 +142,10 @@ impl From<ModelPrecision> for Precision {
     }
 }
 
-impl ModelCase {
-    /// Inputs for `program`, one per binding: float inputs a fixed pattern
-    /// of values in [-1, 1); integer inputs, for a model with a vocabulary,
-    /// a pattern of token ids in it, and otherwise zeros (for BERT, padding
-    /// tokens under a zero mask); which run the same kernels as any data
-    /// does. `None` if an input is of another type.
-    pub(super) fn inputs(&self, program: &Program) -> Option<Vec<HostTensor>> {
-        program
-            .inputs()
-            .iter()
-            .map(|binding| {
-                let dtype = program.buffers()[binding.buffer].dtype;
-                let length = usize::try_from(binding.shape.element_count().get()).ok()?;
-                let data: TensorData = match dtype {
-                    DType::F32 => (0..length).map(pattern).collect::<Vec<f32>>().into(),
-                    DType::F16 => {
-                        (0..length).map(|k| F16::from_f32(pattern(k))).collect::<Vec<F16>>().into()
-                    }
-                    DType::I64 => self.integers(length)?.into(),
-                    _ => return None,
-                };
-                HostTensor::new(binding.shape.clone(), data).ok()
-            })
-            .collect()
-    }
-
-    /// `length` integer inputs: token ids for a model with a vocabulary,
-    /// zeros otherwise.
-    fn integers(&self, length: usize) -> Option<Vec<i64>> {
-        let Some(vocabulary) = self.vocabulary else { return Some(vec![0; length]) };
-        let positions = 0..u64::try_from(length).ok()?;
-        positions.map(|k| i64::try_from(k * TOKEN_STEP % vocabulary).ok()).collect()
-    }
-}
-
-/// The step between neighbouring token ids, a prime, so a sequence's
-/// tokens spread across the vocabulary. GPT-2 given one token repeated
-/// grows logits of 300 and more, where f16's steps are coarse.
-const TOKEN_STEP: u64 = 7919;
-
-/// The `k`th value of the float pattern: steps of 0.01 through [-1, 1),
-/// every 37th apart, so neighbours differ.
-fn pattern(k: usize) -> f32 {
-    let step = u16::try_from(k % 200 * 37 % 200).unwrap_or(0);
-    f32::from(step) / 100.0 - 1.0
-}
-
 #[cfg(test)]
 #[allow(clippy::unwrap_used, reason = "test code: a panic is a test failure")]
 mod tests {
-    use super::{ModelCase, cases, pattern};
+    use super::{IntegerInputs, ModelCase, cases};
     use ptxc_core::Dim;
     use ptxc_testkit::data::{Export, Precision};
 
@@ -211,7 +166,7 @@ mod tests {
             export: Export { model: "bert-base", precision: Precision::F16 },
             batch: Dim::new(8),
             sequence: Some(Dim::new(128)),
-            vocabulary: None,
+            integer_inputs: IntegerInputs::default(),
         };
 
         let options = case.import_options();
@@ -229,7 +184,7 @@ mod tests {
             export: Export { model: "gpt2", precision: Precision::F16 },
             batch: Dim::new(8),
             sequence: Some(Dim::new(512)),
-            vocabulary: None,
+            integer_inputs: IntegerInputs::default(),
         };
 
         assert_eq!(case.id(), "models/gpt2/f16/b8/s512");
@@ -241,50 +196,12 @@ mod tests {
             export: Export { model: "resnet50", precision: Precision::F32 },
             batch: Dim::new(1),
             sequence: None,
-            vocabulary: None,
+            integer_inputs: IntegerInputs::default(),
         };
 
         let params = serde_json::to_value(case.params()).unwrap();
 
         assert!(params.get("sequence").is_none(), "{params}");
         assert_eq!(case.import_options().symbolic_dims.len(), 1);
-    }
-
-    #[test]
-    fn a_model_with_a_vocabulary_takes_token_ids_spread_across_it() {
-        let case = ModelCase {
-            export: Export { model: "gpt2", precision: Precision::F16 },
-            batch: Dim::new(1),
-            sequence: Some(Dim::new(4)),
-            vocabulary: Some(50_257),
-        };
-
-        assert_eq!(case.integers(4), Some(vec![0, 7919, 15_838, 23_757]));
-        assert!(case.integers(512).unwrap().iter().all(|&id| (0..50_257).contains(&id)));
-    }
-
-    #[test]
-    fn a_model_without_a_vocabulary_takes_zeros() {
-        let case = ModelCase {
-            export: Export { model: "bert-base", precision: Precision::F32 },
-            batch: Dim::new(1),
-            sequence: Some(Dim::new(4)),
-            vocabulary: None,
-        };
-
-        assert_eq!(case.integers(3), Some(vec![0; 3]));
-    }
-
-    #[test]
-    fn the_pattern_steps_through_minus_one_to_one() {
-        let values: Vec<f32> = (0..200).map(pattern).collect();
-
-        assert!(values.iter().all(|v| (-1.0..1.0).contains(v)), "{values:?}");
-        let first = [pattern(0), pattern(1), pattern(2)];
-        assert!(
-            first.iter().zip([-1.0, -0.63, -0.26]).all(|(v, e)| (v - e).abs() < 1e-6),
-            "{first:?}"
-        );
-        assert_eq!(pattern(200).to_bits(), pattern(0).to_bits());
     }
 }

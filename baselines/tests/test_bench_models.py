@@ -46,27 +46,24 @@ def test_float_inputs_are_the_pattern_at_the_case_s_sizes_in_its_type():
     assert image.flat[1] == np.float16(-0.63)
 
 
-def test_integer_inputs_are_zeros_at_the_batch_and_sequence():
+def test_integer_inputs_are_filled_as_the_definition_describes_each():
     tokens = torch.zeros(2, 16, dtype=torch.int64)
-    spec = fake_spec(tokens, tokens, dims=[{0: "batch", 1: "sequence"}] * 2)
-    case = bench_models.ModelCase("bert-base", "f32", 8, 128)
+    spec = models.Export(
+        torch.nn.Identity(),
+        (tokens, tokens, tokens),
+        ["input_ids", "attention_mask", "token_type_ids"],
+        ["y"],
+        [{0: "batch", 1: "sequence"}] * 3,
+    )
+    fills = {"input_ids": {"tokens": 30522}, "attention_mask": "ones", "token_type_ids": "zeros"}
+    case = bench_models.ModelCase("bert-base", "f32", 2, 4, fills)
 
-    arrays = bench_models.case_inputs(case, spec)
+    ids, mask, types = bench_models.case_inputs(case, spec)
 
-    assert [(a.shape, a.dtype) for a in arrays] == [((8, 128), np.int64)] * 2
-    assert not any(array.any() for array in arrays)
-
-
-def test_a_model_with_a_vocabulary_takes_token_ids_as_ptxc_bench_s_does():
-    tokens = torch.zeros(2, 16, dtype=torch.int64)
-    spec = fake_spec(tokens, dims=[{0: "batch", 1: "sequence"}])
-    case = bench_models.ModelCase("gpt2", "f16", 2, 4, vocabulary=50257)
-
-    (ids,) = bench_models.case_inputs(case, spec)
-
-    assert ids.shape == (2, 4)
+    assert [a.shape for a in (ids, mask, types)] == [(2, 4)] * 3
     assert ids.flat[:4].tolist() == [0, 7919, 15838, 23757]
-    assert ((ids >= 0) & (ids < 50257)).all()
+    assert ((ids >= 0) & (ids < 30522)).all()
+    assert mask.all() and not types.any()
 
 
 def test_outputs_are_within_the_type_s_tolerance_widened_for_the_longest_reduction():
