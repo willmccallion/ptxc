@@ -5,6 +5,7 @@ import json
 import pytest
 
 from ptxc_baselines import (
+    build_tables,
     conv_tables,
     gemm_tables,
     models_tables,
@@ -248,28 +249,30 @@ def model_case(name, dtype, batch, **extra):
 
 
 def loaded_models(timings):
-    """ptxc's, PyTorch's and ORT's results for `timings`, each a case and its
-    ptxc, PyTorch and ORT medians, `None` for a baseline that did not
-    run it; ptxc's copies are 100 and 50 µs."""
-    files = {"ptxc": [], "pytorch": [], "ort": []}
-    for (case_id, params), (ours, pytorch, ort) in timings:
+    """ptxc's and each baseline's results for `timings`, each a case and its
+    ptxc median then each baseline's in `models_tables.BASELINES`' order,
+    `None` for a baseline that did not run it; ptxc's copies are 100 and
+    50 µs."""
+    names = list(models_tables.BASELINES)
+    files = {"ptxc": [], **{name: [] for name in names}}
+    for (case_id, params), (ours, *theirs) in timings:
         files["ptxc"] += [
             case(case_id, params, ours),
             case(case_id + "/upload", params, 100.0),
             case(case_id + "/download", params, 50.0),
         ]
-        for name, median in (("pytorch", pytorch), ("ort", ort)):
+        for name, median in zip(names, theirs, strict=True):
             if median is not None:
                 files[name].append(case(case_id, params, median))
     docs = [document("models", name, cases) for name, cases in files.items()]
     return {doc["framework"]["name"]: tables.results(doc) for doc in docs}
 
 
-def test_the_models_summary_times_each_case_on_every_framework_with_ptxcs_copies():
+def test_the_models_summary_times_each_case_on_every_framework_against_the_fastest():
     loaded = loaded_models(
         [
-            (model_case("resnet50", "f16", 8), (2000.0, 4000.0, 1000.0)),
-            (model_case("bert-base", "f16", 1, sequence=128), (1500.0, 3000.0, None)),
+            (model_case("resnet50", "f16", 8), (2000.0, 4000.0, 2500.0, 3000.0, 1000.0)),
+            (model_case("bert-base", "f16", 1, sequence=128), (1500.0, 3000.0, None, None, None)),
         ]
     )
 
@@ -277,17 +280,72 @@ def test_the_models_summary_times_each_case_on_every_framework_with_ptxcs_copies
     summary = models_tables.summary(found)
 
     assert len(found) == 2
-    assert "| resnet50 | f16 | 8 | 2.00 | 4.00 | 1.00 | 2.00x | 0.50x | 4,000 | 0.15 |" in summary
-    assert "| bert-base, 128 tokens | f16 | 1 | 1.50 | 3.00 |" in summary
+    assert (
+        "| resnet50 | f16 | 8 | 2.00 | 4.00 | 2.50 | 3.00 | 1.00 | 0.50x | 4,000 | 0.15 |"
+        in summary
+    )
+    assert (
+        "| bert-base, 128 tokens | f16 | 1 | 1.50 | 3.00 | \u2013 | \u2013 | \u2013 | 2.00x |"
+        in summary
+    )
+
+
+def test_a_quantized_case_is_compared_with_tensorrt_alone():
+    loaded = loaded_models([(model_case("resnet50", "int8", 8), (900.0, None, None, None, 300.0))])
+
+    summary = models_tables.summary(models_tables.rows(loaded))
+
+    assert "| resnet50 | int8 | 8 | 0.90 | \u2013 | \u2013 | \u2013 | 0.30 | 0.33x |" in summary
 
 
 def test_the_full_models_table_gives_every_framework_s_spread_and_ptxcs_copies():
-    loaded = loaded_models([(model_case("resnet50", "f32", 1), (1000.0, 2000.0, 3000.0))])
+    loaded = loaded_models(
+        [(model_case("resnet50", "f32", 1), (1000.0, 2000.0, 3000.0, 4000.0, 5000.0))]
+    )
 
     full = models_tables.full(models_tables.rows(loaded))
 
     assert "| resnet50 | f32 | 1 | 1.00 | 0.99 to 1.01 | 2.00 | 1.98 to 2.02 |" in full
-    assert full.rstrip().endswith("| 0.10 | 0.05 |")
+    assert "| 5.00 | 4.95 to 5.05 | 0.10 | 0.05 |" in full
+
+
+def build_document(name, cases, *, dirty=False):
+    framework = {"name": name, "version": "1.0", "commit": "abc123def456", "dirty": dirty}
+    return {
+        "schema": 1,
+        "suite": "build",
+        "framework": framework,
+        "environment": GPU,
+        "cases": cases,
+    }
+
+
+def test_the_build_table_sets_ptxcs_compile_and_load_against_tensorrts_builds(tmp_path):
+    case_id, params = model_case("resnet50", "f16", 8)
+    ptxc = {
+        "id": case_id,
+        "params": params,
+        "compile_seconds": [0.5, 0.4, 0.6],
+        "load_seconds": [6.0, 6.2, 5.9],
+    }
+    engine = {"id": case_id, "params": params, "level_3_seconds": 13.0, "level_5_seconds": 39.0}
+    (tmp_path / "build-ptxc.json").write_text(json.dumps(build_document("ptxc", [ptxc])))
+    (tmp_path / "build-tensorrt.json").write_text(json.dumps(build_document("tensorrt", [engine])))
+
+    summary = build_tables.summary(build_tables.builds(tmp_path))
+
+    assert "| resnet50 | f16 | 8 | 0.5 | 6.0 | 6.5 | 13.0 | 39.0 | 2.00x | 6.00x |" in summary
+
+
+def test_builds_from_uncommitted_code_are_refused(tmp_path):
+    (tmp_path / "build-ptxc.json").write_text(json.dumps(build_document("ptxc", [], dirty=True)))
+
+    with pytest.raises(tables.RenderError, match="uncommitted"):
+        build_tables.builds(tmp_path)
+
+
+def test_a_run_that_built_nothing_has_no_build_table(tmp_path):
+    assert build_tables.builds(tmp_path) is None
 
 
 def tune_document(cases, *, dirty=False):
