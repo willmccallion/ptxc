@@ -3266,6 +3266,30 @@ the old one.
   from parsing the file to the serialized engine, as `trtexec` reports
   it.
 
+## D126. Quantized rows compare ptxc with TensorRT alone
+
+- **Context:** M6's table has int8 and FP8 rows for ResNet-50 and
+  BERT-base, from D124's and D122's QDQ files (#68). PyTorch has no run of
+  a QDQ file. ONNX Runtime's CUDA execution provider places some of their
+  nodes on the CPU, and then refuses the CUDA graph capture its timing
+  needs; timed without graphs, it would time copies to and from the CPU.
+  A float baseline is checked elementwise against PyTorch eager, which
+  quantized outputs do not meet.
+- **Choice:** a quantized case is timed on ptxc and TensorRT only, at
+  every batch size of its model. TensorRT's outputs are checked as
+  ptxc's are (D121): against PyTorch's f32 model on the same inputs, their
+  median and 99th-percentile errors each within 25% of ONNX Runtime's CPU
+  run of the same file. The table leaves PyTorch's, torch.compile's and
+  ONNX Runtime's cells empty and says why.
+- **Reason:** TensorRT's explicit quantization is what the QDQ files were
+  made for, and ONNX Runtime's CPU run is the reference D121 already
+  holds ptxc to. At batch 8 TensorRT strays 0.189 and 0.821 from f32 on
+  ResNet-50 int8 (ONNX Runtime 0.222 and 0.991) and 0.080 and 0.340 on
+  BERT-base int8 (0.079 and 0.324). On the suite's synthetic inputs ONNX
+  Runtime's CPU run of FP8 ResNet-50 strays 10.9 at the median, though on
+  images D122 found it close to ptxc's; TensorRT strays 0.121, within the
+  check either way.
+
 ## D127. Symmetric quantized products sum plain 8-bit products in i32
 
 - **Context:** `ptxc profile` showed every `QMatMul` and `QConv` of the
@@ -3288,3 +3312,4 @@ the old one.
   tensor cores compute. BERT-base int8 drops to 11.3 ms and ResNet-50 int8
   to 5.9 ms, summed over `ptxc profile`'s eager steps. D61's corrections
   remain the way to bring asymmetric models onto tensor cores.
+||||||| parent of a500ed5 (Time the int8 and FP8 models on ptxc and TensorRT)

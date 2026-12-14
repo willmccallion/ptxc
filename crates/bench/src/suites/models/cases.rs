@@ -21,6 +21,8 @@ struct Definition {
 enum ModelPrecision {
     F32,
     F16,
+    Int8,
+    Fp8,
 }
 
 /// A target model, the precisions it is timed in, and its batch sizes
@@ -138,6 +140,8 @@ impl From<ModelPrecision> for Precision {
         match precision {
             ModelPrecision::F32 => Self::F32,
             ModelPrecision::F16 => Self::F16,
+            ModelPrecision::Int8 => Self::Int8,
+            ModelPrecision::Fp8 => Self::Fp8,
         }
     }
 }
@@ -153,10 +157,12 @@ mod tests {
     fn every_model_is_timed_in_each_precision_at_each_batch_and_sequence_length() {
         let ids: Vec<String> = cases().unwrap().iter().map(ModelCase::id).collect();
 
-        assert_eq!(ids.len(), 28);
+        assert_eq!(ids.len(), 42);
         assert_eq!(ids[0], "models/mlp/f32/b1");
         assert!(ids.contains(&"models/resnet50/f16/b64".to_owned()), "{ids:?}");
         assert!(ids.contains(&"models/bert-base/f16/b32/s128".to_owned()), "{ids:?}");
+        assert!(ids.contains(&"models/resnet50/int8/b64".to_owned()), "{ids:?}");
+        assert!(ids.contains(&"models/bert-base/fp8/b1/s128".to_owned()), "{ids:?}");
         assert_eq!(ids[ids.len() - 2..], ["models/gpt2/f16/b8/s128", "models/gpt2/f16/b8/s512"]);
     }
 

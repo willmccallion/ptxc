@@ -9,10 +9,11 @@ from ptxc_baselines import bench_models, models
 def test_every_model_is_timed_in_each_type_at_each_batch_and_length_as_ptxc_bench_orders_them():
     ids = [case.id for case in bench_models.cases()]
 
-    assert len(ids) == 28
+    assert len(ids) == 42
     assert ids[0] == "models/mlp/f32/b1"
     assert ids[3] == "models/mlp/f16/b1"
     assert "models/bert-base/f16/b32/s128" in ids
+    assert "models/resnet50/int8/b64" in ids
     assert ids[-2:] == ["models/gpt2/f16/b8/s128", "models/gpt2/f16/b8/s512"]
 
 

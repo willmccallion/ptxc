@@ -289,6 +289,8 @@ def run(out: Path, only: str | None) -> list[str]:
     import onnxruntime as ort
     import torch
 
+    from . import bench_quantized, quantize
+
     ort.set_default_logger_severity(ERRORS_ONLY)
 
     selected = [case for case in cases() if only is None or only in case.id]
@@ -296,7 +298,8 @@ def run(out: Path, only: str | None) -> list[str]:
     failed = []
     for index, case in enumerate(selected):
         print(f"[{index + 1}/{len(selected)}] {case.id}", flush=True)
-        entries, problems = run_case(case)
+        run_one = bench_quantized.run_case if case.dtype in quantize.KINDS else run_case
+        entries, problems = run_one(case)
         failed += [f"{case.id}: {problem}" for problem in problems]
         for name, entry in entries.items():
             found.setdefault(name, []).append(entry)
