@@ -14,7 +14,7 @@ use ptxc_core::{
 use ptxc_cuda::{Device, DeviceBuffer, Stream};
 use ptxc_graph::{
     F32Attr, GemmAttrs, Graph, GraphBuilder, Layout as ValueLayout, MatMulIntegerAttrs, Op,
-    Orientation, QMatMulAttrs, QMatMulOutput, TensorType, TransposeAttrs, ValueName, ZeroPoints,
+    Orientation, QMatMulAttrs, QuantizedOutput, TensorType, TransposeAttrs, ValueName, ZeroPoints,
 };
 use ptxc_runtime::{Eager, Executor, load};
 use ptxc_target::{SmVersion, preset};
@@ -55,7 +55,7 @@ pub(super) fn graph(problem: GemmProblem, inputs: &Inputs) -> Result<Graph, Swee
 fn unit_fp8() -> Result<QMatMulAttrs, SweepError> {
     let map = Affine { scale: Scale::new(1.0), zero_point: ZeroPoint::new(0) };
     let unit = QuantParams::new(QuantDType::F8E4M3Fn, Granularity::PerTensor(map))?;
-    Ok(QMatMulAttrs { a: unit.clone(), b: unit, output: QMatMulOutput::Float(DType::F32) })
+    Ok(QMatMulAttrs { a: unit.clone(), b: unit, output: QuantizedOutput::Float(DType::F32) })
 }
 
 /// `y0 = product(x0, x1)`, `product` a quantized matmul, which takes no

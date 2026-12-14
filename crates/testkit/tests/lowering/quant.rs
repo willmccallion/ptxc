@@ -11,7 +11,7 @@ use ptxc_core::{
     Affine, Axis, DType, Dim, Evaluate, Granularity, HostTensor, QuantDType, QuantParams, Scale,
     Shape, TensorData, ZeroPoint,
 };
-use ptxc_graph::{Op, QMatMulAttrs, QMatMulOutput};
+use ptxc_graph::{Op, QMatMulAttrs, QuantizedOutput};
 use ptxc_interp::Interpreter;
 use ptxc_testkit::compare::{SumBound, Tolerance, compare_bounded};
 use ptxc_testkit::families::cases::single_node;
@@ -60,7 +60,7 @@ fn check_fp8_product(attrs: &QMatMulAttrs, inputs: &[HostTensor]) -> Result<(), 
 
 /// The reference's product of `inputs` under `attrs`, given in f32.
 fn in_f32(attrs: &QMatMulAttrs, inputs: &[HostTensor]) -> HostTensor {
-    let attrs = QMatMulAttrs { output: QMatMulOutput::Float(DType::F32), ..attrs.clone() };
+    let attrs = QMatMulAttrs { output: QuantizedOutput::Float(DType::F32), ..attrs.clone() };
     let graph = single_node(Op::QMatMul(attrs), inputs);
     Interpreter::new(&graph).evaluate(inputs).unwrap().remove(0)
 }
@@ -109,7 +109,7 @@ fn an_fp8_product_whose_terms_cancel_lies_within_its_sum_s_bound() {
     let attrs = QMatMulAttrs {
         a: QuantParams::new(QuantDType::F8E4M3Fn, per_row).unwrap(),
         b: QuantParams::new(QuantDType::F8E5M2, Granularity::PerTensor(map)).unwrap(),
-        output: QMatMulOutput::Float(DType::F16),
+        output: QuantizedOutput::Float(DType::F16),
     };
 
     check_fp8_product(&attrs, &[lhs, rhs]).unwrap();

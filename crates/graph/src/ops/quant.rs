@@ -83,18 +83,18 @@ pub struct QMatMulAttrs {
     /// The right operand's grid.
     pub b: QuantParams,
     /// What the product gives.
-    pub output: QMatMulOutput,
+    pub output: QuantizedOutput,
 }
 
-/// What a quantized matrix product gives (D72).
+/// What a quantized product or convolution gives (D72).
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
-pub enum QMatMulOutput {
-    /// The product requantized onto this grid, as `QLinearMatMul` gives
-    /// it, from operands on integer grids.
+pub enum QuantizedOutput {
+    /// The result requantized onto this grid, as `QLinearMatMul` and
+    /// `QLinearConv` give it, from operands on integer grids.
     Quantized(QuantParams),
-    /// The dequantized product in this float type, as `Dequantize ->
-    /// MatMul` gives it, from operands both on integer grids or both on
-    /// FP8 ones.
+    /// The dequantized result in this float type, as `Dequantize` before
+    /// `MatMul` or `Conv` gives it, from operands both on integer grids or
+    /// both on FP8 ones.
     Float(DType),
 }
 
@@ -113,7 +113,7 @@ impl TypeRule for QMatMulAttrs {
         let shape = matmul_shape(a.shape(), b.shape())?;
         let [a_fp8, b_fp8] = [&self.a, &self.b].map(|params| is_fp8(params.dtype()));
         match &self.output {
-            QMatMulOutput::Quantized(params) => {
+            QuantizedOutput::Quantized(params) => {
                 if a_fp8 || b_fp8 {
                     let fp8 = if a_fp8 { a } else { b };
                     return Err(TypeError::UnsupportedDType(fp8.dtype()));
@@ -123,7 +123,7 @@ impl TypeRule for QMatMulAttrs {
                 check_params(params, &result)?;
                 Ok(vec![result])
             }
-            QMatMulOutput::Float(dtype) => {
+            QuantizedOutput::Float(dtype) => {
                 if a_fp8 != b_fp8 {
                     return Err(TypeError::UnsupportedDType(b.dtype()));
                 }

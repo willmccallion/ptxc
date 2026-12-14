@@ -4,7 +4,7 @@ use ptxc_core::float::Overflow;
 use ptxc_core::{Affine, Axis, DType, Granularity, QuantDType, QuantParams, Scale, ZeroPoint};
 use ptxc_graph::{
     ConvAttrs, DequantizeAttrs, Dilation, GraphBuilder, Groups, Op, Padding, QConvAttrs,
-    QMatMulAttrs, QMatMulOutput, QuantizeAttrs, Stride, WindowAxis,
+    QMatMulAttrs, QuantizeAttrs, QuantizedOutput, Stride, WindowAxis,
 };
 use ptxc_loop::print_compute;
 use ptxc_lower::LowerError;
@@ -79,7 +79,7 @@ fn quantized_matmul_rescales_an_exact_integer_sum() {
     let attrs = QMatMulAttrs {
         a: per_tensor(QuantDType::U8, 0.5, 3),
         b: per_tensor(QuantDType::I8, 0.25, -1),
-        output: QMatMulOutput::Quantized(per_tensor(QuantDType::I8, 2.0, 5)),
+        output: QuantizedOutput::Quantized(per_tensor(QuantDType::I8, 2.0, 5)),
     };
     let mut builder = GraphBuilder::new();
     let lhs = builder.add_input(tensor_type(DType::U8, &[2, 3]));
@@ -96,7 +96,7 @@ fn quantized_matmul_rescales_an_exact_integer_sum() {
 #[test]
 fn a_float_result_dequantizes_a_sum_of_fp8_products_or_an_exact_integer_one() {
     let lowered = |[a, b]: [QuantParams; 2], [a_dtype, b_dtype]: [DType; 2], output: DType| {
-        let attrs = QMatMulAttrs { a, b, output: QMatMulOutput::Float(output) };
+        let attrs = QMatMulAttrs { a, b, output: QuantizedOutput::Float(output) };
         let mut builder = GraphBuilder::new();
         let lhs = builder.add_input(tensor_type(a_dtype, &[2, 3]));
         let rhs = builder.add_input(tensor_type(b_dtype, &[3, 4]));

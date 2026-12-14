@@ -4,8 +4,8 @@ use ptxc_core::{
     Affine, Axis, DType, Dim, Granularity, QuantDType, QuantParams, Rank, Scale, ZeroPoint,
 };
 use ptxc_graph::{
-    ConvAttrs, DequantizeAttrs, Dilation, Groups, Padding, QConvAttrs, QMatMulAttrs, QMatMulOutput,
-    QuantizeAttrs, Stride, TensorType, TypeError, TypeRule, WindowAxis,
+    ConvAttrs, DequantizeAttrs, Dilation, Groups, Padding, QConvAttrs, QMatMulAttrs, QuantizeAttrs,
+    QuantizedOutput, Stride, TensorType, TypeError, TypeRule, WindowAxis,
 };
 
 const MAP: Affine = Affine { scale: Scale::new(0.5), zero_point: ZeroPoint::new(0) };
@@ -116,7 +116,7 @@ fn dequantize_input_must_be_on_the_grid_and_output_a_float() {
 }
 
 fn qmatmul(b: QuantParams, output: QuantParams) -> QMatMulAttrs {
-    QMatMulAttrs { a: per_tensor(QuantDType::U8), b, output: QMatMulOutput::Quantized(output) }
+    QMatMulAttrs { a: per_tensor(QuantDType::U8), b, output: QuantizedOutput::Quantized(output) }
 }
 
 #[test]
@@ -129,7 +129,7 @@ fn qmatmul_follows_matmul_shapes_on_the_output_grid() {
 
 /// `a × b` on `[grid_a, grid_b]`, dequantized to `output`.
 fn dequantized([a, b]: [QuantDType; 2], output: DType) -> QMatMulAttrs {
-    QMatMulAttrs { a: per_tensor(a), b: per_tensor(b), output: QMatMulOutput::Float(output) }
+    QMatMulAttrs { a: per_tensor(a), b: per_tensor(b), output: QuantizedOutput::Float(output) }
 }
 
 #[test]
@@ -153,14 +153,14 @@ fn fp8_operands_give_only_a_float_result_and_never_beside_an_integer_one() {
     let requantized = QMatMulAttrs {
         a: per_tensor(QuantDType::F8E4M3Fn),
         b: per_tensor(QuantDType::F8E5M2),
-        output: QMatMulOutput::Quantized(per_tensor(QuantDType::I8)),
+        output: QuantizedOutput::Quantized(per_tensor(QuantDType::I8)),
     };
     let mixed = dequantized([QuantDType::F8E4M3Fn, QuantDType::I8], DType::F32);
     let to_an_integer = dequantized([QuantDType::F8E4M3Fn, QuantDType::F8E5M2], DType::I32);
     let one_fp8 = |a, b| QMatMulAttrs {
         a: per_tensor(a),
         b: per_tensor(b),
-        output: QMatMulOutput::Quantized(per_tensor(QuantDType::I8)),
+        output: QuantizedOutput::Quantized(per_tensor(QuantDType::I8)),
     };
     let u8_a = tensor_type(DType::U8, &[2, 3]);
     let fp8_a = one_fp8(QuantDType::F8E4M3Fn, QuantDType::I8).infer(&[&e4m3, &i8]);
@@ -258,7 +258,7 @@ fn qmatmul_maps_vary_only_by_row_of_a_and_column_of_b() {
     let attrs = |a_params, b_params| QMatMulAttrs {
         a: a_params,
         b: b_params,
-        output: QMatMulOutput::Quantized(per_tensor(QuantDType::U8)),
+        output: QuantizedOutput::Quantized(per_tensor(QuantDType::U8)),
     };
 
     let by_row = attrs(per_axis(QuantDType::U8, 0, 2), per_axis(QuantDType::I8, 1, 4));

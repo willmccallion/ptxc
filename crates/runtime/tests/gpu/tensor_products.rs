@@ -11,7 +11,7 @@ use ptxc_core::{
     Affine, Axis, DType, Dim, Granularity, HostTensor, QuantDType, QuantParams, Scale, Shape,
     ZeroPoint,
 };
-use ptxc_graph::{Op, QMatMulAttrs, QMatMulOutput};
+use ptxc_graph::{Op, QMatMulAttrs, QuantizedOutput};
 use ptxc_loop::TileOrder;
 use ptxc_schedule::{default_schedule, default_sketch};
 use ptxc_testkit::families::cases::single_node;
@@ -86,7 +86,7 @@ fn an_fp8_qmatmul_with_a_float_result_multiplies_on_tensor_cores() {
     let a = QuantParams::new(QuantDType::F8E4M3Fn, Granularity::PerTensor(map(0.5))).unwrap();
     let per_column = Granularity::PerAxis { axis: Axis::new(1), maps: columns };
     let b = QuantParams::new(QuantDType::F8E4M3Fn, per_column).unwrap();
-    let attrs = QMatMulAttrs { a, b, output: QMatMulOutput::Float(DType::F32) };
+    let attrs = QMatMulAttrs { a, b, output: QuantizedOutput::Float(DType::F32) };
     let inputs = [e4m3_integers([100, 64], 1), e4m3_integers([64, 96], 2)];
     let graph = single_node(Op::QMatMul(attrs), &inputs);
     let context = ptxc_graph::text::print(&graph);

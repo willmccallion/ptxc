@@ -4,7 +4,7 @@
 use super::producer_op;
 use crate::rewrite::pattern::{Bindings, Capture};
 use ptxc_core::{Affine, Axis, Granularity, QuantDType, QuantParams, Scale, ZeroPoint};
-use ptxc_graph::{Graph, Op, Orientation, QConvAttrs, QMatMulAttrs, QMatMulOutput, ValueId};
+use ptxc_graph::{Graph, Op, Orientation, QConvAttrs, QMatMulAttrs, QuantizedOutput, ValueId};
 
 /// A quantized op on the grids of the quantization nodes a pattern
 /// captured.
@@ -72,16 +72,16 @@ impl QuantizedTemplate {
                 Some(Op::QMatMul(QMatMulAttrs {
                     a: operand(a)?,
                     b: operand(b)?,
-                    output: QMatMulOutput::Float(dtype),
+                    output: QuantizedOutput::Float(dtype),
                 }))
             }
             Self::Requantized { product, quantized: grid } => {
-                let Op::QMatMul(QMatMulAttrs { a, b, output: QMatMulOutput::Float(_) }) =
+                let Op::QMatMul(QMatMulAttrs { a, b, output: QuantizedOutput::Float(_) }) =
                     producer_op(graph, bindings, product)?
                 else {
                     return None;
                 };
-                let output = QMatMulOutput::Quantized(quantized(grid)?);
+                let output = QuantizedOutput::Quantized(quantized(grid)?);
                 Some(Op::QMatMul(QMatMulAttrs { a: a.clone(), b: b.clone(), output }))
             }
             Self::Conv { conv, input, weights, quantized: grid } => {

@@ -13,7 +13,7 @@ use crate::numeric::{
 use ptxc_core::float::Overflow;
 use ptxc_core::{Affine, DType, Granularity, HostTensor, QuantParams, TensorData};
 use ptxc_graph::{
-    DequantizeAttrs, QConvAttrs, QMatMulAttrs, QMatMulOutput, QuantizeAttrs, TensorType,
+    DequantizeAttrs, QConvAttrs, QMatMulAttrs, QuantizeAttrs, QuantizedOutput, TensorType,
 };
 
 /// The affine map of the element at `index`.
@@ -139,7 +139,7 @@ pub(super) fn qmatmul(
     let maps_at =
         |flat: usize| (rows[flat / column_count % row_count], columns[flat % column_count]);
     match &attrs.output {
-        QMatMulOutput::Quantized(grid) => {
+        QuantizedOutput::Quantized(grid) => {
             let output_map = per_tensor(grid)?;
             let (left, right) = (centered(lhs, &attrs.a)?, centered(rhs, &attrs.b)?);
             let sums = batched.products(&left, &right, 0, |x, w, acc| x * w + acc);
@@ -153,7 +153,7 @@ pub(super) fn qmatmul(
                 .collect();
             store_grid(&scaled, output.dtype())
         }
-        QMatMulOutput::Float(dtype) => {
+        QuantizedOutput::Float(dtype) => {
             let (left, right) = (real_centered(lhs, &attrs.a)?, real_centered(rhs, &attrs.b)?);
             let sums = batched.products(&left, &right, 0.0, f64::mul_add);
             let real: Vec<f64> = sums
