@@ -26,7 +26,9 @@ const OUTPUT: Capture = Capture("y");
 ///   reshape one reshape;
 /// - a `Gemm` between reshapes flattening and restoring its input's
 ///   leading axes is a batched `MatMul`;
-/// - GELU's tanh approximation, written out, is one `Gelu`.
+/// - GELU's tanh approximation, written out, is one `Gelu`;
+/// - attention of operands transposed from the sequence-major layout, its
+///   output transposed back, is attention in that layout.
 pub(crate) fn algebraic() -> Vec<RewriteRule> {
     let mut rules = vec![
         batch_norm_into_conv("batch-norm-into-biased-conv", ConvBias::Present),
@@ -50,6 +52,7 @@ pub(crate) fn algebraic() -> Vec<RewriteRule> {
     rules.push(merged("reshape-of-reshape", "reshape", OpTemplate::Of(OUTPUT)));
     rules.extend(super::unflattened_gemm::unflattened_gemm());
     rules.push(super::gelu::gelu_tanh());
+    rules.extend(super::sequence_major::sequence_major());
     rules
 }
 

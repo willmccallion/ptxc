@@ -8,7 +8,9 @@ use super::attr::F32Attr;
 use super::elementwise::broadcast_to;
 use super::{OperandCount, TypeError, TypeRule, require_dtype, require_rank};
 use crate::tensor_type::{Layout, TensorType};
-use extents::{Extents, check_dims, heads_extents, packed_extents, past_total, product};
+use extents::{
+    Extents, check_dims, heads_extents, packed_extents, past_total, product, sequence_major_extents,
+};
 use ptxc_core::{DType, Dim, Rank, Shape};
 use std::num::NonZeroU64;
 
@@ -44,6 +46,11 @@ pub enum AttentionLayout {
         /// Key and value heads.
         kv_heads: HeadCount,
     },
+    /// 4-D `(batch, sequence, heads, head size)`, the layout
+    /// FlashAttention-2's own interface takes. Not ONNX's: the attention rules give it to
+    /// attention whose operands and output were transposed from it, so the
+    /// transposes go.
+    SequenceMajor,
 }
 
 /// The optional attention mask operand, from ONNX's `attn_mask`.
@@ -183,6 +190,9 @@ impl AttentionAttrs {
     ) -> Result<Extents, TypeError> {
         let extents = match self.layout {
             AttentionLayout::Heads => heads_extents(q.shape(), k.shape(), v.shape())?,
+            AttentionLayout::SequenceMajor => {
+                sequence_major_extents(q.shape(), k.shape(), v.shape())?
+            }
             AttentionLayout::Packed { q_heads, kv_heads } => {
                 packed_extents(q.shape(), k.shape(), v.shape(), [q_heads, kv_heads])?
             }
@@ -228,6 +238,9 @@ impl AttentionAttrs {
         let Extents { batch, q_heads, q_sequence, head_size, kv_heads, v_head_size, .. } = extents;
         let y_dims = match self.layout {
             AttentionLayout::Heads => vec![batch, Dim::new(q_heads), q_sequence, v_head_size],
+            AttentionLayout::SequenceMajor => {
+                vec![batch, q_sequence, Dim::new(q_heads), v_head_size]
+            }
             AttentionLayout::Packed { .. } => {
                 vec![batch, q_sequence, product(q_heads, v_head_size)?]
             }

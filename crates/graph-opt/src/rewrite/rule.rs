@@ -5,7 +5,9 @@ use super::template::{Template, accumulator_scale, dequantized_params};
 use ptxc_core::convert::f64_to_f32;
 use ptxc_core::float::{Bf16, F16};
 use ptxc_core::{Affine, DType, Granularity, QuantParams, TensorData, ZeroPoint};
-use ptxc_graph::{F32Attr, Graph, Op, Orientation, SoftmaxKind, Use, ValueDef, ValueId};
+use ptxc_graph::{
+    AttentionLayout, F32Attr, Graph, Op, Orientation, Presence, SoftmaxKind, Use, ValueDef, ValueId,
+};
 
 /// A rewrite: where `lhs` matches and `guard` holds, the matched value's
 /// readers read `rhs` instead.
@@ -68,6 +70,11 @@ pub(crate) enum Guard {
     LastAxisSoftmax(Capture),
     /// The value's elements are f16 or bf16, which tensor cores multiply.
     HalfPrecision(Capture),
+    /// The value is a transpose by this permutation.
+    Transposes(Capture, &'static [usize]),
+    /// The value is an `Attention` of 4-D operands with no past or present
+    /// key and value, no lengths and no extra output.
+    PlainHeadsAttention(Capture),
     /// Every guard holds.
     All(Vec<Self>),
 }
@@ -149,6 +156,11 @@ impl Guard {
             Self::HalfPrecision(capture) => value(capture).is_some_and(|half| {
                 matches!(graph.value(half).ty().dtype(), DType::F16 | DType::Bf16)
             }),
+            Self::Transposes(capture, permutation) => value(capture)
+                .is_some_and(|transposed| is_transpose_by(graph, transposed, permutation)),
+            Self::PlainHeadsAttention(capture) => {
+                value(capture).is_some_and(|attended| is_plain_heads(graph, attended))
+            }
             Self::All(guards) => guards.iter().all(|guard| guard.holds(graph, bindings)),
         }
     }
@@ -196,6 +208,28 @@ fn is_rounded(data: &TensorData, real: Real) -> bool {
         | TensorData::I64(_)
         | TensorData::Bool(_) => false,
     }
+}
+
+/// The op of the node that gives `value`.
+fn producer_op(graph: &Graph, value: ValueId) -> Option<&Op> {
+    Some(graph.node(graph.producer(value)?)?.op())
+}
+
+/// Whether `value` is the output of a transpose by `permutation`.
+fn is_transpose_by(graph: &Graph, value: ValueId, permutation: &[usize]) -> bool {
+    let Some(Op::Transpose(attrs)) = producer_op(graph, value) else { return false };
+    attrs.permutation.iter().map(|axis| axis.index()).eq(permutation.iter().copied())
+}
+
+/// Whether `value` is the output of attention of 4-D operands in the heads
+/// layout and nothing else.
+fn is_plain_heads(graph: &Graph, value: ValueId) -> bool {
+    let Some(Op::Attention(attrs)) = producer_op(graph, value) else { return false };
+    attrs.layout == AttentionLayout::Heads
+        && attrs.past == Presence::Absent
+        && attrs.present == Presence::Absent
+        && attrs.nonpad_lengths == Presence::Absent
+        && attrs.qk_output.is_none()
 }
 
 /// Whether `value` is the output of a transpose that keeps every axis.

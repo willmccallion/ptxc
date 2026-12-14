@@ -19,8 +19,10 @@ struct HeadTensor {
 }
 
 impl HeadTensor {
-    /// 4-D operands are already in this layout; packed 3-D ones are
-    /// `(batch, sequence, heads * size)` and are regrouped.
+    /// 4-D operands in the heads layout are already in this layout;
+    /// sequence-major ones, `(batch, sequence, heads, size)`, and packed
+    /// 3-D ones, `(batch, sequence, heads * size)`, hold the same order and
+    /// are regrouped.
     fn of(
         tensor: &HostTensor,
         layout: AttentionLayout,
@@ -32,16 +34,24 @@ impl HeadTensor {
             (AttentionLayout::Heads, &[_, heads, sequence, size]) => {
                 Ok(Self { values, heads, sequence, size })
             }
+            (AttentionLayout::SequenceMajor, &[batch, sequence, heads, size]) => {
+                Ok(Self::regrouped(&values, [batch, sequence, heads, size]))
+            }
             (AttentionLayout::Packed { .. }, &[batch, sequence, hidden]) => {
                 let size = hidden / packed_heads;
-                let regrouped = Extents::from_dims(vec![batch, packed_heads, sequence, size])
-                    .indices()
-                    .map(|i| values[((i[0] * sequence + i[2]) * packed_heads + i[1]) * size + i[3]])
-                    .collect();
-                Ok(Self { values: regrouped, heads: packed_heads, sequence, size })
+                Ok(Self::regrouped(&values, [batch, sequence, packed_heads, size]))
             }
             _ => Err(Malformed::Operands.into()),
         }
+    }
+
+    /// `values`, stored `(batch, sequence, heads, size)`, regrouped by head.
+    fn regrouped(values: &[f64], [batch, sequence, heads, size]: [usize; 4]) -> Self {
+        let regrouped = Extents::from_dims(vec![batch, heads, sequence, size])
+            .indices()
+            .map(|i| values[((i[0] * sequence + i[2]) * heads + i[1]) * size + i[3]])
+            .collect();
+        Self { values: regrouped, heads, sequence, size }
     }
 
     fn at(&self, batch: usize, head: usize, position: usize) -> &[f64] {
@@ -229,7 +239,7 @@ fn head_counts(layout: AttentionLayout) -> Result<[usize; 2], InterpError> {
     let count =
         |heads: u64| usize::try_from(heads).map_err(|_| InterpError::TooLarge { elements: heads });
     match layout {
-        AttentionLayout::Heads => Ok([0, 0]),
+        AttentionLayout::Heads | AttentionLayout::SequenceMajor => Ok([0, 0]),
         AttentionLayout::Packed { q_heads, kv_heads } => {
             Ok([count(q_heads.get())?, count(kv_heads.get())?])
         }
@@ -246,8 +256,8 @@ const fn stage(output: QkOutput) -> usize {
     }
 }
 
-/// `(batch, heads, sequence, size)` back to packed `(batch, sequence,
-/// heads * size)`.
+/// `(batch, heads, sequence, size)` back to `(batch, sequence, heads,
+/// size)` order, packed or sequence-major.
 fn repack(heads: &[f64], dims: [usize; 4]) -> Vec<f64> {
     let [batch, count, sequence, size] = dims;
     Extents::from_dims(vec![batch, sequence, count, size])
@@ -294,7 +304,7 @@ pub(super) fn attention(
             qk.extend_from_slice(&row.stages[stage(output)]);
         }
     }
-    if matches!(attrs.layout, AttentionLayout::Packed { .. }) {
+    if matches!(attrs.layout, AttentionLayout::Packed { .. } | AttentionLayout::SequenceMajor) {
         y = repack(&y, [batch, query.heads, query.sequence, values.size]);
     }
     let mut stored = Vec::with_capacity(outputs.len());

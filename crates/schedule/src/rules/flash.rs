@@ -145,7 +145,13 @@ fn flash(
 /// `compute` as attention this rule schedules: a softmax sum whose logit
 /// sums the product of a load of Q and a load of K over one axis, and
 /// whose value is a load of V, all of one half-precision type `target`
-/// has an `m16n8k16` for with an f32 sum, each indexed by plain axes.
+/// has an `m16n8k16` for with an f32 sum.
+///
+/// Each axis is found by what reads it, not where: the query is the one
+/// spatial axis Q reads and K does not, the elements the one V reads and Q
+/// does not, the rest of the spatial axes the batch. So Q, K and V may be
+/// indexed in any order, and a head and its element may share one index,
+/// as packed attention reads `head * size + element`.
 fn attention(compute: &ComputeDef, target: &Target) -> Option<Attention> {
     let reduction = compute.outputs().first()?.expr.reduction()?;
     let TensorExpr::SoftmaxSum { axis: key, logit, value, .. } = reduction else { return None };
@@ -160,8 +166,12 @@ fn attention(compute: &ComputeDef, target: &Target) -> Option<Attention> {
     let instruction = half_mma(target, dtype).filter(|_| same)?;
     let reads_key = |index: &[ptxc_loop::ExprId]| axes_of(compute, index).contains(key);
     let (queries, keys) = if reads_key(&second.1) { (first, second) } else { (second, first) };
-    let query = *axes_of(compute, &queries.1).iter().rev().nth(1)?;
-    let elements = *axes_of(compute, &values.1).last()?;
+    let (query_axes, key_axes) = (axes_of(compute, &queries.1), axes_of(compute, &keys.1));
+    let query =
+        only(query_axes.iter().copied().filter(|axis| !key_axes.contains(axis) && *axis != depth))?;
+    let value_axes = axes_of(compute, &values.1);
+    let elements =
+        only(value_axes.into_iter().filter(|axis| axis != key && !query_axes.contains(axis)))?;
     let spatial = compute.iter_vars().iter_enumerated();
     let batch = spatial
         .filter(|(axis, iter)| {
@@ -182,6 +192,12 @@ fn attention(compute: &ComputeDef, target: &Target) -> Option<Attention> {
     })
 }
 
+/// The one axis of `axes`, if there is exactly one.
+fn only(mut axes: impl Iterator<Item = IterVarId>) -> Option<IterVarId> {
+    let axis = axes.next()?;
+    axes.next().is_none().then_some(axis)
+}
+
 /// The tensor `expr` loads, widened by a cast if at all, and its index.
 fn load(expr: &TensorExpr) -> Option<(TensorParamId, Vec<ptxc_loop::ExprId>)> {
     let read = match expr {
@@ -194,16 +210,14 @@ fn load(expr: &TensorExpr) -> Option<(TensorParamId, Vec<ptxc_loop::ExprId>)> {
     }
 }
 
-/// The axes `index` reads, in order, each index read whole as one axis.
+/// Every axis `index` reads, in any of its expressions.
 fn axes_of(compute: &ComputeDef, index: &[ptxc_loop::ExprId]) -> Vec<IterVarId> {
     index
         .iter()
-        .filter_map(|&expr| match compute.exprs().vars(expr)[..] {
-            [var] => match compute.vars()[var] {
-                IndexVar::Iter(axis) => Some(axis),
-                IndexVar::Loaded { .. } => None,
-            },
-            _ => None,
+        .flat_map(|&expr| compute.exprs().vars(expr))
+        .filter_map(|var| match compute.vars()[var] {
+            IndexVar::Iter(axis) => Some(axis),
+            IndexVar::Loaded { .. } => None,
         })
         .collect()
 }

@@ -34,6 +34,7 @@ text_words! {
 pub(super) fn encode(attrs: &AttentionAttrs) -> OpText {
     let mut fields = match attrs.layout {
         AttentionLayout::Heads => vec![("layout", AttrValue::word("heads"))],
+        AttentionLayout::SequenceMajor => vec![("layout", AttrValue::word("sequence_major"))],
         AttentionLayout::Packed { q_heads, kv_heads } => vec![
             ("layout", AttrValue::word("packed")),
             ("q_heads", AttrValue::int(q_heads.get())),
@@ -82,11 +83,12 @@ fn decode_layout(attrs: &mut Attrs) -> Result<AttentionLayout, ParseError> {
     let layout = attrs.take("layout")?;
     match layout.word()? {
         "heads" => Ok(AttentionLayout::Heads),
+        "sequence_major" => Ok(AttentionLayout::SequenceMajor),
         "packed" => Ok(AttentionLayout::Packed {
             q_heads: heads(&attrs.take("q_heads")?)?,
             kv_heads: heads(&attrs.take("kv_heads")?)?,
         }),
-        _ => Err(layout.bad("expected `heads` or `packed`")),
+        _ => Err(layout.bad("expected `heads`, `sequence_major` or `packed`")),
     }
 }
 

@@ -3411,3 +3411,28 @@ the old one.
 - **Reason:** composing rules is what makes small rules worth having; a
   sweep costs a topological walk, and the models settle in two or three.
 
+## D133. Attention transposed from and back to `(batch, sequence, heads, size)` runs in that layout
+
+- **Context:** BERT and GPT-2 split each of Q, K and V into heads as
+  `(batch, sequence, heads, size)`, transpose them to ONNX's `(batch,
+  heads, sequence, size)`, and transpose the output back: 48 transpose
+  kernels in each model, 1.8 ms of GPT-2 at batch 8 and 512 tokens (#331).
+- **Options:**
+  - inline the transposes into the attention's reads, leaving the output's
+    to a kernel or a permuted layout;
+  - rewrite the chain to ONNX's packed 3-D layout, whose output merges
+    head and element in one axis the tensor-core schedule cannot tile;
+  - a third, internal layout, `(batch, sequence, heads, size)`, the one
+    FlashAttention's own interface takes, as TensorRT's and ONNX
+    Runtime's multi-head attention fusions read the untransposed tensors.
+- **Choice:** `AttentionLayout::SequenceMajor`. A rule rewrites attention
+  whose operands are transposes from that layout, and whose output only a
+  transpose back reads, to attention in it. The type rule, text format,
+  interpreter and lowering read each operand and write the output at
+  `(batch, position, head, element)`; the FlashAttention rule finds its
+  axes by which operands read them, not by position, so either layout
+  tiles alike.
+- **Reason:** no transpose runs, the reshapes around attention are views
+  (D131), and the attention kernel reads 64-element rows as before: BERT-
+  base f16 at batch 8 drops 48 kernels and 0.5 ms, GPT-2 48 kernels and
+  1.8 ms, attention itself within 2%.
