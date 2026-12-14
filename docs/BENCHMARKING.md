@@ -193,7 +193,9 @@ PyTorch with cuDNN, with `cudnn.benchmark = True`.
 Reported: latency (median, p10, p90) and throughput (samples per second).
 
 `bench/models.json` lists the cases both harnesses run: each model in
-f32 and f16 at the batch sizes and sequence lengths above (D91). A case of
+f32 and f16 at the batch sizes and sequence lengths above (D91), and
+ResNet-50 and BERT-base in int8 and FP8 too, from the QDQ files of D124
+and D122. A case of
 a model of sequences has its length in its id, as
 `models/gpt2/f16/b8/s512`.
 
@@ -221,6 +223,12 @@ a model of sequences has its length in its id, as
   case's shapes alone, strongly typed, TF32 off, at optimization level 5;
   its enqueue captured in a CUDA graph and replayed on PyTorch's stream
   (D125).
+- **Quantized cases:** ptxc and TensorRT alone (D126). PyTorch has no run
+  of a QDQ file, and ONNX Runtime's CUDA provider puts some of its nodes
+  on the CPU, which its CUDA graphs refuse. TensorRT's outputs must stray
+  from PyTorch's f32 model no further than ONNX Runtime's CPU run of the
+  same file does, within 25% at the median and the 99th percentile, as
+  ptxc's must (D121).
 - **Inputs:** float inputs a fixed pattern of values in [-1, 1); integer
   inputs as `bench/models.json` describes each: token ids 7919 apart,
   wrapping around the model's vocabulary, BERT's attention mask all ones
