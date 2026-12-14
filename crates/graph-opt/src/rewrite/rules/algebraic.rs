@@ -24,6 +24,8 @@ const OUTPUT: Capture = Capture("y");
 /// - `x * 1` and `x + 0` are `x` where the constant does not broadcast `x`;
 /// - a transpose of a transpose is one transpose, and a reshape of a
 ///   reshape one reshape;
+/// - a `Gemm` between reshapes flattening and restoring its input's
+///   leading axes is a batched `MatMul`;
 /// - GELU's tanh approximation, written out, is one `Gelu`.
 pub(crate) fn algebraic() -> Vec<RewriteRule> {
     let mut rules = vec![
@@ -46,6 +48,7 @@ pub(crate) fn algebraic() -> Vec<RewriteRule> {
         OpTemplate::Composed { inner: INNER, outer: OUTPUT },
     ));
     rules.push(merged("reshape-of-reshape", "reshape", OpTemplate::Of(OUTPUT)));
+    rules.extend(super::unflattened_gemm::unflattened_gemm());
     rules.push(super::gelu::gelu_tanh());
     rules
 }
