@@ -347,4 +347,6 @@ One file per suite and framework:
 - It refuses the whole run if any file comes from uncommitted changes or
   another schema, or holds a case that is unverified or whose clocks moved
   (`held` false). A series during which the GPU reported a power or
-  thermal cap, its clocks held, is marked †.
+  thermal cap, its clocks held, is marked †. A baseline's series whose SM
+  clock the power cap pulled below the lock is published marked ‡, with
+  the lowest clock read at the end of one; ptxc's must hold (D129).

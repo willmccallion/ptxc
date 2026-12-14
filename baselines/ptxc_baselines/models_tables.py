@@ -5,7 +5,7 @@ beside them. Quantized cases have TensorRT alone to compare with (D126)."""
 
 from dataclasses import dataclass
 
-from .tables import NONE, Results, Timing, speed, table
+from .tables import NONE, Results, Timing, mark, speed, table
 
 #: The baselines, by framework name, with the names their columns take.
 BASELINES = {
@@ -62,8 +62,8 @@ def rows(loaded: dict[str, Results]) -> list[Row]:
 
 
 def milliseconds(timing: Timing | None) -> str:
-    """`timing`'s median in milliseconds."""
-    return NONE if timing is None else f"{timing.median_us / 1000:,.2f}"
+    """`timing`'s median in milliseconds, marked if the GPU capped it."""
+    return NONE if timing is None else f"{timing.median_us / 1000:,.2f}{mark(timing)}"
 
 
 def times(ratio: float | None) -> str:

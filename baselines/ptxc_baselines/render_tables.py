@@ -8,7 +8,7 @@ models, a table of the tuning against TVM's between the `tuning` markers,
 and where it timed builds, a table of them between the `build` markers.
 A suite with no ptxc results in the run is left as it was. Results from
 uncommitted code, a case that was not verified, and a series whose clocks
-moved are refused."""
+moved are refused, but for a baseline's slowed by the power cap (D129)."""
 
 import os
 from collections.abc import Callable
