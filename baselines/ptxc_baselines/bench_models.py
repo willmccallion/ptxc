@@ -259,12 +259,15 @@ def mismatch(actual: list[np.ndarray], expected: list[np.ndarray], case: ModelCa
 def run_case(case: ModelCase) -> tuple[dict[str, dict], list[str]]:
     """The case timed on PyTorch eager and on each baseline whose outputs
     are within the case's tolerance of PyTorch's, each framework's results
-    entry by its name; and why each other baseline was not timed."""
+    entry by its name; and why each other baseline was not timed. Each
+    baseline's state is released before the next is built."""
     configure_for_timing()
     spec = models.in_dtype(models.MODELS[case.model](), case.dtype)
     arrays = case_inputs(case, spec)
     torch_launch, expected = torch_run(case, spec, arrays)
     entries = {"pytorch": timed(case, torch_launch)}
+    del torch_launch
+    release_device_memory()
     shapes = [output.shape for output in expected]
     baselines = {
         "torch-compile": ("torch.compile", lambda: compiled_run(case, spec, arrays)),
@@ -273,13 +276,39 @@ def run_case(case: ModelCase) -> tuple[dict[str, dict], list[str]]:
     }
     problems = []
     for name, (label, run_baseline) in baselines.items():
-        ran = run_baseline()
-        problem = ran if isinstance(ran, str) else mismatch(ran[1], expected, case)
+        entry, problem = checked_and_timed(case, run_baseline, expected)
+        release_device_memory()
         if problem is not None:
             problems.append(f"{label}: {problem}")
             continue
-        entries[name] = timed(case, ran[0])
+        entries[name] = entry
     return entries, problems
+
+
+def checked_and_timed(case: ModelCase, run_baseline, expected: list[np.ndarray]):
+    """The results entry of the baseline `run_baseline` builds, if its
+    outputs are within the case's tolerance of `expected`; or why it was not
+    timed. Its launch is dropped on return."""
+    ran = run_baseline()
+    problem = ran if isinstance(ran, str) else mismatch(ran[1], expected, case)
+    if problem is not None:
+        return None, problem
+    return timed(case, ran[0]), None
+
+
+def release_device_memory() -> None:
+    """Frees what the last baseline left on the device, so the next builds
+    with the GPU's memory to itself: objects only reference cycles still
+    reach, torch.compile's compiled code and the pools of its CUDA graphs,
+    and the blocks PyTorch's allocator caches, which TensorRT and ONNX
+    Runtime, allocating outside it, cannot use."""
+    import gc
+
+    import torch
+
+    gc.collect()
+    torch._dynamo.reset()
+    torch.cuda.empty_cache()
 
 
 def run(out: Path, only: str | None) -> list[str]:

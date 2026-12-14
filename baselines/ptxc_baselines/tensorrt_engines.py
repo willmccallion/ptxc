@@ -69,11 +69,13 @@ def fixed_profile(builder: trt.Builder, shapes: dict[str, tuple[int, ...]]):
 @dataclass
 class CapturedEngine:
     """An engine's enqueue captured in a CUDA graph, with everything the
-    graph's pointers reach, which must outlive its replays."""
+    graph's pointers reach, which must outlive its replays. Fields are
+    released in order, so the context goes before its engine, as TensorRT
+    requires."""
 
     graph: object
-    engine: object
     context: object
+    engine: object
     inputs: dict
     outputs: list
 
@@ -105,7 +107,7 @@ def engine_run(
     graph = torch.cuda.CUDAGraph()
     with torch.cuda.graph(graph):
         context.execute_async_v3(torch.cuda.current_stream().cuda_stream)
-    captured = CapturedEngine(graph, engine, context, device_inputs, outputs)
+    captured = CapturedEngine(graph, context, engine, device_inputs, outputs)
     captured.launch()
     torch.cuda.synchronize()
     return captured.launch, [output.float().cpu().numpy() for output in outputs]
