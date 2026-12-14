@@ -80,11 +80,11 @@ graph(%x0: bf16[2, 1, 4, 3]) {
     assert!(remainders[0] < first_loop, "{module}");
 }
 
-/// A 1 by 1 convolution over 28 by 28 images in 128 by 128 tiles: each
-/// lane's accumulators lie on 8 output rows, two in each of its 4 tiles of
+/// A 1 by 1 convolution over 28 by 28 images in 64 by 64 tiles: each
+/// lane's accumulators lie on 4 output rows, two in each of its 2 tiles of
 /// 16 rows. Storing them NCHW finds each row's image and place in it: a
 /// quotient by the image's 784 pixels, and by 28 for its row, and two
-/// remainders by 28. Those 32 divisions are each made once, however many of
+/// remainders by 28. Those 16 divisions are each made once, however many of
 /// the row's columns the lane stores.
 #[test]
 fn a_convolutions_epilogue_divides_each_of_a_lanes_rows_once() {
@@ -108,5 +108,5 @@ graph(%x0: f16[8, 64, 28, 28], %x1: f16[128, 64, 1, 1]) {
 
     let epilogue = &module[module.rfind("mma.sync").unwrap()..];
     let divides = |line: &&str| line.contains("div.u32") || line.contains("rem.u32");
-    assert_eq!(epilogue.lines().filter(divides).count(), 32, "{module}");
+    assert_eq!(epilogue.lines().filter(divides).count(), 16, "{module}");
 }
