@@ -5,12 +5,14 @@
 //! are checked against the eager executor's before a case is timed.
 
 mod cases;
+mod inputs;
 pub(crate) mod tune;
 
 use super::Timing;
 use crate::clocks::{ClockError, GpuIdentity, ensure_idle};
 use crate::results::{Case, Framework, Results, ResultsError};
 use cases::{ModelCase, ModelParams, cases};
+use inputs::inputs;
 use ptxc_compiler::{Compilation, Lowered, RecordError, StaleRecord, TuningRecords};
 use ptxc_core::{ByteSize, HostTensor};
 use ptxc_cuda::{Context, CudaError, Device, DeviceBuffer, DeviceOrdinal, Driver, Stream};
@@ -43,7 +45,7 @@ pub(crate) enum ModelsError {
     Runtime(#[from] ptxc_runtime::RuntimeError),
     #[error(transparent)]
     Target(#[from] ptxc_target::UnsupportedSm),
-    #[error("a model takes an input that is neither a float nor an i64")]
+    #[error("a model takes an input bench/models.json gives no values for")]
     Inputs,
     #[error("a run's bytes do not fit the host")]
     TooLarge,
@@ -116,7 +118,7 @@ fn run_case(
     device: &Device,
 ) -> Result<Result<[Case<ModelParams>; 3], String>, ModelsError> {
     let program = compile(case, records)?;
-    let inputs = case.inputs(&program).ok_or(ModelsError::Inputs)?;
+    let inputs = inputs(&program, &case.integer_inputs).ok_or(ModelsError::Inputs)?;
     let eager = Executor::eager(load(program, device)?);
     let expected = eager.run(&inputs)?;
     let mut graphed = eager.capture()?;

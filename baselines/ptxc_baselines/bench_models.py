@@ -9,7 +9,7 @@ Runtime's outputs against PyTorch's, within the tolerance of their type."""
 import json
 import math
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -38,9 +38,9 @@ class ModelCase:
     dtype: str
     batch: int
     sequence: int | None
-    #: The token ids' vocabulary, for a model whose integer inputs are
-    #: token ids.
-    vocabulary: int | None = None
+    #: What each integer input holds, by its name, as `bench/models.json`
+    #: gives it: `"zeros"`, `"ones"`, or `{"tokens": <vocabulary>}`.
+    integer_inputs: dict = field(default_factory=dict, hash=False)
 
     @property
     def id(self) -> str:
@@ -61,7 +61,7 @@ def cases() -> list[ModelCase]:
     model in each of its types, at each batch size and sequence length."""
     definition = json.loads(DEFINITION.read_text())
     return [
-        ModelCase(model["name"], dtype, batch, sequence, model.get("vocabulary"))
+        ModelCase(model["name"], dtype, batch, sequence, model.get("integer_inputs", {}))
         for model in definition["models"]
         for dtype in model["dtypes"]
         for batch in model["batches"]
@@ -87,23 +87,31 @@ def token_ids(count: int, vocabulary: int) -> np.ndarray:
     return np.arange(count, dtype=np.int64) * TOKEN_STEP % vocabulary
 
 
+def filled(fill: str | dict, shape: tuple) -> np.ndarray:
+    """An integer input of `shape` as `fill` says, as `ptxc-bench models`
+    fills it."""
+    if fill == "ones":
+        return np.ones(shape, dtype=np.int64)
+    if fill == "zeros":
+        return np.zeros(shape, dtype=np.int64)
+    return token_ids(math.prod(shape), fill["tokens"]).reshape(shape)
+
+
 def case_inputs(case: ModelCase, spec: models.Export) -> list[np.ndarray]:
     """The inputs `ptxc-bench models` gives the case: float inputs the
-    pattern, in the model's type; integer inputs token ids for a model with
-    a vocabulary, and zeros otherwise."""
+    pattern, in the model's type, and integer inputs as the definition
+    describes each."""
     sizes = {"batch": case.batch, "sequence": case.sequence}
     arrays = []
-    for example, dims in zip(spec.inputs, spec.dims, strict=True):
+    for name, example, dims in zip(spec.input_names, spec.inputs, spec.dims, strict=True):
         shape = tuple(
             sizes[dims[axis]] if axis in dims else n for axis, n in enumerate(example.shape)
         )
         if example.is_floating_point():
             dtype = np.float16 if case.dtype == "f16" else np.float32
             arrays.append(pattern(math.prod(shape)).reshape(shape).astype(dtype))
-        elif case.vocabulary is not None:
-            arrays.append(token_ids(math.prod(shape), case.vocabulary).reshape(shape))
         else:
-            arrays.append(np.zeros(shape, dtype=np.int64))
+            arrays.append(filled(case.integer_inputs[name], shape))
     return arrays
 
 

@@ -3,7 +3,13 @@
   "models": [
     { "name": "mlp", "dtypes": ["f32", "f16"], "batches": [1, 64, 1024] },
     { "name": "resnet50", "dtypes": ["f32", "f16"], "batches": [1, 8, 32, 64] },
-    { "name": "bert-base", "dtypes": ["f32", "f16"], "batches": [1, 8, 32], "sequences": [128] },
-    { "name": "gpt2", "dtypes": ["f32", "f16"], "batches": [1, 8], "sequences": [128, 512], "vocabulary": 50257 }
+    {
+      "name": "bert-base", "dtypes": ["f32", "f16"], "batches": [1, 8, 32], "sequences": [128],
+      "integer_inputs": { "input_ids": { "tokens": 30522 }, "attention_mask": "ones", "token_type_ids": "zeros" }
+    },
+    {
+      "name": "gpt2", "dtypes": ["f32", "f16"], "batches": [1, 8], "sequences": [128, 512],
+      "integer_inputs": { "input_ids": { "tokens": 50257 } }
+    }
   ]
 }
