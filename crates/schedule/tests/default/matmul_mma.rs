@@ -40,18 +40,20 @@ fn an_f16_product_gives_blocks_of_four_warps_a_64_by_64_tile_each() {
 }
 
 #[test]
-fn a_product_with_a_grid_of_32_large_tiles_takes_them_and_a_smaller_one_does_not() {
-    let large = product(DType::F16, [32, 128, 128, 16], PLAIN);
-    let square = product(DType::F16, [1, 1024, 512, 16], PLAIN);
-    let small = product(DType::F16, [1, 1024, 384, 32], PLAIN);
+fn a_ragged_product_with_a_grid_of_32_large_tiles_takes_them_and_a_smaller_one_does_not() {
+    // 8 by 8 large tiles over 1000 by 1000, 2 by 2 over each of 32
+    // batches of 129 by 129, and 8 by 3 over 1000 by 384, too few.
+    let large = product(DType::F16, [1, 1000, 1000, 16], PLAIN);
+    let batched = product(DType::F16, [32, 129, 129, 16], PLAIN);
+    let small = product(DType::F16, [1, 1000, 384, 32], PLAIN);
     let kernels = [&large, &small]
         .map(|compute| default_schedule(Arc::clone(compute), &target()).unwrap().lower());
 
-    let [(_, large_launch), (_, square_launch), (_, small_launch)] =
-        [large, square, small].map(scheduled);
+    let [(_, large_launch), (_, batched_launch), (_, small_launch)] =
+        [large, batched, small].map(scheduled);
 
-    assert_eq!(launch_dims(large_launch), ([32, 1, 1], [32, 2, 2]));
-    assert_eq!(launch_dims(square_launch), ([32, 1, 1], [32, 2, 2]));
+    assert_eq!(launch_dims(large_launch), ([64, 1, 1], [32, 2, 2]));
+    assert_eq!(launch_dims(batched_launch), ([128, 1, 1], [32, 2, 2]));
     // The large tile has two stages of its 128 by 32 and 32 by 128 slices,
     // the small one four of its 64 by 32 and 32 by 64 ones.
     assert_eq!(kernels[0].smem().get(), 2 * 2 * 128 * 32 * 2);
@@ -68,14 +70,26 @@ fn a_product_with_a_grid_of_32_large_tiles_takes_them_and_a_smaller_one_does_not
 }
 
 #[test]
+fn a_product_of_whole_small_tiles_takes_them_however_many() {
+    // BERT's projections at batch 8, and a square of 256 by 256 small tiles.
+    let projection = product(DType::F16, [1, 1024, 768, 768], PLAIN);
+    let square = product(DType::F16, [1, 16384, 16384, 16], PLAIN);
+
+    let [(_, projection_launch), (_, square_launch)] = [projection, square].map(scheduled);
+
+    assert_eq!(launch_dims(projection_launch), ([192, 1, 1], [32, 2, 2]));
+    assert_eq!(launch_dims(square_launch), ([65536, 1, 1], [32, 2, 2]));
+}
+
+#[test]
 fn a_product_shorter_or_narrower_than_the_large_tile_takes_the_small_one() {
     // 32 large tiles would cover each, 4 rows or 4 columns of them in use.
     let short = product(DType::F16, [16, 4, 136, 16], PLAIN);
     let narrow = product(DType::F16, [16, 136, 4, 16], PLAIN);
 
     let narrower = product(DType::F16, [32, 128, 100, 16], PLAIN);
-    // Few batches of many large tiles each still take them.
-    let batched = product(DType::F16, [4, 256, 1024, 16], PLAIN);
+    // Few batches of many large tiles each, ragged, still take them.
+    let batched = product(DType::F16, [4, 250, 1000, 16], PLAIN);
 
     let [(_, short_launch), (_, narrow_launch), (_, narrower_launch), (_, batched_launch)] =
         [short.clone(), narrow, narrower, batched].map(scheduled);
@@ -90,9 +104,9 @@ fn a_product_shorter_or_narrower_than_the_large_tile_takes_the_small_one() {
 
 #[test]
 fn a_products_blocks_run_in_groups_of_eight_rows_a_column_at_a_time() {
-    // 24 rows of large tiles by 8 columns: block b computes row
+    // 24 rows of large tiles by 8 columns, ragged: block b computes row
     // 8 * (b / 64) + b % 8 and column (b / 8) % 8.
-    let compute = product(DType::F16, [1, 3072, 1024, 16], PLAIN);
+    let compute = product(DType::F16, [1, 3000, 1000, 16], PLAIN);
 
     let (text, launch) = scheduled(compute);
 
@@ -107,9 +121,9 @@ fn a_products_blocks_run_in_groups_of_eight_rows_a_column_at_a_time() {
 #[test]
 fn a_group_is_as_tall_as_the_largest_divisor_of_the_rows_up_to_eight() {
     // 9 batches of 6 rows by 2 columns of small tiles, the rows one group;
-    // 11 rows by 9 columns of large tiles, which no group divides.
+    // 11 rows by 9 columns of large tiles, ragged, which no group divides.
     let six = product(DType::F16, [9, 384, 128, 16], PLAIN);
-    let eleven = product(DType::F16, [1, 1408, 1152, 16], PLAIN);
+    let eleven = product(DType::F16, [1, 1400, 1100, 16], PLAIN);
 
     let [(six_text, six_launch), (eleven_text, eleven_launch)] =
         [six.clone(), eleven].map(scheduled);
@@ -125,10 +139,10 @@ fn a_group_is_as_tall_as_the_largest_divisor_of_the_rows_up_to_eight() {
 
 #[test]
 fn a_grid_the_gpu_holds_at_once_keeps_its_rows_in_order() {
-    // 8 by 8 large tiles, and 24 by 4: 64 and 96 blocks, as many as the
-    // GPU holds at once.
-    let square = product(DType::F16, [1, 1024, 1024, 16], PLAIN);
-    let tall = product(DType::F16, [1, 3072, 512, 16], PLAIN);
+    // 8 by 8 large tiles, and 24 by 4, ragged: 64 and 96 blocks, as many
+    // as the GPU holds at once.
+    let square = product(DType::F16, [1, 1000, 1000, 16], PLAIN);
+    let tall = product(DType::F16, [1, 3000, 500, 16], PLAIN);
 
     let [(square_text, square_launch), (tall_text, tall_launch)] = [square, tall].map(scheduled);
 

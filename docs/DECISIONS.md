@@ -3454,3 +3454,27 @@ the old one.
   (D98). Tensor cores keep the tile as stored.
 - **Reason:** f32 ResNet-50 at batch 8 drops from 32.7 to 11.4 ms, against
   PyTorch eager's 10.95 and torch.compile's 10.34.
+
+## D135. A product of whole small tensor-core tiles takes them
+
+- **Context:** the tensor-core rule took its 128 by 128 tile, pipelined
+  over two stages, wherever the output held 32 of them (D74), and its 64
+  by 64 tile, over four stages, elsewhere. BERT-base's products at batch 8
+  (1024 by 768 by 768 and the like) ran at 19 to 27 TFLOPS against
+  cuBLAS's 30 to 35, 70% of the model's time (#333).
+- **Options:** keep the large tile and split the depth, or choose the
+  smaller tile by a model of waves; or measure where each tile wins.
+- **Result:** over the f16 GEMM sweep the small tile is faster on every
+  output that is whole small tiles, from 3% on 2048³ to 37% on 1024 by 768
+  by 768, the same on 4096³ and 2% slower on 8192³; slower only where it
+  leaves ragged edges, 7% on 1000³ and 14% on 3000³. Its four stages hide
+  the latency of a short depth the large tile's two cannot, and its 64 by
+  64 blocks fill the last wave. A third stage gives the large tile nothing,
+  as shared memory holds no third.
+- **Choice:** a product or convolution whose output is whole small tiles
+  takes the small tile; others take the large tile where it fills the GPU
+  as before.
+- **Reason:** at batch 8 BERT-base drops from 9.60 to 7.82 ms in f16,
+  10.73 to 8.76 in int8 and 9.65 to 8.45 in FP8, ResNet-50 from 4.88 to
+  4.64 in f16 and 5.43 to 4.94 in int8, GPT-2 at 512 tokens from 43.1 to
+  40.8; GPT-2's logits, 50257 wide, keep the large tile.

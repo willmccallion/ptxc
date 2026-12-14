@@ -92,23 +92,36 @@ pub(crate) fn tiled_on_tensor_cores(
     schedule.apply(Primitive::Tensorize { m, n, k, instruction })
 }
 
-/// The large tile where the output of `loops`, with `shape`'s `mma`, is at
-/// least as tall and wide as one and needs `FULL_GRID` of them, and the
-/// small one otherwise: a large tile over a few rows or columns computes
-/// mostly overhang (D74).
+/// The small tile where the output of `loops`, with `shape`'s `mma`, is
+/// whole small tiles; elsewhere the large tile where the output is at least
+/// as tall and wide as one and needs `FULL_GRID` of them, and the small
+/// one otherwise, as a large tile over a few rows or columns computes
+/// mostly overhang (D74, D135).
 pub(crate) fn default_tile(
     schedule: &Schedule<Open>,
     loops: &GemmLoops,
     shape: MmaShape,
 ) -> TensorCoreTile {
     let extent = |id: LoopId| schedule.loops().loops()[id].extent.get();
-    let batch: u64 = loops.batch.iter().map(|&id| extent(id)).product();
-    let tile_rows = LARGE.warps.rows * LARGE.per_warp.rows * shape.m.get();
-    let tile_columns = LARGE.warps.columns * LARGE.per_warp.columns * shape.n.get();
     let [rows, columns] = [extent(loops.row), extent(loops.column)];
+    let [small_rows, small_columns] = block_extents(SMALL, shape);
+    if rows.is_multiple_of(small_rows) && columns.is_multiple_of(small_columns) {
+        return SMALL;
+    }
+    let batch: u64 = loops.batch.iter().map(|&id| extent(id)).product();
+    let [tile_rows, tile_columns] = block_extents(LARGE, shape);
     let fills = rows >= tile_rows && columns >= tile_columns;
     let tiles = batch * rows.div_ceil(tile_rows) * columns.div_ceil(tile_columns);
     if fills && tiles >= FULL_GRID { LARGE } else { SMALL }
+}
+
+/// The rows and columns of output one block of `tile` computes with
+/// `shape`'s `mma`.
+const fn block_extents(tile: TensorCoreTile, shape: MmaShape) -> [u64; 2] {
+    [
+        tile.warps.rows * tile.per_warp.rows * shape.m.get(),
+        tile.warps.columns * tile.per_warp.columns * shape.n.get(),
+    ]
 }
 
 /// Both `operands`' staged tiles swizzled as CUTLASS's layouts are, so the
