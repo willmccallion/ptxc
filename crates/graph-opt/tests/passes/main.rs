@@ -14,6 +14,7 @@ mod layout;
 mod manager;
 mod partition;
 mod simplify;
+mod unflattened_gemm;
 
 use ptxc_graph::Graph;
 use ptxc_graph::text::{parse, print};

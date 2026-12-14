@@ -5,6 +5,7 @@ mod attention;
 mod canonical;
 mod gelu;
 mod qdq;
+mod unflattened_gemm;
 
 pub(crate) use algebraic::algebraic;
 pub(crate) use attention::attention;

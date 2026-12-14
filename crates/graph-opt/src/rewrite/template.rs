@@ -62,6 +62,14 @@ pub(crate) enum OpTemplate {
     /// A reshape of a vector of `C` elements to `[C, 1, ..., 1]`, of the
     /// captured value's rank, so it scales that value along its first axis.
     AlongFirstAxisOf(Capture),
+    /// A reshape to the captured `leading` value's shape with its last
+    /// axis that of the captured `last` value.
+    ReshapedLike {
+        /// The value whose axes but the last the result keeps.
+        leading: Capture,
+        /// The value whose last axis the result ends with.
+        last: Capture,
+    },
     /// The transpose doing `outer`'s transpose after `inner`'s.
     Composed {
         /// The value the first transpose gives.
@@ -141,6 +149,14 @@ impl OpTemplate {
                 let dims =
                     std::iter::once(length).chain(std::iter::repeat_n(1, rank.checked_sub(1)?));
                 Some(Op::Reshape(Shape::new(dims.map(Dim::new).collect()).ok()?))
+            }
+            Self::ReshapedLike { leading, last } => {
+                let dims_of = |capture: &Capture| {
+                    Some(graph.value(*bindings.get(capture)?).ty().shape().dims().to_vec())
+                };
+                let (mut dims, last) = (dims_of(leading)?, *dims_of(last)?.last()?);
+                *dims.last_mut()? = last;
+                Some(Op::Reshape(Shape::new(dims).ok()?))
             }
             Self::Composed { inner, outer } => {
                 let (Op::Transpose(first), Op::Transpose(second)) =
