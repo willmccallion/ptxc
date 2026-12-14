@@ -4,9 +4,10 @@
 
 use super::NodeContext;
 use super::conv::{Products, convolved, geometry};
-use super::matmul::product_reads;
+use super::matmul::{dims, product_reads};
+use super::quant_sum::{IntegerSum, centered};
 use crate::builder::{GroupBuilder, Operand, StageBuilder};
-use crate::compose::{add, div, f32, max, min, mul, sub, unary};
+use crate::compose::{add, div, f32, max, min, mul, unary};
 use crate::error::LowerError;
 use crate::precision::{convert, promote};
 use crate::stage::{Binding, LoweredGroup, TableId};
@@ -161,19 +162,20 @@ pub(super) fn dequantize(
     Ok(group.finish())
 }
 
-/// `x - zero_point`, exactly, in `i64`.
-fn centered(x: &Operand, zero_point: TensorExpr) -> TensorExpr {
-    sub(convert(x.expr.clone(), x.dtype, DType::I64), zero_point)
-}
-
-/// An exact integer sum rescaled onto the output grid: the multiplier
-/// `a_scale * b_scale / y_scale` in f32, then rounded and shifted.
-fn requantized(sum: TensorExpr, [a, b]: [&Map; 2], y: &Map, dtype: DType) -> Option<TensorExpr> {
+/// An exact integer sum, of `sum_dtype`, rescaled onto the output grid: the
+/// multiplier `a_scale * b_scale / y_scale` in f32, then rounded and
+/// shifted.
+fn requantized(
+    (sum, sum_dtype): (TensorExpr, DType),
+    [a, b]: [&Map; 2],
+    y: &Map,
+    dtype: DType,
+) -> Option<TensorExpr> {
     // NOTE: the reference multiplies the sum by the multiplier in f64; ptxc
     // uses f32, as GPU epilogues do, so a rounding tie can land one step
     // apart once the sum passes 2^24.
     let multiplier = div(mul(a.scale.clone(), b.scale.clone()), y.scale.clone());
-    let scaled = mul(convert(sum, DType::I64, DType::F32), multiplier);
+    let scaled = mul(convert(sum, sum_dtype, DType::F32), multiplier);
     on_grid(round(scaled), y.zero_point.clone(), dtype)
 }
 
@@ -221,15 +223,19 @@ pub(super) fn qmatmul(
             DType::F32,
         )
     } else {
-        let centered_lhs = centered(&product.lhs, a.zero_point.clone());
-        (mul(centered_lhs, centered(&product.rhs, b.zero_point.clone())), DType::I64)
+        let depth = dims(cx, lhs).last().map_or(0, |dim| dim.get());
+        let integer = IntegerSum::of(&attrs.a, &attrs.b, depth);
+        let term = integer
+            .term((&product.lhs, a.zero_point.clone()), (&product.rhs, b.zero_point.clone()));
+        (term, integer.dtype())
     };
     let sum =
         TensorExpr::Reduce { op: ReduceOp::Sum, axes: vec![product.inner], body: Box::new(terms) };
     let result = match y_maps {
         Some(y_maps) => {
             let y = y_maps.at(&mut stage, |_| None).ok_or_else(missing)?;
-            requantized(sum, [&a, &b], &y, dtype).ok_or_else(|| cx.unsupported(dtype))?
+            requantized((sum, sum_dtype), [&a, &b], &y, dtype)
+                .ok_or_else(|| cx.unsupported(dtype))?
         }
         None => dequantized((sum, sum_dtype), [&a, &b], dtype),
     };
@@ -277,25 +283,28 @@ pub(super) fn qconv(cx: &NodeContext<'_>, attrs: &QConvAttrs) -> Result<LoweredG
     let x_map = x_maps.at(&mut stage, |_| None).ok_or_else(missing)?;
     let w_map = w_maps.at(&mut stage, |_| Some(*feature)).ok_or_else(missing)?;
     let y_map = y_maps.at(&mut stage, |_| None).ok_or_else(missing)?;
+    let weight_dims = cx.graph.value(weights).ty().shape().dims();
+    let depth = weight_dims.iter().skip(1).map(|dim| dim.get()).product();
+    let integer = IntegerSum::of(&attrs.input, &attrs.weights, depth);
     let product = |value: Operand, weight: Operand| {
-        mul(centered(&value, x_map.zero_point.clone()), centered(&weight, w_map.zero_point.clone()))
+        integer.term((&value, x_map.zero_point.clone()), (&weight, w_map.zero_point.clone()))
     };
     let input_dtype = cx.graph.value(input).ty().dtype();
     let padding = x_maps
         .single_zero_point()
         .and_then(|zero_point| Scalar::int(input_dtype, zero_point))
         .ok_or_else(missing)?;
-    let zero = TensorExpr::Const(Scalar::i64(0));
-    let products = Products { values: [input, weights], product: &product, padding, zero };
+    let products =
+        Products { values: [input, weights], product: &product, padding, zero: integer.zero() };
     let sum = convolved(cx, &mut stage, &products, &geometry, (*sample, *feature, outs))?;
     let biased = match bias {
         Some(bias) => {
             let shift = stage.load(Binding::Value(bias), vec![*feature]);
-            add(sum, convert(shift.expr, shift.dtype, DType::I64))
+            add(sum, convert(shift.expr, shift.dtype, integer.dtype()))
         }
         None => sum,
     };
-    let result = requantized(biased, [&x_map, &w_map], &y_map, dtype)
+    let result = requantized((biased, integer.dtype()), [&x_map, &w_map], &y_map, dtype)
         .ok_or_else(|| cx.unsupported(dtype))?;
     stage.output(Binding::Value(output), result);
     let stage = cx.finish(stage)?;
