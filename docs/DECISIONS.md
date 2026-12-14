@@ -3095,7 +3095,6 @@ the old one.
   to honour it. On GPT-2 in f16 at a locked 2295 MHz the skip takes 2.382
   and 14.61 ms at batches 1 and 8 against 2.416 and 14.94 ms without it,
   1.4 and 2.2% faster, and it grows with the sequence.
-||||||| parent of c7a6a7c (Quantize the target models to QDQ with ONNX Runtime)
 
 ## D120. Quantized models come from ONNX Runtime's static QDQ quantizer
 
@@ -3312,4 +3311,3 @@ the old one.
   tensor cores compute. BERT-base int8 drops to 11.3 ms and ResNet-50 int8
   to 5.9 ms, summed over `ptxc profile`'s eager steps. D61's corrections
   remain the way to bring asymmetric models onto tensor cores.
-||||||| parent of a500ed5 (Time the int8 and FP8 models on ptxc and TensorRT)
