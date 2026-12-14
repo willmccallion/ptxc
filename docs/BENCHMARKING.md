@@ -195,7 +195,7 @@ Reported: latency (median, p10, p90) and throughput (samples per second).
 `bench/models.json` lists the cases both harnesses run: each model in
 f32 and f16 at the batch sizes and sequence lengths above (D91). A case of
 a model of sequences has its length in its id, as
-`models/gpt2/f16/b8/s512`. torch.compile joins them in M6.
+`models/gpt2/f16/b8/s512`.
 
 - **ptxc:** each model is compiled for the case's batch, captured by
   `Executor<Graphed>`, and its replays timed on the executor's stream.
@@ -208,6 +208,11 @@ a model of sequences has its length in its id, as
   type, accumulating in f32 without TF32 as its references do (D88), but
   with cuDNN free to time its algorithms and keep the fastest rather than
   held to deterministic ones.
+- **torch.compile:** the same module compiled with
+  `mode="max-autotune"`, Inductor's kernels autotuned and replayed from
+  CUDA graphs, for the case's shapes alone (`dynamic=False`), with
+  PyTorch eager's numerics; timed after three calls, the first compiling
+  it and the next recording its graphs.
 - **ONNX Runtime:** the same file on the CUDA execution provider with CUDA
   graphs and its default graph optimisations, but TF32 off, which it would
   otherwise turn on for f32; its inputs and outputs bound on the device. It queues on PyTorch's stream without waiting, so the same
