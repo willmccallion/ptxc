@@ -35,6 +35,7 @@ pub(crate) const fn unary(op: UnaryOp, dtype: DType) -> Result<DType, ComputeErr
         }
         UnaryOp::Exp
         | UnaryOp::Expm1
+        | UnaryOp::FastExp
         | UnaryOp::Log
         | UnaryOp::Log1p
         | UnaryOp::Sqrt

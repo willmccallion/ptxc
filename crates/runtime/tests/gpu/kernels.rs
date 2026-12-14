@@ -4,7 +4,9 @@
 
 use crate::device::{
     check_against_interpreter, lowered, match_interpreter, match_interpreter_exactly, pipelined,
+    run_on_device,
 };
+use ptxc_core::convert::{f64_to_f32, int_to_f32};
 use ptxc_core::float::{F16, Overflow};
 use ptxc_core::{DType, Dim, HostTensor, Shape, TensorData};
 use ptxc_loop::{
@@ -113,6 +115,32 @@ fn every_unary_math_program_matches_bit_for_bit() {
     for op in ops {
         let compute = elementwise(&[DType::F32], length, |x| unary(op, &x[0]));
         check_against_interpreter(compute, &[vector(values.clone())]);
+    }
+}
+
+#[test]
+fn the_fast_exponential_is_within_its_bound_of_e_to_the_x() {
+    // From -88 to 88 in steps of 1/64, through every binade's scale, and
+    // the ends where `e^x` overflows and underflows f32.
+    let mut values: Vec<f32> = (-88 * 64..=88 * 64).map(|k| int_to_f32(k) / 64.0).collect();
+    values.extend([f32::NEG_INFINITY, -200.0, 0.0, -0.0, f32::NAN]);
+    let length = u64::try_from(values.len()).unwrap();
+    let compute = elementwise(&[DType::F32], length, |x| unary(UnaryOp::FastExp, &x[0]));
+
+    let outputs = run_on_device(&lowered(compute), &[vector(values.clone())]);
+
+    let TensorData::F32(actual) = outputs[0].data() else { panic!("{outputs:?}") };
+    for (&x, &actual) in values.iter().zip(actual) {
+        let exact = f64::from(f64_to_f32(f64::from(x).exp()));
+        let error = (f64::from(actual) - exact).abs();
+        let within = if exact.is_nan() {
+            actual.is_nan()
+        } else if exact == 0.0 || exact.is_infinite() {
+            f64::from(actual) == exact
+        } else {
+            error <= exact * 2f64.powi(-17)
+        };
+        assert!(within, "fast_exp({x}) = {actual}, e^x = {exact}");
     }
 }
 

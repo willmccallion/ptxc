@@ -42,8 +42,10 @@ fn binary(op: BinaryOp, lhs: ValueExpr, rhs: ValueExpr) -> ValueExpr {
     ValueExpr::Binary(op, Box::new(lhs), Box::new(rhs))
 }
 
+/// `e^value` by the GPU's approximate exponential: the weights and rescale
+/// a tensorized softmax sum packs into f16 need no more (D137).
 fn exp(value: ValueExpr) -> ValueExpr {
-    ValueExpr::Unary(UnaryOp::Exp, Box::new(value))
+    ValueExpr::Unary(UnaryOp::FastExp, Box::new(value))
 }
 
 const fn zero() -> Scalar {
