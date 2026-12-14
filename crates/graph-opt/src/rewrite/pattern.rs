@@ -1,6 +1,6 @@
 //! `Pattern`: the left-hand side of a rule, matched against the graph.
 
-use ptxc_graph::{Graph, NodeId, ValueId};
+use ptxc_graph::{Graph, Node, NodeId, ValueDef, ValueId};
 use std::collections::HashMap;
 
 /// A name a pattern binds a value to, for the guard and template to read.
@@ -13,6 +13,8 @@ pub(crate) struct Capture(pub(crate) &'static str);
 pub(crate) enum Pattern {
     /// Any value.
     Any(Capture),
+    /// A constant.
+    Constant(Capture),
     /// The only output of a node whose op has the mnemonic `op`, reading
     /// operands that match `operands` in order.
     Op {
@@ -20,6 +22,22 @@ pub(crate) enum Pattern {
         op: &'static str,
         /// One pattern per operand.
         operands: Vec<Self>,
+        /// The name the output is bound to.
+        capture: Capture,
+    },
+    /// The only output of a node whose op has the mnemonic `op`, reading
+    /// two operands that match `operands` in either order, as e-graph
+    /// matchers treat commutative ops.
+    // NOTE: an e-graph matcher, as egg's, backtracks over every choice of
+    // order in the whole pattern. Here each commutative node keeps the
+    // first order whose operands match, and its siblings do not revisit
+    // it; patterns give each pair operands that only one order matches,
+    // such as an op and a constant, so the first order is the only one.
+    Commutative {
+        /// The op's mnemonic in the text format, such as `mul`.
+        op: &'static str,
+        /// The patterns of the two operands, in either order.
+        operands: Box<[Self; 2]>,
         /// The name the output is bound to.
         capture: Capture,
     },
@@ -45,7 +63,11 @@ impl Pattern {
     }
 
     fn collect_nodes(&self, graph: &Graph, bindings: &Bindings, nodes: &mut Vec<NodeId>) {
-        let Self::Op { operands, capture, .. } = self else { return };
+        let (operands, capture): (&[Self], _) = match self {
+            Self::Any(_) | Self::Constant(_) => return,
+            Self::Op { operands, capture, .. } => (operands, capture),
+            Self::Commutative { operands, capture, .. } => (operands.as_slice(), capture),
+        };
         nodes.extend(bindings.get(capture).and_then(|&value| graph.producer(value)));
         for operand in operands {
             operand.collect_nodes(graph, bindings, nodes);
@@ -55,14 +77,12 @@ impl Pattern {
     fn bind(&self, graph: &Graph, value: ValueId, bindings: &mut Bindings) -> bool {
         match self {
             Self::Any(capture) => bound(bindings, *capture, value),
+            Self::Constant(capture) => {
+                matches!(graph.value(value).def(), ValueDef::Constant(_))
+                    && bound(bindings, *capture, value)
+            }
             Self::Op { op, operands, capture } => {
-                let Some(node) = graph.producer(value).and_then(|node| graph.node(node)) else {
-                    return false;
-                };
-                let single_output = node.outputs().len() == 1;
-                if !single_output || node.op().mnemonic() != *op {
-                    return false;
-                }
+                let Some(node) = sole_output_of(graph, value, op) else { return false };
                 operands.len() == node.operands().len()
                     && operands
                         .iter()
@@ -70,8 +90,31 @@ impl Pattern {
                         .all(|(pattern, &operand)| pattern.bind(graph, operand, bindings))
                     && bound(bindings, *capture, value)
             }
+            Self::Commutative { op, operands, capture } => {
+                let Some(node) = sole_output_of(graph, value, op) else { return false };
+                let operand_values: Vec<ValueId> = node.operands().iter().copied().collect();
+                let [a, b] = operand_values[..] else { return false };
+                let [first, second] = operands.as_ref();
+                [(a, b), (b, a)].into_iter().any(|(lhs, rhs)| {
+                    let mut attempt = bindings.clone();
+                    let matched = first.bind(graph, lhs, &mut attempt)
+                        && second.bind(graph, rhs, &mut attempt)
+                        && bound(&mut attempt, *capture, value);
+                    if matched {
+                        *bindings = attempt;
+                    }
+                    matched
+                })
+            }
         }
     }
+}
+
+/// The node producing `value`, if `value` is its only output and its op has
+/// the mnemonic `op`.
+fn sole_output_of<'g>(graph: &'g Graph, value: ValueId, op: &str) -> Option<&'g Node> {
+    let node = graph.producer(value).and_then(|node| graph.node(node))?;
+    (node.outputs().len() == 1 && node.op().mnemonic() == op).then_some(node)
 }
 
 /// Binds `capture` to `value` unless it is bound to another value already.
@@ -129,6 +172,50 @@ mod tests {
 
         assert!(doubled.matches(&same, output(&same)).is_some());
         assert!(doubled.matches(&different, output(&different)).is_none());
+    }
+
+    fn commutative(op: &'static str, operands: [Pattern; 2], capture: &'static str) -> Pattern {
+        Pattern::Commutative { op, operands: Box::new(operands), capture: Capture(capture) }
+    }
+
+    #[test]
+    fn a_commutative_op_matches_its_operands_in_either_order() {
+        let pattern = commutative("mul", [any("x"), Pattern::Constant(Capture("c"))], "y");
+        for text in [
+            "graph(%x: f32[4]) {\n  %0 = const f32[] [0.5]\n  %1 = mul %x, %0 : f32[4]\n  return %1\n}\n",
+            "graph(%x: f32[4]) {\n  %0 = const f32[] [0.5]\n  %1 = mul %0, %x : f32[4]\n  return %1\n}\n",
+        ] {
+            let graph = graph(text);
+
+            let bindings = pattern.matches(&graph, output(&graph)).unwrap();
+
+            assert_eq!(bindings[&Capture("x")], graph.inputs().iter().copied().next().unwrap());
+        }
+    }
+
+    #[test]
+    fn a_failed_order_leaves_no_bindings_behind() {
+        let graph = graph(
+            "graph(%a: f32[4], %b: f32[4]) {\n  %0 = neg %b : f32[4]\n  %1 = add %0, %a : f32[4]\n  return %1\n}\n",
+        );
+        let pattern = commutative("add", [any("x"), op("neg", vec![any("z")], "n")], "y");
+
+        let bindings = pattern.matches(&graph, output(&graph)).unwrap();
+
+        let a = graph.inputs().iter().copied().next().unwrap();
+        assert_eq!(bindings[&Capture("x")], a);
+        assert_eq!(bindings.len(), 4);
+    }
+
+    #[test]
+    fn a_constant_pattern_matches_only_constants() {
+        let graph = graph("graph(%x: f32[4]) {\n  %0 = neg %x : f32[4]\n  return %0\n}\n");
+
+        assert!(
+            op("neg", vec![Pattern::Constant(Capture("c"))], "y")
+                .matches(&graph, output(&graph))
+                .is_none()
+        );
     }
 
     #[test]

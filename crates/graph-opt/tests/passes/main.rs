@@ -9,6 +9,7 @@ mod cse;
 mod dce;
 mod fold_qdq;
 mod fuse_attention;
+mod gelu;
 mod layout;
 mod manager;
 mod partition;
