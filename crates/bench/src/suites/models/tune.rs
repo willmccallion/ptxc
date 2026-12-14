@@ -4,7 +4,7 @@
 //! each case's trials and wall time written beside the other results.
 
 use super::cases::{ModelCase, ModelParams, cases};
-use super::{ModelsError, lowered};
+use super::{ModelsError, lowered, write_json};
 use crate::clocks::{GpuIdentity, ensure_idle};
 use crate::results::{Environment, Framework};
 use ptxc_autotune::{
@@ -84,7 +84,7 @@ pub(crate) fn run(args: &TuneArgs, repository: &Path) -> Result<(), ModelsError>
         environment: Environment { gpu: gpu.name, driver: gpu.driver },
         cases: tuned,
     };
-    write(&args.out.join("tune-ptxc.json"), &results)
+    write_json(&args.out.join("tune-ptxc.json"), &results)
 }
 
 /// `case` tuned for `args.trials` on `device`, resuming from `records`
@@ -140,16 +140,6 @@ fn open_log(path: &Path) -> Result<File, ModelsError> {
 /// The error of writing `args.tuning_db`.
 fn tuning_db(args: &TuneArgs, source: std::io::Error) -> ModelsError {
     ModelsError::TuningDb { path: args.tuning_db.display().to_string(), source }
-}
-
-/// `results` written to `path` as indented JSON, its directory created.
-fn write(path: &Path, results: &TuneResults) -> Result<(), ModelsError> {
-    let failed = |source| ModelsError::TuningDb { path: path.display().to_string(), source };
-    if let Some(directory) = path.parent() {
-        std::fs::create_dir_all(directory).map_err(failed)?;
-    }
-    let text = serde_json::to_string_pretty(results).map_err(ModelsError::TuneResults)? + "\n";
-    std::fs::write(path, text).map_err(failed)
 }
 
 #[cfg(test)]

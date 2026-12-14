@@ -3311,3 +3311,23 @@ the old one.
   tensor cores compute. BERT-base int8 drops to 11.3 ms and ResNet-50 int8
   to 5.9 ms, summed over `ptxc profile`'s eager steps. D61's corrections
   remain the way to bring asymmetric models onto tensor cores.
+
+## D128. Build time runs from the ONNX file to a model ready to run
+
+- **Context:** M6's exit compares TensorRT's engine build with `ptxc
+  compile` (#69). They end in different places: `ptxc compile` writes PTX,
+  which the CUDA driver compiles to machine code when a program is
+  loaded, while a TensorRT engine holds machine code chosen by timing
+  candidate kernels on the GPU. The driver caches the machine code it
+  compiles, in `~/.nv/ComputeCache`, so a second load of the same PTX
+  takes almost nothing.
+- **Choice:** both are timed to a model ready to run. `ptxc-bench build`
+  times each case's compilation and its load apart, three times each, and
+  refuses to run unless `CUDA_CACHE_DISABLE=1`. `ptxc-baselines
+  bench-build` times TensorRT's builder from parsing to the serialized
+  engine at optimization levels 3, its default, and 5, the timed engines'
+  level (D125), once each, as its builds take tens of seconds.
+- **Reason:** compile time alone would flatter ptxc, whose load is most of
+  its time: at batch 8 in f16 it compiles ResNet-50 in 0.4 s and loads it
+  in 6.3 s, where TensorRT builds it in 13 s at level 3 and 39 s at
+  level 5.

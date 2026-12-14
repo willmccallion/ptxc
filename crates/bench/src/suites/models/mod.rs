@@ -4,6 +4,7 @@
 //! inputs and outputs timed apart (BENCHMARKING.md). The graphed outputs
 //! are checked against the eager executor's before a case is timed.
 
+pub(crate) mod build;
 mod cases;
 mod inputs;
 pub(crate) mod tune;
@@ -57,8 +58,14 @@ pub(crate) enum ModelsError {
     Records(#[from] RecordError),
     #[error(transparent)]
     Stale(#[from] StaleRecord),
-    #[error("encoding the tuning results: {0}")]
-    TuneResults(serde_json::Error),
+    #[error("encoding the results: {0}")]
+    Encode(serde_json::Error),
+    #[error("writing {path}: {source}")]
+    Write { path: String, source: std::io::Error },
+    #[error(
+        "set CUDA_CACHE_DISABLE=1, so each load compiles the PTX rather than reading the driver's cache"
+    )]
+    JitCache,
 }
 
 /// The suite's arguments.
@@ -167,6 +174,16 @@ fn lowered(case: &ModelCase) -> Result<Compilation<Lowered>, ModelsError> {
         .optimize()?
         .partition()?
         .lower()?)
+}
+
+/// `results` written to `path` as indented JSON, its directory created.
+fn write_json(path: &Path, results: &impl serde::Serialize) -> Result<(), ModelsError> {
+    let failed = |source| ModelsError::Write { path: path.display().to_string(), source };
+    if let Some(directory) = path.parent() {
+        std::fs::create_dir_all(directory).map_err(failed)?;
+    }
+    let text = serde_json::to_string_pretty(results).map_err(ModelsError::Encode)? + "\n";
+    std::fs::write(path, text).map_err(failed)
 }
 
 /// The tensors' bytes, as one host buffer: what a run copies in or out.
