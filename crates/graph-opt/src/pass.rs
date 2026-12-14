@@ -32,6 +32,13 @@ pub enum PassError {
     /// A tensor's size overflows.
     #[error(transparent)]
     Size(#[from] SizeError),
+    /// A rule set still rewrote the graph after this many sweeps: rules
+    /// undoing each other, a bug in the set.
+    #[error("the rewrites did not converge after {sweeps} sweeps")]
+    NotConverged {
+        /// The sweeps run.
+        sweeps: usize,
+    },
 }
 
 /// A transformation of a whole graph, as MLIR's and XLA's passes.

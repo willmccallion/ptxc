@@ -3393,3 +3393,21 @@ the old one.
   at batch 8 and 512 tokens drops from 270 to 222 kernels and 46.6 to
   45.2 ms, BERT-base at batch 8 from 268 to 218 and 10.68 to 10.16 ms,
   each arena still at its lower bound.
+
+## D132. The greedy rewrite engine sweeps until nothing changes
+
+- **Context:** the greedy engine swept the graph once in topological
+  order, on the grounds that no rule matched at a node another rule's
+  template builds. The unflattened-`Gemm` rule builds the reshape that
+  merges attention's heads, at which the sequence-major rule (D133)
+  matches, so GPT-2's attention was rewritten only by a second pass.
+- **Options:** order the rule sets so each pass's rules see finished
+  input; visit the nodes each template builds, as MLIR's worklist does;
+  or repeat the sweep until one changes nothing, as MLIR's greedy driver
+  iterates to convergence.
+- **Choice:** the engine repeats its sweep until one applies no rule, up
+  to 10 sweeps, MLIR's default; a rule set still rewriting after that
+  fails as `NotConverged`, a bug in the set.
+- **Reason:** composing rules is what makes small rules worth having; a
+  sweep costs a topological walk, and the models settle in two or three.
+
