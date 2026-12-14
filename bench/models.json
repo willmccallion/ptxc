@@ -1,8 +1,9 @@
 {
-  "description": "The target models timed whole, each exported model at each batch size (BENCHMARKING.md). ptxc-bench models and ptxc-baselines bench-models both read this file.",
-  "dtypes": ["f32", "f16"],
+  "description": "The target models timed whole: each model in each of its types, at each batch size and sequence length (BENCHMARKING.md). ptxc-bench models and ptxc-baselines bench-models both read this file.",
   "models": [
-    { "name": "resnet50", "batches": [1, 8, 32, 64] },
-    { "name": "bert-base", "batches": [1, 8, 32], "sequence": 128 }
+    { "name": "mlp", "dtypes": ["f32", "f16"], "batches": [1, 64, 1024] },
+    { "name": "resnet50", "dtypes": ["f32", "f16"], "batches": [1, 8, 32, 64] },
+    { "name": "bert-base", "dtypes": ["f32", "f16"], "batches": [1, 8, 32], "sequences": [128] },
+    { "name": "gpt2", "dtypes": ["f32", "f16"], "batches": [1, 8], "sequences": [128, 512], "vocabulary": 50257 }
   ]
 }

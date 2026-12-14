@@ -6,20 +6,21 @@ import torch
 from ptxc_baselines import bench_models, models
 
 
-def test_every_model_is_timed_in_each_precision_at_each_of_its_batches_as_ptxc_bench_orders_them():
+def test_every_model_is_timed_in_each_type_at_each_batch_and_length_as_ptxc_bench_orders_them():
     ids = [case.id for case in bench_models.cases()]
 
-    assert len(ids) == 14
-    assert ids[0] == "models/resnet50/f32/b1"
-    assert ids[4] == "models/resnet50/f16/b1"
-    assert ids[-1] == "models/bert-base/f16/b32"
+    assert len(ids) == 28
+    assert ids[0] == "models/mlp/f32/b1"
+    assert ids[3] == "models/mlp/f16/b1"
+    assert "models/bert-base/f16/b32/s128" in ids
+    assert ids[-2:] == ["models/gpt2/f16/b8/s128", "models/gpt2/f16/b8/s512"]
 
 
 def test_a_case_records_its_sequence_only_for_a_model_of_sequences():
-    resnet, *_, bert = bench_models.cases()
+    mlp, *_, gpt2 = bench_models.cases()
 
-    assert resnet.params() == {"model": "resnet50", "dtype": "f32", "batch": 1}
-    assert bert.params() == {"model": "bert-base", "dtype": "f16", "batch": 32, "sequence": 128}
+    assert mlp.params() == {"model": "mlp", "dtype": "f32", "batch": 1}
+    assert gpt2.params() == {"model": "gpt2", "dtype": "f16", "batch": 8, "sequence": 512}
 
 
 def test_the_pattern_steps_through_minus_one_to_one_as_ptxc_bench_s_does():
@@ -54,6 +55,18 @@ def test_integer_inputs_are_zeros_at_the_batch_and_sequence():
 
     assert [(a.shape, a.dtype) for a in arrays] == [((8, 128), np.int64)] * 2
     assert not any(array.any() for array in arrays)
+
+
+def test_a_model_with_a_vocabulary_takes_token_ids_as_ptxc_bench_s_does():
+    tokens = torch.zeros(2, 16, dtype=torch.int64)
+    spec = fake_spec(tokens, dims=[{0: "batch", 1: "sequence"}])
+    case = bench_models.ModelCase("gpt2", "f16", 2, 4, vocabulary=50257)
+
+    (ids,) = bench_models.case_inputs(case, spec)
+
+    assert ids.shape == (2, 4)
+    assert ids.flat[:4].tolist() == [0, 7919, 15838, 23757]
+    assert ((ids >= 0) & (ids < 50257)).all()
 
 
 def test_outputs_are_within_the_type_s_tolerance_widened_for_the_longest_reduction():

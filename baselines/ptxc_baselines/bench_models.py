@@ -27,7 +27,7 @@ ERRORS_ONLY = 3
 
 #: Each model's longest reduction, which widens a tolerance by its square
 #: root, as `ptxc_testkit::models` defines them.
-LONGEST_REDUCTION = {"resnet50": 3 * 3 * 512, "bert-base": 3072}
+LONGEST_REDUCTION = {"mlp": 784, "resnet50": 3 * 3 * 512, "bert-base": 3072, "gpt2": 3072}
 
 
 @dataclass(frozen=True)
@@ -38,10 +38,16 @@ class ModelCase:
     dtype: str
     batch: int
     sequence: int | None
+    #: The token ids' vocabulary, for a model whose integer inputs are
+    #: token ids.
+    vocabulary: int | None = None
 
     @property
     def id(self) -> str:
-        return f"models/{self.model}/{self.dtype}/b{self.batch}"
+        """Such as `models/resnet50/f16/b8`, or `models/gpt2/f16/b8/s512`
+        for a model of sequences."""
+        prefix = f"models/{self.model}/{self.dtype}/b{self.batch}"
+        return prefix if self.sequence is None else f"{prefix}/s{self.sequence}"
 
     def params(self) -> dict:
         params = {"model": self.model, "dtype": self.dtype, "batch": self.batch}
@@ -51,13 +57,15 @@ class ModelCase:
 
 
 def cases() -> list[ModelCase]:
-    """Every case the definition lists, in `ptxc-bench models`' order."""
+    """Every case the definition lists, in `ptxc-bench models`' order: each
+    model in each of its types, at each batch size and sequence length."""
     definition = json.loads(DEFINITION.read_text())
     return [
-        ModelCase(model["name"], dtype, batch, model.get("sequence"))
+        ModelCase(model["name"], dtype, batch, sequence, model.get("vocabulary"))
         for model in definition["models"]
-        for dtype in definition["dtypes"]
+        for dtype in model["dtypes"]
         for batch in model["batches"]
+        for sequence in model.get("sequences", [None])
     ]
 
 
@@ -68,9 +76,21 @@ def pattern(count: int) -> np.ndarray:
     return (k % 200 * 37 % 200).astype(np.float32) / 100 - 1
 
 
+#: The step between neighbouring token ids, as `ptxc-bench models` steps
+#: them: a prime, so a sequence's tokens spread across the vocabulary.
+TOKEN_STEP = 7919
+
+
+def token_ids(count: int, vocabulary: int) -> np.ndarray:
+    """`count` token ids, as `ptxc-bench models` makes them: `TOKEN_STEP`
+    apart, wrapping around the vocabulary."""
+    return np.arange(count, dtype=np.int64) * TOKEN_STEP % vocabulary
+
+
 def case_inputs(case: ModelCase, spec: models.Export) -> list[np.ndarray]:
     """The inputs `ptxc-bench models` gives the case: float inputs the
-    pattern, in the model's type, and integer inputs zeros."""
+    pattern, in the model's type; integer inputs token ids for a model with
+    a vocabulary, and zeros otherwise."""
     sizes = {"batch": case.batch, "sequence": case.sequence}
     arrays = []
     for example, dims in zip(spec.inputs, spec.dims, strict=True):
@@ -80,6 +100,8 @@ def case_inputs(case: ModelCase, spec: models.Export) -> list[np.ndarray]:
         if example.is_floating_point():
             dtype = np.float16 if case.dtype == "f16" else np.float32
             arrays.append(pattern(math.prod(shape)).reshape(shape).astype(dtype))
+        elif case.vocabulary is not None:
+            arrays.append(token_ids(math.prod(shape), case.vocabulary).reshape(shape))
         else:
             arrays.append(np.zeros(shape, dtype=np.int64))
     return arrays
