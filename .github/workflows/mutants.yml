@@ -44,25 +44,31 @@ jobs:
       # Each mutant is first tested by its own crate's tests, with the timeout
       # cargo-mutants sets from them. Many crates are also tested from others
       # (lowering from testkit, say), so the survivors are tested again by
-      # the whole workspace's, which take minutes. Exit 3 means some mutants
-      # only timed out, which counts as caught (docs/TESTING.md).
+      # the whole workspace's, which take minutes. The job fails on what
+      # missed.txt lists: cargo-mutants exits 3 whenever a mutant timed out,
+      # which counts as caught (docs/TESTING.md), even if others survived.
       - name: Test the changed code's mutants
         run: |
+          missed="$RUNNER_TEMP/mutants.out/missed.txt"
           mutants() {
+            local status=0
             cargo mutants --in-diff "$RUNNER_TEMP/changes.diff" \
               --shard "${{ matrix.shard }}/$SHARDS" \
               --exclude 'crates/cuda/**' --exclude 'crates/runtime/**' --exclude 'crates/bench/**' \
-              -o "$RUNNER_TEMP" "$@"
+              -o "$RUNNER_TEMP" "$@" || status=$?
+            case "$status" in
+              0 | 2 | 3) ;;
+              *) echo "::error::cargo mutants failed with exit $status"; exit "$status" ;;
+            esac
           }
-          status=0
-          mutants || status=$?
-          if [ "$status" -eq 2 ]; then
-            status=0
-            mutants --iterate --test-workspace=true --timeout 1800 || status=$?
+          mutants
+          if [ -s "$missed" ]; then
+            mutants --iterate --test-workspace=true --timeout 1800
           fi
-          if [ "$status" -ne 0 ] && [ "$status" -ne 3 ]; then
-            cat "$RUNNER_TEMP/mutants.out/missed.txt" 2>/dev/null || true
-            exit "$status"
+          if [ -s "$missed" ]; then
+            echo "::error::$(wc -l < "$missed") mutants survived"
+            cat "$missed"
+            exit 1
           fi
       - if: always()
         uses: actions/upload-artifact@v4
