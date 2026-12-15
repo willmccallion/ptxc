@@ -304,8 +304,15 @@ show what they don't check.
   small edits to the code, such as replacing a function body, flipping a
   comparison or deleting a statement. It then lists every edit that all the
   tests still pass.
-  - Run it before opening each pull request. After the first run it tests only
-    the previous survivors and changed code.
+  - CI's Mutants workflow tests the mutants of each pull request's diff:
+    each by its own crate's tests, then any survivor by the whole
+    workspace's, since many crates are tested from others.
+    Run by hand with a base commit, it tests everything changed since,
+    split into 16 shards. The GPU crates (`cuda`, `runtime`, `bench`)
+    need a GPU to catch their mutants, so test those locally with
+    `--features gpu` before opening a pull request that changes them.
+  - Locally, after the first run it tests only the previous survivors and
+    changed code.
   - Every surviving mutant is either killed by a new test, or excluded in
     `.cargo/mutants.toml` with a comment saying why no test can see it (for
     example, code that needs the network).
