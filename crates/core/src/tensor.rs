@@ -1,7 +1,7 @@
 //! Host tensors: a `Shape` with typed element storage, `TensorData`.
 
 use crate::dtype::DType;
-use crate::float::{Bf16, F8E4M3Fn, F8E5M2, F16};
+use crate::float::{Bf16, F8E4M3Fn, F8E5M2, F16, Overflow};
 use crate::shape::{Dim, Shape};
 use crate::size::ElementCount;
 use thiserror::Error;
@@ -116,6 +116,23 @@ impl HostTensor {
         let length = with_tensor_data!(&data, elements => elements.len());
         let shape = Shape::vector(Dim::new(u64::try_from(length).unwrap_or(u64::MAX)));
         Self { shape, data }
+    }
+
+    /// A scalar zero of `dtype`.
+    pub fn zero(dtype: DType) -> Self {
+        let data: TensorData = match dtype {
+            DType::F32 => vec![0.0_f32].into(),
+            DType::F16 => vec![F16::from_f32(0.0)].into(),
+            DType::Bf16 => vec![Bf16::from_f32(0.0)].into(),
+            DType::F8E4M3Fn => vec![F8E4M3Fn::from_f32(0.0, Overflow::Saturate)].into(),
+            DType::F8E5M2 => vec![F8E5M2::from_f32(0.0, Overflow::Saturate)].into(),
+            DType::I8 => vec![0_i8].into(),
+            DType::U8 => vec![0_u8].into(),
+            DType::I32 => vec![0_i32].into(),
+            DType::I64 => vec![0_i64].into(),
+            DType::Bool => vec![false].into(),
+        };
+        Self { shape: Shape::scalar(), data }
     }
 
     /// The shape.
