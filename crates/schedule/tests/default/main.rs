@@ -149,6 +149,24 @@ fn a_reduction_no_longer_than_a_warp_gives_each_output_a_thread() {
     golden::check("short_reduction.txt", &text).unwrap();
 }
 
+/// `compute` with its input and output stored channels-last.
+fn channels_last(compute: &Arc<ComputeDef>) -> Arc<ComputeDef> {
+    let last = [ptxc_core::Layout::ChannelsLast];
+    Arc::new((**compute).clone().with_layouts(&last, &last).unwrap())
+}
+
+#[test]
+fn consecutive_threads_take_consecutive_channels_of_a_channels_last_output() {
+    // A copy, and a sum of rows no longer than a warp, a thread per output:
+    // the loop fused over the threads steps along the channels, axis 1,
+    // innermost, as the output stores them.
+    for compute in [stage(&[2, 8, 4, 5], 0, None), stage(&[2, 8, 4, 5, 3], 1, Some(sum))] {
+        let (text, _) = scheduled(channels_last(&compute));
+
+        assert!(text.contains("%a0_a2_a3_a1.1 = threadIdx.x"), "{text}");
+    }
+}
+
 #[test]
 fn an_empty_reduction_still_spreads_its_outputs_over_threads() {
     let (_, launch) = scheduled(stage(&[7, 0], 1, Some(sum)));
