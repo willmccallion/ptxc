@@ -1,0 +1,26 @@
+name: Rust setup
+description: The pinned toolchain, a build cache, and the ptxas the tests assemble kernels with.
+
+runs:
+  using: composite
+  steps:
+    - id: toolchain
+      shell: bash
+      run: echo "channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" >> "$GITHUB_OUTPUT"
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: ${{ steps.toolchain.outputs.channel }}
+        components: rustfmt, clippy
+    - uses: Swatinem/rust-cache@v2
+    # The tests assemble every emitted kernel with ptxas (D11). The flake
+    # provides it locally; CI fetches the same release and checks it.
+    - name: Install ptxas
+      shell: bash
+      run: |
+        curl -fsSL -o nvcc.tar.xz https://developer.download.nvidia.com/compute/cuda/redist/cuda_nvcc/linux-x86_64/cuda_nvcc-linux-x86_64-13.5.37-archive.tar.xz
+        echo "ac41262734f3c62cd75a502081cfae093b03b846d7f9274d8b1eb41f83209b96  nvcc.tar.xz" | sha256sum --check -
+        mkdir -p "$RUNNER_TEMP/nvcc"
+        tar -xJf nvcc.tar.xz -C "$RUNNER_TEMP/nvcc" --strip-components=1
+        rm nvcc.tar.xz
+        echo "$RUNNER_TEMP/nvcc/bin" >> "$GITHUB_PATH"
+        "$RUNNER_TEMP/nvcc/bin/ptxas" --version
