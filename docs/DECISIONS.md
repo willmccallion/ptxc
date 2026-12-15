@@ -3556,3 +3556,21 @@ the old one.
 - **Reason:** at batch 8 ResNet-50 drops from 7.05 to 4.23 ms in FP8, 4.94
   to 4.63 in int8, 4.66 to 4.27 in f16 and 11.40 to 11.06 in f32; BERT-base
   and GPT-2, all row-major, are unchanged.
+
+## D140. Quantized epilogues saturate in `i32` and read precomputed multipliers
+
+- **Context:** a requantized output added its zero point and clamped to
+  the 8-bit grid in `i64`, which the GPU emulates in several instructions
+  each, and divided `a_scale * b_scale / y_scale` per element, though all
+  three are constants. Layer by layer, int8 ResNet-50's residual-epilogue
+  convolutions ran 1.3 to 1.7 times slower than their f16 ones (#330).
+- **Choice:** zero points are `i32`; quantizing converts the rounded f32
+  sum to `i32`, saturating, and clamps there, and dequantizing an 8-bit
+  tensor centres it in `i32`. When at most one operand's scale varies, the
+  host computes each multiplier in f32 in the epilogue's order, so it is
+  bit-identical, as a constant or a table along that operand's axis; only
+  a matmul scaled per row and per column still divides per element, since
+  its table would be the whole output.
+- **Reason:** both are exact rewrites of the same arithmetic. Int8
+  ResNet-50 at batch 8 drops from 4.63 to 3.94 ms, and int8 BERT-base at
+  batch 8, sequence 128 from 8.76 to 8.16 ms.

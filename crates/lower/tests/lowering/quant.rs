@@ -70,7 +70,60 @@ fn per_axis_maps_become_tables() {
         .iter()
         .flat_map(|group| group.tables().iter().map(|table| format!("{:?}", table.data())))
         .collect();
-    assert_eq!(tables, ["F32([0.5, 0.25])", "I64([1, 2])"]);
+    assert_eq!(tables, ["F32([0.5, 0.25])", "I32([1, 2])"]);
+}
+
+fn per_axis(dtype: QuantDType, axis: usize, maps: Vec<Affine>) -> QuantParams {
+    QuantParams::new(dtype, Granularity::PerAxis { axis: Axis::new(axis), maps }).unwrap()
+}
+
+fn qmatmul_groups(attrs: QMatMulAttrs) -> Vec<ptxc_lower::LoweredGroup> {
+    let mut builder = GraphBuilder::new();
+    let lhs = builder.add_input(tensor_type(DType::U8, &[2, 3]));
+    let rhs = builder.add_input(tensor_type(DType::I8, &[3, 2]));
+    let out = builder.add_node(Op::QMatMul(attrs), vec![lhs, rhs]).unwrap();
+    let graph = builder.finish(out).unwrap();
+    let partitioned = ptxc_graph::Partitioned::one_node_per_group(graph).unwrap();
+    ptxc_lower::lower(&partitioned).unwrap().into_iter().collect()
+}
+
+/// The host computes each column's `a * b / y` in f32, the order the
+/// epilogue would, so the table holds the very multipliers it would divide.
+#[test]
+fn requantize_multipliers_varying_along_one_operand_become_a_table() {
+    let (a, y) = (0.1_f32, 0.3_f32);
+    let b = [0.7_f32, 0.9];
+    let attrs = QMatMulAttrs {
+        a: per_tensor(QuantDType::U8, a, 3),
+        b: per_axis(QuantDType::I8, 1, b.iter().map(|&b| affine(b, 0)).collect()),
+        output: QuantizedOutput::Quantized(per_tensor(QuantDType::I8, y, 0)),
+    };
+
+    let groups = qmatmul_groups(attrs);
+
+    let multipliers = format!("F32({:?})", b.map(|b| a * b / y));
+    let tables: Vec<String> = groups
+        .iter()
+        .flat_map(|group| group.tables().iter().map(|table| format!("{:?}", table.data())))
+        .collect();
+    assert!(tables.contains(&multipliers), "{tables:?} lacks {multipliers}");
+}
+
+#[test]
+fn requantize_multipliers_varying_along_both_operands_are_computed_per_element() {
+    let attrs = QMatMulAttrs {
+        a: per_axis(QuantDType::U8, 0, vec![affine(0.5, 0), affine(0.25, 0)]),
+        b: per_axis(QuantDType::I8, 1, vec![affine(2.0, 0), affine(4.0, 0)]),
+        output: QuantizedOutput::Quantized(per_tensor(QuantDType::I8, 3.0, 0)),
+    };
+
+    let groups = qmatmul_groups(attrs);
+
+    let computes: String = groups
+        .iter()
+        .flat_map(|group| group.stages().iter().map(|stage| print_compute(stage.compute())))
+        .collect();
+    assert!(computes.contains("div(mul("), "{computes}");
 }
 
 #[test]
