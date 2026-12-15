@@ -2,6 +2,7 @@
 //! convolution's tiles copy runs of channels, as cuDNN's NHWC kernels read
 //! them.
 
+use super::{INPUT_OPERAND, RUN_BYTES, WEIGHTS_OPERAND};
 use crate::pass::{Pass, PassError, PassReport};
 use ptxc_core::Idx;
 use ptxc_graph::{Graph, Layout, Node, Op, OperandIndex, Use, ValueDef, ValueId};
@@ -10,16 +11,14 @@ use ptxc_graph::{Graph, Layout, Node, Op, OperandIndex, Use, ValueDef, ValueId};
 /// channels-last: one 16-byte run of f16.
 const MIN_CHANNELS: u64 = 8;
 
-/// The operand a convolution reads its input at, and its weights.
-const INPUT_OPERAND: usize = 0;
-const WEIGHTS_OPERAND: usize = 1;
-
 /// Stores convolution chains channels-last.
 ///
 /// Each convolution's output with at least 8 channels, one 16-byte run of
 /// f16, is stored so, as is every elementwise, normalisation or pooling
-/// value computed from a channels-last value, and the weights of each
-/// convolution reading one, where convolutions alone read them. Graph
+/// value computed from a channels-last value, every pad read only as
+/// convolutions' inputs whose channels at a position fill whole runs of a
+/// tile's copies, and the weights of each convolution reading a
+/// channels-last input, where convolutions alone read them. Graph
 /// inputs and outputs keep their layouts, so the runtime has nothing to
 /// rearrange on the host; a node computes the same values in any layout.
 // NOTE: TVM's ConvertLayout and TensorRT choose a layout per convolution by
@@ -65,10 +64,13 @@ fn store_channels_last(graph: &mut Graph, value: ValueId) -> bool {
 }
 
 /// Whether `node`'s outputs are stored channels-last: a convolution's with
-/// enough channels, or the outputs of an op that follows its operands'
-/// layout where one of its operands is channels-last.
+/// enough channels, the outputs of an op that follows its operands' layout
+/// where one of its operands is channels-last, or a pad's that only
+/// convolutions read as their input: it writes every element, so writing
+/// them in its readers' layout costs nothing.
 fn stores_channels_last(graph: &Graph, node: &Node) -> bool {
     match node.op() {
+        Op::Pad(_) => node.outputs().iter().all(|&output| feeds_convolutions(graph, output)),
         Op::Conv(_) | Op::QConv(_) => node.outputs().iter().any(|&output| {
             let dims = graph.value(output).ty().shape().dims();
             dims.get(1).is_some_and(|channels| channels.get() >= MIN_CHANNELS)
@@ -79,6 +81,29 @@ fn stores_channels_last(graph: &Graph, node: &Node) -> bool {
             .any(|&operand| graph.value(operand).ty().layout() == Layout::ChannelsLast),
         _ => false,
     }
+}
+
+/// Whether `value` is read, and only as convolutions' inputs, with its
+/// channels at a position filling whole runs of the shortest asynchronous
+/// copy, so the convolutions' tiles copy them in runs once stored
+/// channels-last.
+fn feeds_convolutions(graph: &Graph, value: ValueId) -> bool {
+    let ty = graph.value(value).ty();
+    let bytes = ty
+        .shape()
+        .dims()
+        .get(1)
+        .map(|channels| channels.get().saturating_mul(ty.dtype().element_size().get()));
+    let fills_runs = bytes.is_some_and(|bytes| bytes.is_multiple_of(RUN_BYTES[0]));
+    let uses = graph.uses(value);
+    let as_input = |usage: &Use| match *usage {
+        Use::Operand { node, index } => {
+            let convolution = |node: &Node| matches!(node.op(), Op::Conv(_) | Op::QConv(_));
+            index == OperandIndex::new(INPUT_OPERAND) && graph.node(node).is_some_and(convolution)
+        }
+        Use::GraphOutput(_) => false,
+    };
+    fills_runs && !uses.is_empty() && uses.iter().all(as_input)
 }
 
 /// Whether `op` computes each element from its operands' elements at the
