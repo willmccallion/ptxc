@@ -5,9 +5,10 @@
 use super::NodeContext;
 use super::conv::{Products, convolved, geometry};
 use super::matmul::{dims, product_reads};
+use super::quant_requantize::{Multipliers, requantized};
 use super::quant_sum::{IntegerSum, centered};
 use crate::builder::{GroupBuilder, Operand, StageBuilder};
-use crate::compose::{add, div, f32, max, min, mul, unary};
+use crate::compose::{add, div, f32, max, min, mul, sub, unary};
 use crate::error::LowerError;
 use crate::precision::{convert, promote};
 use crate::stage::{Binding, LoweredGroup, TableId};
@@ -24,10 +25,10 @@ enum Maps {
     Tables { scale: TableId, zero_point: TableId, axis: usize },
 }
 
-/// One element's map: its f32 scale and `i64` zero point.
-struct Map {
-    scale: TensorExpr,
-    zero_point: TensorExpr,
+/// One element's map: its f32 scale and `i32` zero point.
+pub(super) struct Map {
+    pub(super) scale: TensorExpr,
+    pub(super) zero_point: TensorExpr,
 }
 
 impl Maps {
@@ -39,8 +40,7 @@ impl Maps {
             }
             Granularity::PerAxis { axis, maps } => {
                 let scales: Vec<f32> = maps.iter().map(|map| map.scale.get()).collect();
-                let zero_points: Vec<i64> =
-                    maps.iter().map(|map| i64::from(map.zero_point.get())).collect();
+                let zero_points: Vec<i32> = maps.iter().map(|map| map.zero_point.get()).collect();
                 Self::Tables {
                     scale: group.table(HostTensor::vector(scales.into())),
                     zero_point: group.table(HostTensor::vector(zero_points.into())),
@@ -67,9 +67,10 @@ impl Maps {
         along: impl FnOnce(usize) -> Option<ExprId>,
     ) -> Option<Map> {
         Some(match *self {
-            Self::Single { scale, zero_point } => {
-                Map { scale: f32(scale), zero_point: TensorExpr::Const(Scalar::i64(zero_point)) }
-            }
+            Self::Single { scale, zero_point } => Map {
+                scale: f32(scale),
+                zero_point: TensorExpr::Const(Scalar::int(DType::I32, zero_point)?),
+            },
             Self::Tables { scale, zero_point, axis } => {
                 let index = along(axis)?;
                 Map {
@@ -81,27 +82,31 @@ impl Maps {
     }
 }
 
-/// `rounded + zero_point`, an integral f32 plus an `i64`, saturated to the
+/// `rounded + zero_point`, an integral f32 plus an `i32`, saturated to the
 /// 8-bit grid type `dtype`. NaN becomes 0, as the reference's truncation of
-/// NaN does.
-fn on_grid(rounded: TensorExpr, zero_point: TensorExpr, dtype: DType) -> Option<TensorExpr> {
+/// NaN does. The sum converts to `i32`, saturating past it, and clamps
+/// there: 32-bit arithmetic the GPU runs natively, where `i64` takes
+/// several instructions each (D140).
+pub(super) fn on_grid(
+    rounded: TensorExpr,
+    zero_point: TensorExpr,
+    dtype: DType,
+) -> Option<TensorExpr> {
     let (lowest, highest) = match dtype {
-        DType::I8 => (i64::from(i8::MIN), i64::from(i8::MAX)),
-        DType::U8 => (0, i64::from(u8::MAX)),
+        DType::I8 => (i32::from(i8::MIN), i32::from(i8::MAX)),
+        DType::U8 => (0, i32::from(u8::MAX)),
         _ => return None,
     };
     // NOTE: the reference adds the zero point in f64; f32 is exact here,
     // as any sum past 2^24 saturates an 8-bit grid either way.
-    let shifted = add(rounded, convert(zero_point, DType::I64, DType::F32));
-    let integral = convert(shifted, DType::F32, DType::I64);
-    let saturated = min(
-        max(integral, TensorExpr::Const(Scalar::i64(lowest))),
-        TensorExpr::Const(Scalar::i64(highest)),
-    );
-    Some(convert(saturated, DType::I64, dtype))
+    let shifted = add(rounded, convert(zero_point, DType::I32, DType::F32));
+    let integral = convert(shifted, DType::F32, DType::I32);
+    let bound = |value: i32| Some(TensorExpr::Const(Scalar::int(DType::I32, i64::from(value))?));
+    let saturated = min(max(integral, bound(lowest)?), bound(highest)?);
+    Some(convert(saturated, DType::I32, dtype))
 }
 
-fn round(value: TensorExpr) -> TensorExpr {
+pub(super) fn round(value: TensorExpr) -> TensorExpr {
     unary(UnaryOp::Round, value)
 }
 
@@ -134,6 +139,16 @@ pub(super) fn quantize(
     Ok(group.finish())
 }
 
+/// `x - zero_point` exactly, and its type: `i32` for an 8-bit `x`, whose
+/// difference fits it, and `i64` for an `i32` one, whose may not (D140).
+fn narrow_centered(x: &Operand, zero_point: TensorExpr) -> (TensorExpr, DType) {
+    if x.dtype.element_size().get() == 1 {
+        (sub(convert(x.expr.clone(), x.dtype, DType::I32), zero_point), DType::I32)
+    } else {
+        (centered(x, zero_point), DType::I64)
+    }
+}
+
 /// `DequantizeLinear`: `(x - zero_point) * scale`, the subtraction exact
 /// and the product in f32; an FP8 grid has no zero point.
 pub(super) fn dequantize(
@@ -153,30 +168,14 @@ pub(super) fn dequantize(
     let real = if x.dtype.is_float() {
         convert(x.expr, x.dtype, DType::F32)
     } else {
-        convert(centered(&x, map.zero_point), DType::I64, DType::F32)
+        let (difference, dtype) = narrow_centered(&x, map.zero_point);
+        convert(difference, dtype, DType::F32)
     };
     let product = mul(real, map.scale);
     stage.output(Binding::Value(output), convert(product, DType::F32, attrs.output));
     let stage = cx.finish(stage)?;
     group.push(stage);
     Ok(group.finish())
-}
-
-/// An exact integer sum, of `sum_dtype`, rescaled onto the output grid: the
-/// multiplier `a_scale * b_scale / y_scale` in f32, then rounded and
-/// shifted.
-fn requantized(
-    (sum, sum_dtype): (TensorExpr, DType),
-    [a, b]: [&Map; 2],
-    y: &Map,
-    dtype: DType,
-) -> Option<TensorExpr> {
-    // NOTE: the reference multiplies the sum by the multiplier in f64; ptxc
-    // uses f32, as GPU epilogues do, so a rounding tie can land one step
-    // apart once the sum passes 2^24.
-    let multiplier = div(mul(a.scale.clone(), b.scale.clone()), y.scale.clone());
-    let scaled = mul(convert(sum, sum_dtype, DType::F32), multiplier);
-    on_grid(round(scaled), y.zero_point.clone(), dtype)
 }
 
 /// A quantized matmul, `a`'s map varying by row and `b`'s by column (D72).
@@ -194,7 +193,10 @@ pub(super) fn qmatmul(
     let mut group = cx.group();
     let (a_maps, b_maps) = (Maps::of(&mut group, &attrs.a), Maps::of(&mut group, &attrs.b));
     let y_maps = match &attrs.output {
-        QuantizedOutput::Quantized(params) => Some(Maps::of(&mut group, params)),
+        QuantizedOutput::Quantized(params) => Some((
+            Maps::of(&mut group, params),
+            Multipliers::of(&mut group, [&attrs.a, &attrs.b, params]),
+        )),
         QuantizedOutput::Float(_) => None,
     };
     let mut stage = group.stage(cx.name(), cx.graph.value(output).ty().shape());
@@ -220,9 +222,12 @@ pub(super) fn qmatmul(
     let sum =
         TensorExpr::Reduce { op: ReduceOp::Sum, axes: vec![product.inner], body: Box::new(terms) };
     let result = match y_maps {
-        Some(y_maps) => {
+        Some((y_maps, multipliers)) => {
             let y = y_maps.at(&mut stage, |_| None).ok_or_else(missing)?;
-            requantized((sum, sum_dtype), [&a, &b], &y, dtype)
+            let multiplier = multipliers
+                .at(&mut stage, [product.row, product.column], [&a, &b, &y])
+                .ok_or_else(missing)?;
+            requantized((sum, sum_dtype), multiplier, y.zero_point, dtype)
                 .ok_or_else(|| cx.unsupported(dtype))?
         }
         None => dequantized((sum, sum_dtype), [&a, &b], dtype),
@@ -262,7 +267,10 @@ pub(super) fn qconv(cx: &NodeContext<'_>, attrs: &QConvAttrs) -> Result<LoweredG
     let (x_maps, w_maps) =
         (Maps::of(&mut group, &attrs.input), Maps::of(&mut group, &attrs.weights));
     let y_maps = match &attrs.output {
-        QuantizedOutput::Quantized(params) => Some(Maps::of(&mut group, params)),
+        QuantizedOutput::Quantized(params) => Some((
+            Maps::of(&mut group, params),
+            Multipliers::of(&mut group, [&attrs.input, &attrs.weights, params]),
+        )),
         QuantizedOutput::Float(_) => None,
     };
     let mut stage = group.stage(cx.name(), cx.graph.value(output).ty().shape());
@@ -278,13 +286,16 @@ pub(super) fn qconv(cx: &NodeContext<'_>, attrs: &QConvAttrs) -> Result<LoweredG
     let (sum, sum_dtype) =
         conv_sum(cx, &mut stage, attrs, &operands, (&geometry, (*sample, *feature, outs)))?;
     let bias = bias.map(|bias| stage.load(Binding::Value(bias), vec![*feature]));
-    let result = if let Some(y_maps) = y_maps {
+    let result = if let Some((y_maps, multipliers)) = y_maps {
         let y_map = y_maps.at(&mut stage, |_| None).ok_or_else(missing)?;
+        let multiplier = multipliers
+            .at(&mut stage, [None, Some(*feature)], [&x_map, &w_map, &y_map])
+            .ok_or_else(missing)?;
         let biased = match bias {
             Some(shift) => add(sum, convert(shift.expr, shift.dtype, sum_dtype)),
             None => sum,
         };
-        requantized((biased, sum_dtype), [&x_map, &w_map], &y_map, dtype)
+        requantized((biased, sum_dtype), multiplier, y_map.zero_point, dtype)
             .ok_or_else(|| cx.unsupported(dtype))?
     } else {
         let scaled = mul(mul(convert(sum, sum_dtype, DType::F32), x_map.scale), w_map.scale);

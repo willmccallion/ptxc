@@ -78,9 +78,9 @@ fn widened(x: &Operand) -> TensorExpr {
     convert(x.expr.clone(), x.dtype, DType::I32)
 }
 
-/// `x - zero_point`, exactly, in `i64`.
+/// `x - zero_point`, the zero point `i32`, exactly, in `i64`.
 pub(super) fn centered(x: &Operand, zero_point: TensorExpr) -> TensorExpr {
-    sub(convert(x.expr.clone(), x.dtype, DType::I64), zero_point)
+    sub(convert(x.expr.clone(), x.dtype, DType::I64), convert(zero_point, DType::I32, DType::I64))
 }
 
 #[cfg(test)]
