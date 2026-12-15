@@ -29,6 +29,17 @@ pub(crate) enum QuantizedTemplate {
         quantized: Capture,
     },
     /// `QConv` with the captured convolution's geometry, on the grids of
+    /// its input's and weights' dequantizations, giving the convolution's
+    /// float result: the dequantized convolution.
+    FloatConv {
+        /// The convolution's output.
+        conv: Capture,
+        /// The input's dequantization.
+        input: Capture,
+        /// The weights' dequantization.
+        weights: Capture,
+    },
+    /// `QConv` with the captured convolution's geometry, on the grids of
     /// its input's and weights' dequantizations and of the quantization of
     /// its result.
     Conv {
@@ -84,13 +95,23 @@ impl QuantizedTemplate {
                 let output = QuantizedOutput::Quantized(quantized(grid)?);
                 Some(Op::QMatMul(QMatMulAttrs { a: a.clone(), b: b.clone(), output }))
             }
+            Self::FloatConv { conv, input, weights } => {
+                let Op::Conv(geometry) = producer_op(graph, bindings, conv)? else { return None };
+                let dtype = graph.value(value(conv)?).ty().dtype();
+                Some(Op::QConv(QConvAttrs {
+                    conv: geometry.clone(),
+                    input: dequantized(input)?,
+                    weights: dequantized(weights)?,
+                    output: QuantizedOutput::Float(dtype),
+                }))
+            }
             Self::Conv { conv, input, weights, quantized: grid } => {
                 let Op::Conv(geometry) = producer_op(graph, bindings, conv)? else { return None };
                 Some(Op::QConv(QConvAttrs {
                     conv: geometry.clone(),
                     input: dequantized(input)?,
                     weights: dequantized(weights)?,
-                    output: quantized(grid)?,
+                    output: QuantizedOutput::Quantized(quantized(grid)?),
                 }))
             }
         }

@@ -144,21 +144,28 @@ pub const fn window(stride: u64, pad: u64) -> WindowAxis {
 }
 
 /// A 1-D convolution of 1 or 2 channels, weights maybe per output channel,
-/// and an optional `i32` bias.
+/// requantized or dequantized as a product is (D72), and an optional bias:
+/// `i32` on a quantized result, of its type on a float one.
 pub fn qconv_cases() -> impl Strategy<Value = (Op, Vec<HostTensor>)> {
     let shape = (1_u64..=2, 1_u64..=2, 2_u64..=5, 1_u64..=2, 1_u64..=2, 0_u64..=1);
-    (integer_grid(), integer_grid(), integer_grid(), shape, any::<[bool; 2]>())
-        .prop_flat_map(|(x, w, y, (channels, features, length, kernel, stride, pad), flags)| {
+    (product_grids(), shape, any::<[bool; 2]>())
+        .prop_flat_map(|((x, w, y), (channels, features, length, kernel, stride, pad), flags)| {
             let conv =
                 ConvAttrs { axes: vec![window(stride, pad)], groups: Groups::new(1).unwrap() };
             let weights_params = params(w, flags[0].then_some((0, features)));
+            let (output, bias_dtype) = match y {
+                Ok(grid) => {
+                    (params(grid, None).prop_map(QuantizedOutput::Quantized).boxed(), DType::I32)
+                }
+                Err(dtype) => (Just(QuantizedOutput::Float(dtype)).boxed(), dtype),
+            };
             let bias =
-                vec(tensor(DType::I32, vec![features], Domain::Moderate), usize::from(flags[1]));
+                vec(tensor(bias_dtype, vec![features], Domain::Moderate), usize::from(flags[1]));
             (
                 Just(conv),
                 params(x, None),
                 weights_params,
-                params(y, None),
+                output,
                 tensor(x.dtype(), vec![1, channels, length], Domain::Any),
                 tensor(w.dtype(), vec![features, channels, kernel], Domain::Any),
                 bias,

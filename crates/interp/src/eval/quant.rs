@@ -179,8 +179,10 @@ fn real_centered(tensor: &HostTensor, params: &QuantParams) -> Result<Vec<f64>, 
     }
 }
 
-/// `QLinearConv`: the integer convolution plus the i32 bias, rescaled per
-/// output channel.
+/// A quantized convolution. A quantized result is the integer convolution
+/// plus the i32 bias, rescaled per output channel, as `QLinearConv`; a float
+/// one is the exact convolution of the dequantized operands, times the
+/// scales in f64, plus the float bias, rounded once into its type.
 pub(super) fn qconv(
     attrs: &QConvAttrs,
     operands: &[&HostTensor],
@@ -191,30 +193,58 @@ pub(super) fn qconv(
         [x, w, b] => (x, w, Some(widen(b.data()))),
         _ => return Err(Malformed::Operands.into()),
     };
-    let bias = match bias {
-        Some(Elements::Int(values)) => Some(values),
-        Some(_) => return Err(Malformed::DType(DType::I32).into()),
-        None => None,
-    };
     let convolution = Convolution::of(&attrs.conv.axes, attrs.conv.groups.get(), x, w, output)?;
-    let sums = convolution.convolve(
-        &centered(x, &attrs.input)?,
-        &centered(w, &attrs.weights)?,
-        0,
-        |a, b, acc| a * b + acc,
-    );
-    let (channels, channel_count) =
-        (convolution.output().strides()[1], convolution.output().dims()[1]);
-    let (input_map, y) = (per_tensor(&attrs.input)?, per_tensor(&attrs.output)?);
-    let weight_maps = maps_along(&attrs.weights, channel_count);
-    let scaled: Vec<f64> = sums
-        .iter()
-        .enumerate()
-        .map(|(flat, &sum)| {
-            let channel = flat / channels % channel_count;
-            let biased = sum + bias.as_ref().map_or(0, |b| b[channel]);
-            requantize(biased, input_map, weight_maps[channel], y)
-        })
-        .collect();
-    store_grid(&scaled, output.dtype())
+    let (channels, count) = (convolution.output().strides()[1], convolution.output().dims()[1]);
+    let input = per_tensor(&attrs.input)?;
+    let weights = maps_along(&attrs.weights, count);
+    let channel = |flat: usize| flat / channels % count;
+    match &attrs.output {
+        QuantizedOutput::Quantized(grid) => {
+            let bias = bias.map(integer_bias).transpose()?;
+            let (x, w) = (centered(x, &attrs.input)?, centered(w, &attrs.weights)?);
+            let sums = convolution.convolve(&x, &w, 0, |a, b, acc| a * b + acc);
+            let y = per_tensor(grid)?;
+            let scaled: Vec<f64> = sums
+                .iter()
+                .enumerate()
+                .map(|(flat, &sum)| {
+                    let at = channel(flat);
+                    let biased = sum + bias.as_ref().map_or(0, |b| b[at]);
+                    requantize(biased, input, weights[at], y)
+                })
+                .collect();
+            store_grid(&scaled, output.dtype())
+        }
+        QuantizedOutput::Float(dtype) => {
+            let bias = bias.map(|bias| float_bias(bias, *dtype)).transpose()?;
+            let (x, w) = (real_centered(x, &attrs.input)?, real_centered(w, &attrs.weights)?);
+            let sums = convolution.convolve(&x, &w, 0.0, f64::mul_add);
+            let real: Vec<f64> = sums
+                .iter()
+                .enumerate()
+                .map(|(flat, &sum)| {
+                    let at = channel(flat);
+                    let scale = f64::from(input.scale.get()) * f64::from(weights[at].scale.get());
+                    sum.mul_add(scale, bias.as_ref().map_or(0.0, |b| f64::from(b[at])))
+                })
+                .collect();
+            store_wide(&real, *dtype)
+        }
+    }
+}
+
+/// A quantized result's bias: integers, as its `i32` type gives them.
+fn integer_bias(bias: Elements) -> Result<Vec<i64>, InterpError> {
+    match bias {
+        Elements::Int(values) => Ok(values),
+        Elements::Float(_) | Elements::Bool(_) => Err(Malformed::DType(DType::I32).into()),
+    }
+}
+
+/// A float result's bias, of `dtype`: floats.
+fn float_bias(bias: Elements, dtype: DType) -> Result<Vec<f32>, InterpError> {
+    match bias {
+        Elements::Float(values) => Ok(values),
+        Elements::Int(_) | Elements::Bool(_) => Err(Malformed::DType(dtype).into()),
+    }
 }

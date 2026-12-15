@@ -45,6 +45,8 @@ pub(crate) enum Guard {
     Rounds(Capture, Real),
     /// The value's elements are integers.
     IntegerElements(Capture),
+    /// The value's elements are FP8.
+    Fp8Elements(Capture),
     /// The value is a `Gemm` reading `A` and `B` in these orientations
     /// that scales neither its product nor `C`: alpha is 1, and so is beta
     /// if it reads `C`.
@@ -137,6 +139,9 @@ impl Guard {
                     graph.value(integers).ty().dtype(),
                     DType::I8 | DType::U8 | DType::I32 | DType::I64
                 )
+            }),
+            Self::Fp8Elements(capture) => value(capture).is_some_and(|fp8| {
+                matches!(graph.value(fp8).ty().dtype(), DType::F8E4M3Fn | DType::F8E5M2)
             }),
             Self::UnscaledGemm { gemm, a, b } => {
                 value(gemm).is_some_and(|product| is_unscaled_gemm(graph, product, [*a, *b]))

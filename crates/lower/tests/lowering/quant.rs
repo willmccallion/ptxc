@@ -7,7 +7,6 @@ use ptxc_graph::{
     QMatMulAttrs, QuantizeAttrs, QuantizedOutput, Stride, WindowAxis,
 };
 use ptxc_loop::print_compute;
-use ptxc_lower::LowerError;
 use ptxc_testkit::golden;
 
 const fn affine(scale: f32, zero_point: i32) -> Affine {
@@ -119,32 +118,33 @@ fn a_float_result_dequantizes_a_sum_of_fp8_products_or_an_exact_integer_one() {
     golden::check("quant/qmatmul_float.txt", &definitions.join("\n")).unwrap();
 }
 
-/// The type rule takes FP8 operands for a quantized convolution, which
-/// has no lowering for them yet.
+/// An FP8 convolution's products sum in f32, padded by 0, then take both
+/// scales and the float bias into its float result.
 #[test]
-fn a_quantized_convolution_of_fp8_operands_is_refused() {
-    let fp8 = per_tensor(QuantDType::F8E4M3Fn, 0.5, 0);
+fn an_fp8_convolution_sums_in_f32_and_scales_into_its_float_result() {
     let window = WindowAxis {
         stride: Stride::new(1).unwrap(),
         dilation: Dilation::new(1).unwrap(),
-        pad_begin: Padding::new(0),
+        pad_begin: Padding::new(1),
         pad_end: Padding::new(0),
     };
     let attrs = QConvAttrs {
         conv: ConvAttrs { axes: vec![window], groups: Groups::new(1).unwrap() },
-        input: fp8.clone(),
-        weights: fp8,
-        output: per_tensor(QuantDType::U8, 1.0, 10),
+        input: per_tensor(QuantDType::F8E4M3Fn, 0.5, 0),
+        weights: per_tensor(QuantDType::F8E4M3Fn, 0.25, 0),
+        output: QuantizedOutput::Float(DType::F16),
     };
     let mut builder = GraphBuilder::new();
     let x = builder.add_input(tensor_type(DType::F8E4M3Fn, &[1, 1, 4]));
     let w = builder.add_input(tensor_type(DType::F8E4M3Fn, &[2, 1, 2]));
-    let out = builder.add_node(Op::QConv(attrs), vec![x, w]).unwrap();
+    let bias = builder.add_input(tensor_type(DType::F16, &[2]));
+    let out = builder.add_node(Op::QConv(attrs), vec![x, w, bias]).unwrap();
     let graph = builder.finish(out).unwrap();
 
-    let refused = stages(graph).unwrap_err();
+    let definitions: String =
+        stages(graph).unwrap().iter().map(|stage| print_compute(stage.compute())).collect();
 
-    assert_eq!(refused, LowerError::UnsupportedDType { op: "qconv", dtype: DType::F8E4M3Fn });
+    golden::check("quant/qconv_fp8.txt", &definitions).unwrap();
 }
 
 #[test]
@@ -164,7 +164,7 @@ fn quantized_convolution_adds_its_bias_before_rescaling_per_channel() {
         conv: ConvAttrs { axes: vec![window], groups: Groups::new(1).unwrap() },
         input: per_tensor(QuantDType::U8, 0.5, 128),
         weights,
-        output: per_tensor(QuantDType::U8, 1.0, 10),
+        output: QuantizedOutput::Quantized(per_tensor(QuantDType::U8, 1.0, 10)),
     };
     let mut builder = GraphBuilder::new();
     let x = builder.add_input(tensor_type(DType::U8, &[1, 1, 4]));

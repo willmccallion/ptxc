@@ -139,11 +139,15 @@ const fn is_fp8(dtype: QuantDType) -> bool {
     matches!(dtype, QuantDType::F8E4M3Fn | QuantDType::F8E5M2)
 }
 
-/// A convolution on quantized operands with a quantized result, as ONNX
-/// `QLinearConv` and the chains QDQ folding turns into it.
+/// A convolution on quantized operands, as ONNX `QLinearConv` and the
+/// chains QDQ folding turns into it.
 ///
-/// The optional bias is `i32`, on the grid of the input scale times the
-/// weight scale with zero point 0. Shapes follow `Conv`.
+/// It gives a quantized result from integer operands, or a float one, the
+/// dequantized convolution, from integer or FP8 ones.
+///
+/// A quantized result's optional bias is `i32`, on the grid of the input
+/// scale times the weight scale with zero point 0; a float result's is of
+/// its type, added after the scales. Shapes follow `Conv`.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct QConvAttrs {
     /// The convolution's geometry.
@@ -152,8 +156,8 @@ pub struct QConvAttrs {
     pub input: QuantParams,
     /// The weights' grid; per output channel is usual.
     pub weights: QuantParams,
-    /// The result's grid.
-    pub output: QuantParams,
+    /// What the convolution gives.
+    pub output: QuantizedOutput,
 }
 
 impl TypeRule for QConvAttrs {
@@ -164,13 +168,31 @@ impl TypeRule for QConvAttrs {
         }
         check_varies_only_along(&self.input, None)?;
         check_varies_only_along(&self.weights, Some(Axis::new(0)))?;
-        check_varies_only_along(&self.output, None)?;
         let shape = self.conv.output_shape(input.shape(), weights.shape())?;
+        let channels = shape.dims()[1];
+        let [input_fp8, weights_fp8] = [&self.input, &self.weights].map(|p| is_fp8(p.dtype()));
+        let (result, bias_dtype) = match &self.output {
+            QuantizedOutput::Quantized(params) => {
+                if input_fp8 || weights_fp8 {
+                    let fp8 = if input_fp8 { input } else { weights };
+                    return Err(TypeError::UnsupportedDType(fp8.dtype()));
+                }
+                check_varies_only_along(params, None)?;
+                let result = TensorType::new(quantized_dtype(params)?, shape, Layout::RowMajor);
+                check_params(params, &result)?;
+                (result, DType::I32)
+            }
+            QuantizedOutput::Float(dtype) => {
+                if input_fp8 != weights_fp8 {
+                    return Err(TypeError::UnsupportedDType(weights.dtype()));
+                }
+                Accepts::Float.check(*dtype)?;
+                (TensorType::new(*dtype, shape, Layout::RowMajor), *dtype)
+            }
+        };
         if let Some(bias) = bias {
-            check_bias(bias, DType::I32, shape.dims()[1])?;
+            check_bias(bias, bias_dtype, channels)?;
         }
-        let result = TensorType::new(quantized_dtype(&self.output)?, shape, Layout::RowMajor);
-        check_params(&self.output, &result)?;
         Ok(vec![result])
     }
 }

@@ -56,13 +56,13 @@ pub(super) fn encode_dequantize(attrs: &DequantizeAttrs) -> OpText {
 /// A quantized result is written as `output=` its grid; a float one as
 /// `result=` its type.
 pub(super) fn encode_qmatmul(attrs: &QMatMulAttrs) -> OpText {
-    let output = match &attrs.output {
-        QuantizedOutput::Quantized(params) => ("output", params_value(params)),
-        QuantizedOutput::Float(dtype) => ("result", AttrValue::word(dtype.word())),
-    };
     OpText::new(
         "qmatmul",
-        vec![("a", params_value(&attrs.a)), ("b", params_value(&attrs.b)), output],
+        vec![
+            ("a", params_value(&attrs.a)),
+            ("b", params_value(&attrs.b)),
+            output_field(&attrs.output),
+        ],
     )
 }
 
@@ -71,9 +71,18 @@ pub(super) fn encode_qconv(attrs: &QConvAttrs) -> OpText {
     fields.extend([
         ("input", params_value(&attrs.input)),
         ("weights", params_value(&attrs.weights)),
-        ("output", params_value(&attrs.output)),
+        output_field(&attrs.output),
     ]);
     OpText::new("qconv", fields)
+}
+
+/// A quantized op's output: its grid as `output`, or its float type as
+/// `result`.
+fn output_field(output: &QuantizedOutput) -> (&'static str, AttrValue) {
+    match output {
+        QuantizedOutput::Quantized(params) => ("output", params_value(params)),
+        QuantizedOutput::Float(dtype) => ("result", AttrValue::word(dtype.word())),
+    }
 }
 
 pub(super) fn decode(name: &str, attrs: &mut Attrs) -> Option<Result<Op, ParseError>> {
@@ -104,10 +113,7 @@ fn decode_dequantize(attrs: &mut Attrs) -> Result<Op, ParseError> {
 
 fn decode_qmatmul(attrs: &mut Attrs) -> Result<Op, ParseError> {
     let (a, b) = (decode_params(&attrs.take("a")?)?, decode_params(&attrs.take("b")?)?);
-    let output = match attrs.take_optional("output") {
-        Some(params) => QuantizedOutput::Quantized(decode_params(&params)?),
-        None => QuantizedOutput::Float(attrs.take("result")?.enumerated()?),
-    };
+    let output = decode_output(attrs)?;
     Ok(Op::QMatMul(QMatMulAttrs { a, b, output }))
 }
 
@@ -116,8 +122,17 @@ fn decode_qconv(attrs: &mut Attrs) -> Result<Op, ParseError> {
         conv: decode_conv(attrs)?,
         input: decode_params(&attrs.take("input")?)?,
         weights: decode_params(&attrs.take("weights")?)?,
-        output: decode_params(&attrs.take("output")?)?,
+        output: decode_output(attrs)?,
     }))
+}
+
+/// A quantized op's output: a grid under `output`, or a float type under
+/// `result`.
+fn decode_output(attrs: &mut Attrs) -> Result<QuantizedOutput, ParseError> {
+    Ok(match attrs.take_optional("output") {
+        Some(params) => QuantizedOutput::Quantized(decode_params(&params)?),
+        None => QuantizedOutput::Float(attrs.take("result")?.enumerated()?),
+    })
 }
 
 fn decode_params(attr: &Attr) -> Result<QuantParams, ParseError> {

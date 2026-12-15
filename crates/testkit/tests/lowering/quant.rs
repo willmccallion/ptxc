@@ -11,7 +11,7 @@ use ptxc_core::{
     Affine, Axis, DType, Dim, Evaluate, Granularity, HostTensor, QuantDType, QuantParams, Scale,
     Shape, TensorData, ZeroPoint,
 };
-use ptxc_graph::{Op, QMatMulAttrs, QuantizedOutput};
+use ptxc_graph::{Op, QConvAttrs, QMatMulAttrs, QuantizedOutput};
 use ptxc_interp::Interpreter;
 use ptxc_testkit::compare::{SumBound, Tolerance, compare_bounded};
 use ptxc_testkit::families::cases::single_node;
@@ -27,30 +27,44 @@ fn check(
     check_within(graph, &inputs, tolerance).map_err(TestCaseError::fail)
 }
 
-/// A quantized product: within its sum's error bound if its operands are
-/// FP8, within one step if they are integers.
+/// A quantized product or convolution: within its sum's error bound if its
+/// operands are FP8, which sum in f32 (D81). Of integer operands, which sum
+/// exactly, a quantized result is within one step; a float convolution,
+/// rescaled and biased in f32, within its type's tolerance.
 fn check_product((op, inputs): (Op, Vec<HostTensor>)) -> Result<(), TestCaseError> {
+    let fp8 = |dtype: QuantDType| dtype.dtype().is_float();
+    let float_sum = match &op {
+        Op::QMatMul(attrs) if fp8(attrs.a.dtype()) => Some(inputs[0].shape().dims()[1].get() + 3),
+        Op::QConv(attrs) if fp8(attrs.input.dtype()) => {
+            let depth: u64 = inputs[1].shape().dims().iter().skip(1).map(|dim| dim.get()).product();
+            Some(depth + 4)
+        }
+        _ => None,
+    };
+    if let Some(roundings) = float_sum {
+        let roundings = u32::try_from(roundings).unwrap();
+        return check_float_sum(&op, &inputs, roundings).map_err(TestCaseError::fail);
+    }
     match &op {
-        Op::QMatMul(attrs) if attrs.a.dtype().dtype().is_float() => {
-            check_fp8_product(attrs, &inputs).map_err(TestCaseError::fail)
+        Op::QConv(QConvAttrs { output: QuantizedOutput::Float(_), .. }) => {
+            check((op, inputs), Tolerance::for_dtype)
         }
         _ => check((op, inputs), |_| Tolerance::QUANTIZED),
     }
 }
 
-/// Checks the lowering of an FP8 product of `[rows, inner]` by
-/// `[inner, columns]` operands against the reference's within its sum's
-/// error bound. The lowering sums `inner` exact products in f32, rounding
-/// at most `inner - 1` times as its first addition is to 0, and scales the
-/// sum twice (D72): `inner + 1` roundings on each term's way. The
-/// reference's estimate and magnitudes, each rounded once into f32, make
-/// `inner + 3`, and cover the reference's own f64 roundings too.
-fn check_fp8_product(attrs: &QMatMulAttrs, inputs: &[HostTensor]) -> Result<(), String> {
-    let estimate = in_f32(attrs, inputs);
-    let magnitude = in_f32(attrs, &inputs.iter().map(absolute).collect::<Vec<_>>());
-    let inner = inputs[0].shape().dims()[1].get();
-    let roundings = u32::try_from(inner + 3).unwrap();
-    let graph = single_node(Op::QMatMul(attrs.clone()), inputs);
+/// Checks the lowering of `op`, a quantized product or convolution summing
+/// in f32, against the reference's within its sum's error bound (D81). A
+/// product of `[rows, inner]` by `[inner, columns]` sums `inner` exact
+/// products, rounding at most `inner - 1` times as its first addition is to
+/// 0, and scales the sum twice (D72): `inner + 1` roundings on each term's
+/// way; a convolution's depth takes the inner extent's place, and its bias
+/// one rounding more. The reference's estimate and magnitudes, each rounded
+/// once into f32, add two, and cover the reference's own f64 roundings too.
+fn check_float_sum(op: &Op, inputs: &[HostTensor], roundings: u32) -> Result<(), String> {
+    let estimate = in_f32(op, inputs);
+    let magnitude = in_f32(op, &inputs.iter().map(absolute).collect::<Vec<_>>());
+    let graph = single_node(op.clone(), inputs);
     let text = ptxc_graph::text::print(&graph);
     let actual = run_lowered(graph, inputs, ptxc_loop::run).unwrap();
     let bound = SumBound { estimate: &estimate, magnitude: &magnitude, roundings };
@@ -58,11 +72,34 @@ fn check_fp8_product(attrs: &QMatMulAttrs, inputs: &[HostTensor]) -> Result<(), 
         .map_err(|mismatch| format!("{mismatch}\n{text}\ninputs: {inputs:?}"))
 }
 
-/// The reference's product of `inputs` under `attrs`, given in f32.
-fn in_f32(attrs: &QMatMulAttrs, inputs: &[HostTensor]) -> HostTensor {
-    let attrs = QMatMulAttrs { output: QuantizedOutput::Float(DType::F32), ..attrs.clone() };
-    let graph = single_node(Op::QMatMul(attrs), inputs);
-    Interpreter::new(&graph).evaluate(inputs).unwrap().remove(0)
+/// The reference's result of `op`, a quantized product or convolution, on
+/// `inputs`, given in f32; a convolution's float bias widened to f32,
+/// exactly.
+fn in_f32(op: &Op, inputs: &[HostTensor]) -> HostTensor {
+    let output = QuantizedOutput::Float(DType::F32);
+    let op = match op {
+        Op::QMatMul(attrs) => Op::QMatMul(QMatMulAttrs { output, ..attrs.clone() }),
+        Op::QConv(attrs) => Op::QConv(QConvAttrs { output, ..attrs.clone() }),
+        other => other.clone(),
+    };
+    let inputs: Vec<HostTensor> = inputs
+        .iter()
+        .enumerate()
+        .map(|(at, input)| if at == 2 { widened(input) } else { input.clone() })
+        .collect();
+    let graph = single_node(op, &inputs);
+    Interpreter::new(&graph).evaluate(&inputs).unwrap().remove(0)
+}
+
+/// A float `tensor` as f32, each value exactly.
+fn widened(tensor: &HostTensor) -> HostTensor {
+    let values: Vec<f32> = match tensor.data() {
+        TensorData::F32(values) => values.clone(),
+        TensorData::F16(values) => values.iter().map(|value| value.to_f32()).collect(),
+        TensorData::Bf16(values) => values.iter().map(|value| value.to_f32()).collect(),
+        other => panic!("{:?} is not a bias type", other.dtype()),
+    };
+    HostTensor::new(tensor.shape().clone(), values.into()).unwrap()
 }
 
 proptest! {
@@ -85,7 +122,7 @@ proptest! {
 
     #[test]
     fn qconv_agrees_with_the_reference(case in qconv_cases()) {
-        check(case, |_| Tolerance::QUANTIZED)?;
+        check_product(case)?;
     }
 }
 
@@ -112,7 +149,7 @@ fn an_fp8_product_whose_terms_cancel_lies_within_its_sum_s_bound() {
         output: QuantizedOutput::Float(DType::F16),
     };
 
-    check_fp8_product(&attrs, &[lhs, rhs]).unwrap();
+    check_float_sum(&Op::QMatMul(attrs), &[lhs, rhs], 3 + 3).unwrap();
 }
 
 /// Integer results within one step, float ones within their type's
