@@ -1,54 +1,70 @@
 #!/usr/bin/env bash
-# Tests the mutants of the changes in a diff, as docs/TESTING.md describes.
+# Tests the mutants of the changes in a diff in two passes, as
+# docs/TESTING.md describes.
 #
-# usage: mutants.sh DIFF SHARD SHARDS OUT [TEST_TIMEOUT_SECONDS]
+#   mutants.sh first DIFF SHARD SHARDS OUT
+#   mutants.sh second DIFF SHARD SHARDS OUT FIRST_OUT...
 #
-# The first pass tests this shard's mutants by their own crates' tests.
-# Many crates are also tested from others, so the second pass tests the
-# first pass's survivors, by name, by the whole workspace's tests. It takes
-# no shard: `--iterate` drops caught mutants before `--shard` slices the
-# list, so a sharded second pass would test another shard's mutants. A
-# mutant survives if the first pass missed it and the second did not catch
-# it; the name filter also selects every "delete field" mutant, which the
-# second pass tests in vain. Writes OUT/survivors.txt; exits 1 if any.
+# The first pass tests shard SHARD of SHARDS by each mutant's own crate's
+# tests. Many crates are also tested from others, so the second pass tests
+# the survivors again by the whole workspace's tests. It reads every first
+# pass's outcomes and skips the mutants they caught (`--iterate`); since
+# each shard reads the same outcomes, `--shard` slices the same remaining
+# list in each. The second pass writes OUT/survivors.txt and exits 1 if it
+# lists any.
 set -euo pipefail
 
-diff=$1 shard=$2 shards=$3 out=$4 timeout=${5:-1800}
-excluded=(--exclude 'crates/cuda/**' --exclude 'crates/runtime/**' --exclude 'crates/bench/**')
+workspace_test_timeout_seconds=1800
 
-# Runs cargo mutants; exits 2 (missed) and 3 (timeouts) are results, not errors.
+# Runs cargo mutants on DIFF's changes, leaving out the GPU crates, whose
+# mutants only a GPU catches; exits 2 (missed) and 3 (timeouts) are results.
 mutants() {
-    local status=0
-    cargo mutants --in-diff "$diff" "${excluded[@]}" "$@" || status=$?
+    local diff=$1 status=0
+    shift
+    cargo mutants --in-diff "$diff" \
+        --exclude 'crates/cuda/**' --exclude 'crates/runtime/**' --exclude 'crates/bench/**' \
+        "$@" || status=$?
     case "$status" in
         0 | 2 | 3) ;;
         *) echo "cargo mutants failed with exit $status" >&2; exit "$status" ;;
     esac
 }
 
-mkdir -p "$out/first" "$out/second"
-mutants --shard "$shard/$shards" -o "$out/first"
-first_missed="$out/first/mutants.out/missed.txt"
-survivors="$out/survivors.txt"
-# A diff with no mutants, such as one only to tests, leaves no outcome files.
-if [ -f "$first_missed" ]; then
-    sort "$first_missed" > "$survivors"
-else
-    : > "$survivors"
-fi
+# Gathers the mutants the first passes in FIRST_OUT... caught, timed out or
+# could not build into OUT's outcomes, which `--iterate` skips.
+gather_settled() {
+    local out=$1 kind first
+    shift
+    mkdir -p "$out/mutants.out"
+    for kind in caught timeout unviable; do
+        for first in "$@"; do
+            cat "$first/mutants.out/$kind.txt" 2>/dev/null || true
+        done | sort -u > "$out/mutants.out/$kind.txt"
+    done
+    : > "$out/mutants.out/missed.txt"
+}
 
-if [ -s "$survivors" ]; then
-    pattern=$(python3 -c 'import re, sys
-names = [line.rstrip("\n") for line in open(sys.argv[1]) if line.strip()]
-print("^(" + "|".join(map(re.escape, names)) + ")$")' "$survivors")
-    mutants -F "$pattern" --test-workspace=true --timeout "$timeout" -o "$out/second"
-    caught=$(cat "$out/second/mutants.out/caught.txt" "$out/second/mutants.out/timeout.txt" | sort -u)
-    comm -23 "$survivors" <(printf '%s\n' "$caught") > "$survivors.tmp"
-    mv "$survivors.tmp" "$survivors"
-fi
-
-if [ -s "$survivors" ]; then
-    echo "$(wc -l < "$survivors") mutants survived:" >&2
-    cat "$survivors" >&2
-    exit 1
-fi
+command=$1 diff=$2 shard=$3 shards=$4 out=$5
+shift 5
+case "$command" in
+    first)
+        mkdir -p "$out"
+        mutants "$diff" --shard "$shard/$shards" -o "$out"
+        ;;
+    second)
+        gather_settled "$out" "$@"
+        mutants "$diff" --iterate --shard "$shard/$shards" --test-workspace=true \
+            --timeout "$workspace_test_timeout_seconds" -o "$out"
+        # A diff with no mutants, such as one only to tests, leaves no outcomes.
+        sort "$out/mutants.out/missed.txt" 2>/dev/null > "$out/survivors.txt" || : > "$out/survivors.txt"
+        if [ -s "$out/survivors.txt" ]; then
+            echo "$(wc -l < "$out/survivors.txt") mutants survived:" >&2
+            cat "$out/survivors.txt" >&2
+            exit 1
+        fi
+        ;;
+    *)
+        echo "usage: mutants.sh first|second DIFF SHARD SHARDS OUT [FIRST_OUT...]" >&2
+        exit 64
+        ;;
+esac

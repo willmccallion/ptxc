@@ -1,0 +1,23 @@
+name: Mutants setup
+description: The Rust setup, cargo-mutants, and the diff of crates' code since a base commit, in $RUNNER_TEMP/changes.diff.
+
+inputs:
+  base:
+    description: The commit the changes are since.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/rust-setup
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: cargo-mutants@27.1.0
+    - name: Diff the changed code
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+      run: |
+        base=$(git merge-base "$BASE" HEAD)
+        git diff "$base" HEAD -- crates ':!crates/*/tests' > "$RUNNER_TEMP/changes.diff"
+        grep -c '^+++ ' "$RUNNER_TEMP/changes.diff" || true

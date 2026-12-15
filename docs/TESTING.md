@@ -306,9 +306,10 @@ show what they don't check.
   tests still pass.
   - CI's Mutants workflow tests the mutants of each pull request's diff:
     each by its own crate's tests, then any survivor by the whole
-    workspace's, since many crates are tested from others.
-    Run by hand with a base commit, it tests everything changed since,
-    split into 16 shards. The GPU crates (`cuda`, `runtime`, `bench`)
+    workspace's, since many crates are tested from others. The Mutants
+    catch-up workflow, run by hand with a base commit, tests everything
+    changed since in the same two passes, each split into 16 shards. The
+    GPU crates (`cuda`, `runtime`, `bench`)
     need a GPU to catch their mutants, so test those locally with
     `--features gpu` before opening a pull request that changes them.
   - Locally, after the first run it tests only the previous survivors and

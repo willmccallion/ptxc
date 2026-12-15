@@ -1,18 +1,11 @@
 name: Mutants
 
-# Mutation testing of changed code (docs/TESTING.md): on a pull request, of
-# its diff; by hand, of everything since a given commit, split into 16
-# shards, leaving 4 of a free account's 20 concurrent jobs for CI.
-# Mutants in the GPU crates need a GPU to be caught, so they are tested
-# locally with `--features gpu`, as TESTING.md says.
+# Mutation testing of each pull request's diff (docs/TESTING.md), in the
+# two passes .github/scripts/mutants.sh describes. Mutants in the GPU crates
+# need a GPU to be caught, so they are tested locally with `--features gpu`.
 
 on:
   pull_request:
-  workflow_dispatch:
-    inputs:
-      base:
-        description: The commit to test the changes since.
-        required: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -21,32 +14,22 @@ jobs:
   mutants:
     runs-on: ubuntu-latest
     timeout-minutes: 340
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]' || '[0]') }}
-    env:
-      SHARDS: ${{ github.event_name == 'workflow_dispatch' && 16 || 1 }}
-      BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: ./.github/actions/rust-setup
-      - uses: taiki-e/install-action@v2
+      - uses: ./.github/actions/mutants-setup
         with:
-          tool: cargo-mutants@27.1.0
-      - name: Diff the changed code
-        run: |
-          base=$(git merge-base "$BASE" HEAD)
-          git diff "$base" HEAD -- crates ':!crates/*/tests' > "$RUNNER_TEMP/changes.diff"
-          grep -c '^+++ ' "$RUNNER_TEMP/changes.diff" || true
-      # Two passes, the second by the whole workspace's tests; see the script.
-      - name: Test the changed code's mutants
-        run: .github/scripts/mutants.sh "$RUNNER_TEMP/changes.diff" "${{ matrix.shard }}" "$SHARDS" "$RUNNER_TEMP/mutants"
+          base: ${{ github.event.pull_request.base.sha }}
+      - name: Test each mutant by its crate's tests
+        run: .github/scripts/mutants.sh first "$RUNNER_TEMP/changes.diff" 0 1 "$RUNNER_TEMP/first"
+      - name: Test the survivors by the workspace's tests
+        run: .github/scripts/mutants.sh second "$RUNNER_TEMP/changes.diff" 0 1 "$RUNNER_TEMP/second" "$RUNNER_TEMP/first"
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: mutants-${{ matrix.shard }}
-          path: ${{ runner.temp }}/mutants
+          name: mutants
+          path: |
+            ${{ runner.temp }}/first
+            ${{ runner.temp }}/second
           if-no-files-found: ignore
