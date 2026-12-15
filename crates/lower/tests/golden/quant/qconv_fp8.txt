@@ -1,0 +1,8 @@
+compute qconv_0(%in0: f8e4m3fn[1, 1, 4], %in1: f8e4m3fn[2, 1, 2], %in2: f16[2]) {
+  %i0 = spatial 1
+  %i1 = spatial 2
+  %i2 = spatial 4
+  %k0 = reduce 1
+  %k1 = reduce 2
+  %out0: f16[1, 2, 4] = cast<f16>(add(mul(mul(sum[%k0, %k1](mul(cast<f32>(%in0[%i0, %k0, %i2 + %k1 + -1] pad 0.0:f8e4m3fn), cast<f32>(%in1[%i1, %k0, %k1]))), 0.5:f32), 0.25:f32), cast<f32>(%in2[%i1])))
+}

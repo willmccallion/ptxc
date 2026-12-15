@@ -3520,3 +3520,22 @@ the old one.
   2^-17 under weights rounded to f16 (2^-11) leaves untouched. In f16 at
   batch 8 attention drops from 4.74 to 4.42 ms on GPT-2 at 512 tokens and
   from 0.71 to 0.66 ms on BERT-base.
+
+## D138. FP8 convolutions fold into float-result `QConv`s on FP8 tensor cores
+
+- **Context:** QDQ folding left FP8 convolutions unfolded: `QConv` took
+  FP8 grids but only a quantized result, which no lowering computed for
+  them. FP8 ResNet-50 at batch 8 dequantized every input and weight and
+  convolved in f32 on CUDA cores: 23.2 ms against TensorRT's 3.1 (#329).
+  FP8 products already fold into float-result `QMatMul`s (D72).
+- **Choice:** `QConv` takes the output `QMatMul` does, `QuantizedOutput`:
+  a quantized result of integer operands, or a float one, the dequantized
+  convolution, of integer or FP8 operands, its optional bias of its type
+  and added after the scales. A rule folds `conv(dequantize(x),
+  dequantize(w)[, b])` of FP8 `x` and `w` into one, leaving the result's
+  own quantization; the lowering sums FP8 products in f32, padded by 0,
+  which the tensor-core rule takes as an FP8 `mma`, and the interpreter
+  computes the exact dequantized convolution. An integer convolution keeps
+  the rules quantizing its result, which the sweep reaches after this one.
+- **Reason:** FP8 ResNet-50 at batch 8 drops from 23.2 to 7.05 ms, staying
+  no further from f32 than ONNX Runtime's FP8 run (D121).

@@ -194,6 +194,12 @@ fn qmatmul_operands_and_result_must_match_their_grids() {
 }
 
 fn qconv(output: QuantParams) -> QConvAttrs {
+    QConvAttrs { output: QuantizedOutput::Quantized(output), ..float_qconv(DType::F32) }
+}
+
+/// A quantized convolution of a `u8` input and per-channel `i8` weights
+/// giving the dequantized result in `dtype`.
+fn float_qconv(dtype: DType) -> QConvAttrs {
     let window = WindowAxis {
         stride: Stride::new(1).unwrap(),
         dilation: Dilation::new(1).unwrap(),
@@ -204,7 +210,7 @@ fn qconv(output: QuantParams) -> QConvAttrs {
         conv: ConvAttrs { axes: vec![window; 2], groups: Groups::new(1).unwrap() },
         input: per_tensor(QuantDType::U8),
         weights: per_axis(QuantDType::I8, 0, 8),
-        output,
+        output: QuantizedOutput::Float(dtype),
     }
 }
 
@@ -268,6 +274,43 @@ fn qmatmul_maps_vary_only_by_row_of_a_and_column_of_b() {
     assert_eq!(by_row.infer(&[&a, &b]), Ok(vec![tensor_type(DType::U8, &[2, 4])]));
     assert_eq!(a_by_inner.infer(&[&a, &b]), Err(TypeError::QuantAxis(axis(1))));
     assert_eq!(b_by_inner.infer(&[&a, &b]), Err(TypeError::QuantAxis(axis(0))));
+}
+
+#[test]
+fn a_float_qconv_takes_fp8_operands_and_a_bias_of_its_type() {
+    let x = tensor_type(DType::F8E4M3Fn, &[1, 3, 5, 5]);
+    let w = tensor_type(DType::F8E4M3Fn, &[8, 3, 3, 3]);
+    let fp8 = QConvAttrs {
+        input: per_tensor(QuantDType::F8E4M3Fn),
+        weights: per_axis(QuantDType::F8E4M3Fn, 0, 8),
+        ..float_qconv(DType::F16)
+    };
+
+    let inferred = fp8.infer(&[&x, &w, &tensor_type(DType::F16, &[8])]);
+
+    assert_eq!(inferred, Ok(vec![tensor_type(DType::F16, &[1, 8, 3, 3])]));
+    assert!(matches!(
+        fp8.infer(&[&x, &w, &tensor_type(DType::I32, &[8])]),
+        Err(TypeError::MixedDTypes { .. })
+    ));
+}
+
+#[test]
+fn fp8_operands_give_only_a_float_qconv_and_never_beside_integers() {
+    let (x, w) = (tensor_type(DType::F8E4M3Fn, &[1, 3, 5, 5]), qconv_operands().1);
+    let fp8_input = |output| QConvAttrs {
+        input: per_tensor(QuantDType::F8E4M3Fn),
+        weights: per_axis(QuantDType::F8E4M3Fn, 0, 8),
+        output,
+        ..float_qconv(DType::F32)
+    };
+    let fp8_w = tensor_type(DType::F8E4M3Fn, &[8, 3, 3, 3]);
+    let mixed = QConvAttrs { input: per_tensor(QuantDType::F8E4M3Fn), ..float_qconv(DType::F32) };
+
+    let quantized = fp8_input(QuantizedOutput::Quantized(per_tensor(QuantDType::U8)));
+
+    assert_eq!(quantized.infer(&[&x, &fp8_w]), Err(TypeError::UnsupportedDType(DType::F8E4M3Fn)));
+    assert_eq!(mixed.infer(&[&x, &w]), Err(TypeError::UnsupportedDType(DType::I8)));
 }
 
 #[test]

@@ -33,13 +33,20 @@ const OUTPUT: Capture = Capture("y");
 ///   and weights and optionally a bias dequantized onto the grid of their
 ///   integer sum, is a `QConv`;
 /// - so is one adding a constant float bias, which the `QConv` adds
-///   rounded onto that grid.
+///   rounded onto that grid;
+/// - a convolution of FP8 input and weights dequantized, with or without
+///   a float bias, is a `QConv` with a float result, as TensorRT folds FP8
+///   convolutions; the products sum in f32 on FP8 tensor cores.
 ///
 /// A rule whose op the type rule refuses does not apply: a requantized
 /// product of FP8 operands, or a grid varying along an axis the quantized
 /// op cannot rescale per index.
 pub(crate) fn qdq() -> Vec<RewriteRule> {
-    let mut rules = vec![dequantized_matmul()];
+    let mut rules = vec![
+        dequantized_matmul(),
+        fp8_conv("fp8-dequantized-conv", Bias::Absent),
+        fp8_conv("fp8-dequantized-conv-plus-bias", Bias::Present),
+    ];
     for (orientations, names) in [
         ([Orientation::AsIs; 2], ["dequantized-gemm", "dequantized-gemm-plus-c"]),
         (
@@ -204,6 +211,31 @@ fn quantized_conv(name: &'static str, bias: ConvBias) -> RewriteRule {
     };
     let rhs = Template::Node { op: OpTemplate::Quantized(template), operands: quantized };
     RewriteRule { name, lhs, rhs, guard: Guard::All(guards) }
+}
+
+/// The rule `name`: `conv(dequantize(x), dequantize(w)[, b])` of FP8 `x`
+/// and `w` is `QConv(x, w[, b])` with the convolution's float result, its
+/// bias added after the scales, as the convolution adds it.
+// NOTE: an integer convolution keeps the rules quantizing its result, which
+// the sweep reaches after this one: folded first into a float result, it
+// would need its quantization folded again, as a product's is.
+fn fp8_conv(name: &'static str, bias: Bias) -> RewriteRule {
+    let mut operands =
+        vec![dequantized(X, DEQUANTIZED_X), dequantized(WEIGHTS, DEQUANTIZED_WEIGHTS)];
+    let mut fp8 = vec![Template::Captured(X), Template::Captured(WEIGHTS)];
+    if bias == Bias::Present {
+        operands.push(Pattern::Any(BIAS));
+        fp8.push(Template::Captured(BIAS));
+    }
+    let lhs = Pattern::Op { op: "conv", operands, capture: CONV };
+    let template = QuantizedTemplate::FloatConv {
+        conv: CONV,
+        input: DEQUANTIZED_X,
+        weights: DEQUANTIZED_WEIGHTS,
+    };
+    let rhs = Template::Node { op: OpTemplate::Quantized(template), operands: fp8 };
+    let guard = Guard::All(vec![Guard::Fp8Elements(X), Guard::Fp8Elements(WEIGHTS)]);
+    RewriteRule { name, lhs, rhs, guard }
 }
 
 /// A dequantization of `quantized`, its output bound to `capture`.

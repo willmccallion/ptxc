@@ -491,8 +491,27 @@ fn a_bias_off_the_grid_of_the_integer_sum_stays_unfolded() {
     }
 }
 
+/// FP8 input and weights fold into a float-result `QConv`, the result's own
+/// quantization left to quantize it.
 #[test]
-fn a_convolution_on_or_onto_an_fp8_grid_stays_unfolded() {
+fn fp8_input_and_weights_fold_into_a_float_convolution_and_leave_its_quantization() {
+    let fp8_weights = Constant {
+        grid: Grid { dtype: "f8e4m3fn", params: "[f8e4m3fn, [0.25, 0]]" },
+        values: "[1.0, -2.0, 0.5, 3.0, -1.5, 2.0, 4.0, -0.25, 1.0, -3.0, 0.75, 6.0, 0.5, -1.0, 2.0, -0.5]",
+    };
+    let usual = Conv::on_grids(Bias::Absent);
+    let text = Conv { input: FP8_INPUT, weights: fp8_weights, ..usual }.text();
+
+    let (after, report) = run(&FoldQdq, &text);
+
+    assert_eq!(report, CHANGED);
+    let ops: Vec<&str> = graph(&after).nodes().map(|(_, node)| node.op().mnemonic()).collect();
+    assert_eq!(ops, ["qconv", "quantize"], "{after}");
+    assert!(after.contains("result=f32"), "{after}");
+}
+
+#[test]
+fn a_convolution_mixing_an_fp8_grid_with_integer_ones_stays_unfolded() {
     let fp8 = Grid { dtype: "f8e4m3fn", params: "[f8e4m3fn, [0.5, 0]]" };
     let fp8_weights = Constant {
         grid: Grid { dtype: "f8e4m3fn", params: "[f8e4m3fn, [0.25, 0]]" },

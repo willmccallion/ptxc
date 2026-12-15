@@ -179,18 +179,6 @@ fn requantized(
     on_grid(round(scaled), y.zero_point.clone(), dtype)
 }
 
-/// The integer grids a quantized convolution's operands must be on; FP8
-/// operands have no lowering yet.
-fn integer_operands(cx: &NodeContext<'_>, values: &[ValueId]) -> Result<(), LowerError> {
-    for &value in values {
-        let dtype = cx.graph.value(value).ty().dtype();
-        if dtype.is_float() {
-            return Err(cx.unsupported(dtype));
-        }
-    }
-    Ok(())
-}
-
 /// A quantized matmul, `a`'s map varying by row and `b`'s by column (D72).
 /// Integer operands sum exactly, zero-centred; FP8 ones, whose zero points
 /// are 0, sum their products widened to f32, as FP8 tensor cores do. The
@@ -256,24 +244,27 @@ fn dequantized(
     convert(scaled, DType::F32, dtype)
 }
 
-/// `QLinearConv`: the exact convolution of zero-centred operands plus the
-/// `i32` bias, requantized per output channel.
+/// A quantized convolution. Integer operands sum exactly, zero-centred, and
+/// FP8 ones, whose zero points are 0, sum their products widened to f32, as
+/// FP8 tensor cores do. A quantized result adds the `i32` bias to the sum
+/// and requantizes it per output channel, as `QLinearConv`; a float one
+/// scales the sum, adds the float bias, and converts it to its type.
 pub(super) fn qconv(cx: &NodeContext<'_>, attrs: &QConvAttrs) -> Result<LoweredGroup, LowerError> {
     let (input, weights, bias) = match cx.operands()[..] {
         [input, weights] => (input, weights, None),
         [input, weights, bias] => (input, weights, Some(bias)),
         _ => return Err(LowerError::Operands(cx.id)),
     };
-    integer_operands(cx, &[input, weights])?;
     let Some(output) = cx.needed_output() else { return Ok(LoweredGroup::default()) };
     let dtype = cx.graph.value(output).ty().dtype();
     let geometry = geometry(cx, &attrs.conv, [input, weights, output])?;
     let mut group = cx.group();
-    let (x_maps, w_maps, y_maps) = (
-        Maps::of(&mut group, &attrs.input),
-        Maps::of(&mut group, &attrs.weights),
-        Maps::of(&mut group, &attrs.output),
-    );
+    let (x_maps, w_maps) =
+        (Maps::of(&mut group, &attrs.input), Maps::of(&mut group, &attrs.weights));
+    let y_maps = match &attrs.output {
+        QuantizedOutput::Quantized(params) => Some(Maps::of(&mut group, params)),
+        QuantizedOutput::Float(_) => None,
+    };
     let mut stage = group.stage(cx.name(), cx.graph.value(output).ty().shape());
     let spatial = stage.spatial().to_vec();
     let [sample, feature, outs @ ..] = &spatial[..] else {
@@ -282,32 +273,79 @@ pub(super) fn qconv(cx: &NodeContext<'_>, attrs: &QConvAttrs) -> Result<LoweredG
     let missing = || LowerError::Operands(cx.id);
     let x_map = x_maps.at(&mut stage, |_| None).ok_or_else(missing)?;
     let w_map = w_maps.at(&mut stage, |_| Some(*feature)).ok_or_else(missing)?;
-    let y_map = y_maps.at(&mut stage, |_| None).ok_or_else(missing)?;
+    let operands =
+        ConvOperands { values: [input, weights], maps: [&x_map, &w_map], x_maps: &x_maps };
+    let (sum, sum_dtype) =
+        conv_sum(cx, &mut stage, attrs, &operands, (&geometry, (*sample, *feature, outs)))?;
+    let bias = bias.map(|bias| stage.load(Binding::Value(bias), vec![*feature]));
+    let result = if let Some(y_maps) = y_maps {
+        let y_map = y_maps.at(&mut stage, |_| None).ok_or_else(missing)?;
+        let biased = match bias {
+            Some(shift) => add(sum, convert(shift.expr, shift.dtype, sum_dtype)),
+            None => sum,
+        };
+        requantized((biased, sum_dtype), [&x_map, &w_map], &y_map, dtype)
+            .ok_or_else(|| cx.unsupported(dtype))?
+    } else {
+        let scaled = mul(mul(convert(sum, sum_dtype, DType::F32), x_map.scale), w_map.scale);
+        let biased = match bias {
+            Some(shift) => add(scaled, promote(shift.expr, shift.dtype)),
+            None => scaled,
+        };
+        convert(biased, DType::F32, dtype)
+    };
+    stage.output(Binding::Value(output), result);
+    let stage = cx.finish(stage)?;
+    group.push(stage);
+    Ok(group.finish())
+}
+
+/// A quantized convolution's operands and their maps at the stage's
+/// element.
+struct ConvOperands<'m> {
+    values: [ValueId; 2],
+    maps: [&'m Map; 2],
+    x_maps: &'m Maps,
+}
+
+/// The convolution's sum and the type it is summed in: integer operands'
+/// zero-centred products exactly, padded by the input's zero point; FP8
+/// ones' products in f32, padded by 0.
+fn conv_sum(
+    cx: &NodeContext<'_>,
+    stage: &mut StageBuilder<'_>,
+    attrs: &QConvAttrs,
+    operands: &ConvOperands<'_>,
+    (geometry, axes): (&super::conv::Geometry, (ExprId, ExprId, &[ExprId])),
+) -> Result<(TensorExpr, DType), LowerError> {
+    let [input, weights] = operands.values;
+    let input_dtype = cx.graph.value(input).ty().dtype();
+    let [x_map, w_map] = operands.maps;
+    if input_dtype.is_float() {
+        let product = |value: Operand, weight: Operand| {
+            mul(promote(value.expr, value.dtype), promote(weight.expr, weight.dtype))
+        };
+        let zero = TensorExpr::Const(Scalar::zero(DType::F32));
+        let products = Products {
+            values: [input, weights],
+            product: &product,
+            padding: Scalar::zero(input_dtype),
+            zero,
+        };
+        return Ok((convolved(cx, stage, &products, geometry, axes)?, DType::F32));
+    }
     let weight_dims = cx.graph.value(weights).ty().shape().dims();
     let depth = weight_dims.iter().skip(1).map(|dim| dim.get()).product();
     let integer = IntegerSum::of(&attrs.input, &attrs.weights, depth);
     let product = |value: Operand, weight: Operand| {
         integer.term((&value, x_map.zero_point.clone()), (&weight, w_map.zero_point.clone()))
     };
-    let input_dtype = cx.graph.value(input).ty().dtype();
-    let padding = x_maps
+    let padding = operands
+        .x_maps
         .single_zero_point()
         .and_then(|zero_point| Scalar::int(input_dtype, zero_point))
-        .ok_or_else(missing)?;
+        .ok_or(LowerError::Operands(cx.id))?;
     let products =
         Products { values: [input, weights], product: &product, padding, zero: integer.zero() };
-    let sum = convolved(cx, &mut stage, &products, &geometry, (*sample, *feature, outs))?;
-    let biased = match bias {
-        Some(bias) => {
-            let shift = stage.load(Binding::Value(bias), vec![*feature]);
-            add(sum, convert(shift.expr, shift.dtype, integer.dtype()))
-        }
-        None => sum,
-    };
-    let result = requantized((biased, integer.dtype()), [&x_map, &w_map], &y_map, dtype)
-        .ok_or_else(|| cx.unsupported(dtype))?;
-    stage.output(Binding::Value(output), result);
-    let stage = cx.finish(stage)?;
-    group.push(stage);
-    Ok(group.finish())
+    Ok((convolved(cx, stage, &products, geometry, axes)?, integer.dtype()))
 }

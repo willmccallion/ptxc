@@ -242,7 +242,13 @@ fn qconv(context: &mut NodeContext<'_>) -> Result<Lowered, ImportError> {
             5,
             Some(PerAxis { axis: 0, data: 3 }),
         )?,
-        output: params(context, quant_dtype(output_zero_dtype(context)?)?, 6, 7, None)?,
+        output: QuantizedOutput::Quantized(params(
+            context,
+            quant_dtype(output_zero_dtype(context)?)?,
+            6,
+            7,
+            None,
+        )?),
     };
     let mut operands = vec![Operand::Input(0), Operand::Input(3)];
     if context.has_input(8) {

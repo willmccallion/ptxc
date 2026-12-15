@@ -17,7 +17,13 @@ pub(in crate::text) fn quantization() -> Vec<(Op, Vec<TensorType>)> {
         conv: ConvAttrs { axes: vec![window(1, 1, 0, 0); 2], groups: Groups::new(1).unwrap() },
         input: per_tensor(QuantDType::U8),
         weights: per_axis(QuantDType::I8, 0, 4),
-        output: per_tensor(QuantDType::U8),
+        output: QuantizedOutput::Quantized(per_tensor(QuantDType::U8)),
+    };
+    let fp8_qconv = QConvAttrs {
+        input: per_tensor(QuantDType::F8E4M3Fn),
+        weights: per_tensor(QuantDType::F8E4M3Fn),
+        output: QuantizedOutput::Float(DType::F32),
+        ..qconv.clone()
     };
     let qmatmul = QMatMulAttrs {
         a: per_tensor(QuantDType::U8),
@@ -54,6 +60,14 @@ pub(in crate::text) fn quantization() -> Vec<(Op, Vec<TensorType>)> {
                 tensor_type(DType::U8, &[1, 3, 5, 5]),
                 tensor_type(DType::I8, &[4, 3, 3, 3]),
                 tensor_type(DType::I32, &[4]),
+            ],
+        ),
+        (
+            Op::QConv(fp8_qconv),
+            vec![
+                tensor_type(DType::F8E4M3Fn, &[1, 3, 5, 5]),
+                tensor_type(DType::F8E4M3Fn, &[4, 3, 3, 3]),
+                f32_type(&[4]),
             ],
         ),
     ]
