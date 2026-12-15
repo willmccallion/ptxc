@@ -1,0 +1,70 @@
+name: Mutants catch-up
+
+# Mutation testing of everything changed since a commit, by hand, in the
+# two passes .github/scripts/mutants.sh describes, each split into 16
+# shards: 16 jobs leave 4 of a free account's 20 concurrent jobs for CI.
+# Every second-pass shard reads all the first passes' outcomes, so the
+# shards slice the same list of survivors.
+
+on:
+  workflow_dispatch:
+    inputs:
+      base:
+        description: The commit to test the changes since.
+        required: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  first:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/mutants-setup
+        with:
+          base: ${{ inputs.base }}
+      - run: .github/scripts/mutants.sh first "$RUNNER_TEMP/changes.diff" "${{ matrix.shard }}" 16 "$RUNNER_TEMP/first"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: first-${{ matrix.shard }}
+          path: ${{ runner.temp }}/first
+          if-no-files-found: ignore
+
+  # Runs even if a first-pass shard failed: its mutants, never settled, are
+  # then tested here by the whole workspace's tests.
+  second:
+    needs: first
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/mutants-setup
+        with:
+          base: ${{ inputs.base }}
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: first-*
+          path: ${{ runner.temp }}/firsts
+      - run: .github/scripts/mutants.sh second "$RUNNER_TEMP/changes.diff" "${{ matrix.shard }}" 16 "$RUNNER_TEMP/second" "$RUNNER_TEMP"/firsts/*
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: second-${{ matrix.shard }}
+          path: ${{ runner.temp }}/second
+          if-no-files-found: ignore
