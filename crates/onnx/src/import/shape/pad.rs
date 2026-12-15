@@ -4,8 +4,7 @@ use super::invalid;
 use crate::context::NodeContext;
 use crate::error::ImportError;
 use crate::lowered::{Lowered, Operand};
-use ptxc_core::float::{Bf16, F8E4M3Fn, F8E5M2, F16, Overflow};
-use ptxc_core::{Axis, DType, Dim, HostTensor, Rank, Shape, TensorData};
+use ptxc_core::{Axis, DType, Dim, HostTensor, Rank, Shape};
 use ptxc_graph::{
     AxisPadding, DiagonalOffset, Op, PadAttrs, PadMode, Padding, SliceAttrs, SliceAxis, SliceStep,
     TriangularPart, TriluAttrs,
@@ -122,7 +121,7 @@ fn grown(width: i64) -> Padding {
 /// absent.
 fn pad_value(context: &NodeContext<'_>, dtype: DType) -> Result<Operand, ImportError> {
     if !context.has_input(2) {
-        return Ok(Operand::Constant(zero(dtype)?));
+        return Ok(Operand::Constant(HostTensor::zero(dtype)));
     }
     match context.entry(2)?.constant.as_ref() {
         Some(value) if value.shape().element_count().get() == 1 => {
@@ -134,23 +133,6 @@ fn pad_value(context: &NodeContext<'_>, dtype: DType) -> Result<Operand, ImportE
         }
         _ => Ok(Operand::Input(2)),
     }
-}
-
-/// A scalar zero of `dtype`.
-fn zero(dtype: DType) -> Result<HostTensor, ImportError> {
-    let data: TensorData = match dtype {
-        DType::F32 => vec![0.0_f32].into(),
-        DType::F16 => vec![F16::from_f32(0.0)].into(),
-        DType::Bf16 => vec![Bf16::from_f32(0.0)].into(),
-        DType::F8E4M3Fn => vec![F8E4M3Fn::from_f32(0.0, Overflow::Saturate)].into(),
-        DType::F8E5M2 => vec![F8E5M2::from_f32(0.0, Overflow::Saturate)].into(),
-        DType::I8 => vec![0_i8].into(),
-        DType::U8 => vec![0_u8].into(),
-        DType::I32 => vec![0_i32].into(),
-        DType::I64 => vec![0_i64].into(),
-        DType::Bool => vec![false].into(),
-    };
-    HostTensor::new(Shape::scalar(), data).map_err(|error| invalid(error.to_string()))
 }
 
 /// `Trilu`, with `k` (default 0) known at import.

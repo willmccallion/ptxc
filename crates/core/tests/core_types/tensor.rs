@@ -71,3 +71,26 @@ fn a_vector_is_as_long_as_its_data() {
     assert_eq!(tensor.shape().element_count().get(), 3);
     assert_eq!(tensor.dtype(), ptxc_core::DType::I32);
 }
+
+#[test]
+fn a_zero_is_a_scalar_of_every_dtype() {
+    for dtype in DType::ALL {
+        let zero = HostTensor::zero(dtype);
+
+        assert_eq!((zero.shape(), zero.dtype()), (&Shape::scalar(), dtype));
+    }
+}
+
+#[test]
+fn a_zero_holds_positive_zero() {
+    let TensorData::F16(halves) = HostTensor::zero(DType::F16).data().clone() else {
+        panic!("expected f16 data")
+    };
+    let TensorData::I8(bytes) = HostTensor::zero(DType::I8).data().clone() else {
+        panic!("expected i8 data")
+    };
+
+    let bits: Vec<u16> = halves.iter().map(|half| half.to_bits()).collect();
+    assert_eq!(bits, [0]);
+    assert_eq!(bytes, [0]);
+}
