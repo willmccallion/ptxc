@@ -14,8 +14,11 @@ pub(crate) mod warp_gemv;
 
 use crate::rule::{RuleError, ScheduleRule, values};
 use crate::space::{Knob, Point, SearchSpace};
+use ptxc_core::{Layout, Rank};
 use ptxc_loop::ComputeDef;
-use ptxc_loop::{LoopId, Open, Primitive, Schedule, ScheduleError, SplitFactor, ThreadAxis};
+use ptxc_loop::{
+    IterKind, IterVarId, LoopId, Open, Primitive, Schedule, ScheduleError, SplitFactor, ThreadAxis,
+};
 use ptxc_target::Target;
 use std::sync::Arc;
 
@@ -45,6 +48,22 @@ fn fused(schedule: &mut Schedule<Open>, loops: &[LoopId]) -> Result<Option<LoopI
         [only] => Ok(Some(*only)),
         _ => schedule.fuse(loops.to_vec()).map(Some),
     }
+}
+
+/// The loops of the spatial axes, each output axis the spatial axis of its
+/// position, in the order the first output stores them, slowest first: the
+/// order whose fused loop steps along memory (D92, D139).
+fn spatial_in_memory_order(schedule: &Schedule<Open>) -> Result<Vec<LoopId>, ScheduleError> {
+    let compute = schedule.compute();
+    let spatial: Vec<IterVarId> = compute
+        .iter_vars()
+        .iter_enumerated()
+        .filter(|(_, axis)| axis.kind == IterKind::Spatial)
+        .map(|(id, _)| id)
+        .collect();
+    let layout = compute.outputs().first().map_or(Layout::RowMajor, |output| output.layout);
+    let order = layout.memory_order(Rank::new(spatial.len()));
+    order.iter().map(|axis| matmul_loops::own_loop(schedule, spatial[axis.index()])).collect()
 }
 
 /// `id` split into an outer loop and an inner one of at most `width`

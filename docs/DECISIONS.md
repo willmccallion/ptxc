@@ -3539,3 +3539,20 @@ the old one.
   the rules quantizing its result, which the sweep reaches after this one.
 - **Reason:** FP8 ResNet-50 at batch 8 drops from 23.2 to 7.05 ms, staying
   no further from f32 than ONNX Runtime's FP8 run (D121).
+
+## D139. A thread-per-element kernel fuses its loops in the output's memory order
+
+- **Context:** the elementwise rule and the thread-per-output reduction
+  rule fused the spatial loops in the order of the output's axes, so
+  consecutive threads wrote consecutive elements of a row-major output.
+  A channels-last one (D92) stores the channels innermost, so the threads
+  of a warp wrote elements a row of channels apart: on FP8 ResNet-50 at
+  batch 8 each standalone quantization ran at about 54 GB/s, 0.6 ms for
+  32 MB, and every ResNet-50's max pool took 0.37 to 0.44 ms (#335).
+- **Choice:** both rules order the spatial loops as the first output's
+  layout stores its axes, slowest first, before fusing them, so a warp's
+  threads write one run of memory in any layout. A row-major output's
+  order is the nest's, and its kernels are unchanged.
+- **Reason:** at batch 8 ResNet-50 drops from 7.05 to 4.23 ms in FP8, 4.94
+  to 4.63 in int8, 4.66 to 4.27 in f16 and 11.40 to 11.06 in f32; BERT-base
+  and GPT-2, all row-major, are unchanged.

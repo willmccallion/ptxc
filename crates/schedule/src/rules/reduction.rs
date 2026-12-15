@@ -5,20 +5,27 @@
 use super::conv_implicit_gemm::implicit_gemm;
 use super::matmul_shape::product;
 use super::softmax::is_softmax_sum;
-use super::{bind, fused, split_by, spread_over_blocks};
+use super::{bind, fused, spatial_in_memory_order, split_by, spread_over_blocks};
 use ptxc_loop::{
-    ComputeDef, IterKind, LoopId, LoopKind, Open, Schedule, ScheduleError, ThreadAxis,
+    ComputeDef, IterKind, LoopId, LoopKind, Open, Primitive, Schedule, ScheduleError, ThreadAxis,
 };
 
-/// Fuses the spatial loops into one spread over blocks of `threads`
-/// threads, each thread reducing its own output serially: as Ansor's
-/// cross-thread reduction rule leaves a reduction no longer than a warp to
-/// one thread, which sums it faster than a block can share it (D73).
+/// Fuses the spatial loops, ordered as the output stores its axes, into
+/// one spread over blocks of `threads` threads, each thread reducing its
+/// own output serially: as Ansor's cross-thread reduction rule leaves a
+/// reduction no longer than a warp to one thread, which sums it faster than
+/// a block can share it (D73). Consecutive threads write consecutive
+/// addresses in any layout (D139).
 pub(crate) fn one_thread_per_output(
     schedule: &mut Schedule<Open>,
     threads: u64,
 ) -> Result<(), ScheduleError> {
-    let (spatial, _) = by_kind(schedule);
+    let (_, reduced) = by_kind(schedule);
+    let spatial = spatial_in_memory_order(schedule)?;
+    let order = [&spatial[..], &reduced[..]].concat();
+    if order != schedule.loops().nest() {
+        schedule.apply(Primitive::Reorder { order })?;
+    }
     let Some(outputs) = fused(schedule, &spatial)? else { return Ok(()) };
     spread_over_blocks(schedule, outputs, threads)
 }
