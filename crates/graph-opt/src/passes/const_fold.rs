@@ -179,7 +179,7 @@ fn typed(graph: &Graph, value: ValueId) -> (DType, &Shape) {
 
 /// Replaces `node`'s outputs with constants of their values, if every
 /// operand is a constant; whether it did.
-fn fold(graph: &mut Graph, node: NodeId) -> Result<bool, PassError> {
+pub(super) fn fold(graph: &mut Graph, node: NodeId) -> Result<bool, PassError> {
     let Some(contents) = graph.node(node) else { return Ok(false) };
     let mut operands = Vec::new();
     for &operand in contents.operands() {

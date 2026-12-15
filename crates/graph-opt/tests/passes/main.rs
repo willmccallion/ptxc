@@ -12,6 +12,7 @@ mod fuse_attention;
 mod gelu;
 mod layout;
 mod manager;
+mod pad_channels;
 mod partition;
 mod sequence_major;
 mod simplify;

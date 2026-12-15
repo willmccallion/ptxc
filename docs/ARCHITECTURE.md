@@ -237,13 +237,17 @@ them, lowering gives a reshape a copy stage like any other op.
   which would otherwise dequantize constant weights. A rule applies only
   if the op it builds passes its type rule, so a requantized product of
   FP8 operands, say, stays a float one.
+- **Channel padding** (D141) pads a convolution input whose channels at a
+  position are not whole 4-byte words, such as an f16 image's three, with
+  zero channels and zero weights, so its tiles copy channels in runs.
 - **Layout** (D92) chooses the order each value's elements are stored in;
   shapes and coordinates never change. A layout is part of `TensorType`,
   never an implicit convention, and type rules leave it free. A
   convolution with at least 8 output channels stores its output
   channels-last, as do the elementwise, normalisation and pooling values
-  computed from one, and so do the weights of a convolution reading one
-  where convolutions alone read them. Every op reads and writes any
+  computed from one, a pad that only convolutions read, and the weights
+  of a convolution reading a channels-last value where convolutions alone
+  read them. Every op reads and writes any
   layout, so a boundary between layouts needs no transpose. Graph inputs
   and outputs keep their layouts.
 - **Partitioners** implement `Partitioner`. The greedy one follows XLA's

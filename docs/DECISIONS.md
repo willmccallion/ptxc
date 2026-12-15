@@ -3574,3 +3574,27 @@ the old one.
 - **Reason:** both are exact rewrites of the same arithmetic. Int8
   ResNet-50 at batch 8 drops from 4.63 to 3.94 ms, and int8 BERT-base at
   batch 8, sequence 128 from 8.76 to 8.16 ms.
+
+## D141. A convolution input of sub-word channels is padded to whole words
+
+- **Context:** ResNet-50's stem convolution reads the image's three
+  channels. In f16 a position's channels are 6 bytes, which no
+  asynchronous copy (4, 8 or 16 bytes, D63) fetches, and the graph input
+  stays row-major (D92). So each tile element was a synchronous 2-byte
+  load behind four bounds checks and divisions by the window and image
+  sizes. At batch 8 the f16 stem took 368 us, 8.6% of the model, and the
+  FP8 one 403 us, 9.5% (#336).
+- **Choice:** a pass pads such an input's channels with zeros up to whole
+  4-byte words (3 to 4 for f16, bf16 and 8-bit types), through a `Pad`
+  node, and pads the constant weights to match with zero weights, folded
+  at compile time. The layout pass stores a pad that only convolutions
+  read channels-last, so the convolution's tiles copy each position's
+  channels as one asynchronous run. A quantized convolution is padded only
+  where every zero point is 0, as FP8's are, so the added products are
+  exactly zero. f32 channels are whole words already and stay as they
+  are; padding them gained nothing on the CUDA-core path.
+- **Reason:** this is the first-layer treatment cuDNN's and TensorRT's
+  NHWC kernels use. At batch 8 the f16 stem drops from 368 to 163 us
+  plus a 26 us pad, and ResNet-50 from 4.28 to 4.09 ms; the FP8 stem from
+  403 to 143 us plus 25 us, and ResNet-50 from 4.22 to 3.99 ms. f32 and
+  int8 ResNet-50, whose stems are f32, are unchanged.

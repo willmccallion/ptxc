@@ -82,3 +82,42 @@ fn a_graph_already_laid_out_is_left_as_it_is() {
     assert_eq!(after, text);
     assert_eq!(report, UNCHANGED);
 }
+
+/// `x` padded from three channels to four and convolved; `extra` added
+/// after the convolution, returning more. `layouts` gives the pad and the
+/// weights a layout suffix.
+fn padded(extra: &str, returned: &str, layouts: [&str; 2]) -> String {
+    let [pad, w] = layouts;
+    format!(
+        "\
+graph(%x: f16[1, 3, 2, 2]) {{
+  %0 = const f16[] [0.0]
+  %1 = const f16[2, 4, 1, 1]{w} [1.0, 2.0, 3.0, 0.0, 4.0, 5.0, 6.0, 0.0]
+  %2 = pad<mode=constant, pads=[[0, 0], [0, 1], [0, 0], [0, 0]]> %x, %0 : f16[1, 4, 2, 2]{pad}
+  %3 = conv<groups=1, axes=[[1, 1, 0, 0], [1, 1, 0, 0]]> %2, %1 : f16[1, 2, 2, 2]
+{extra}  return {returned}
+}}
+"
+    )
+}
+
+#[test]
+fn a_pad_only_convolutions_read_is_stored_channels_last_with_their_weights() {
+    let text = padded("", "%3", ["", ""]);
+
+    let (after, report) = run(&ChooseLayouts, &text);
+
+    assert_eq!(after, padded("", "%3", [CHANNELS_LAST, CHANNELS_LAST]));
+    assert_eq!(report, CHANGED);
+}
+
+#[test]
+fn a_pad_read_beside_a_convolution_stays_row_major() {
+    let relu = "  %4 = relu %2 : f16[1, 4, 2, 2]\n";
+    let text = padded(relu, "%3, %4", ["", ""]);
+
+    let (after, report) = run(&ChooseLayouts, &text);
+
+    assert_eq!(after, text);
+    assert_eq!(report, UNCHANGED);
+}
