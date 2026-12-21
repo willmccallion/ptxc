@@ -4,8 +4,8 @@
 
 use crate::compute::{ComputeDef, IterVarId, TensorParamId};
 use crate::schedule::{
-    LoopId, Open, Primitive, RowPadding, Schedule, ScheduleError, SplitFactor, StageCount,
-    ThreadAxis,
+    AttachError, LoopId, Open, Primitive, RowPadding, Schedule, ScheduleError, SplitFactor,
+    StageCount, ThreadAxis,
 };
 use crate::stmt::Swizzle;
 use ptxc_core::{DType, Dim};
@@ -63,23 +63,47 @@ pub enum TraceErrorKind {
     /// The primitive, read, was rejected by the schedule.
     #[error(transparent)]
     Rejected(#[from] ScheduleError),
+    /// A chain trace's stage that the chain does not have.
+    #[error("the chain has no stage `{0}`")]
+    UnknownStage(String),
+    /// A chain trace's stage that cannot be computed at its loop.
+    #[error(transparent)]
+    Attach(#[from] AttachError),
 }
 
 /// The schedule `text`, a trace's lines, builds on `compute`'s default
 /// nest; blank lines are skipped.
 pub fn parse_trace(compute: Arc<ComputeDef>, text: &str) -> Result<Schedule<Open>, TraceError> {
     let mut schedule = Schedule::new(compute);
-    for (at, line) in text.lines().enumerate() {
-        let line_number = at + 1;
+    replay_lines(&mut schedule, text.lines().enumerate().map(|(at, line)| (at + 1, line)))?;
+    Ok(schedule)
+}
+
+/// Applies each of `lines`, numbered, to `schedule`; blank lines are
+/// skipped.
+pub(super) fn replay_lines<'t>(
+    schedule: &mut Schedule<Open>,
+    lines: impl IntoIterator<Item = (usize, &'t str)>,
+) -> Result<(), TraceError> {
+    for (line_number, line) in lines {
         let fail = |kind| TraceError { line: line_number, kind };
         let line = line.trim();
         if line.is_empty() {
             continue;
         }
-        let step = read_step(&schedule, line).map_err(fail)?;
+        let step = read_step(schedule, line).map_err(fail)?;
         schedule.apply(step).map_err(|error| fail(error.into()))?;
     }
-    Ok(schedule)
+    Ok(())
+}
+
+/// The loop of `schedule`'s nest named `%name` in `line`'s `text`.
+pub(super) fn read_loop(
+    schedule: &Schedule<Open>,
+    line: &str,
+    text: &str,
+) -> Result<LoopId, TraceErrorKind> {
+    Names { schedule, line }.loop_(text)
 }
 
 /// The primitive `line` names, its loops resolved against `schedule`.

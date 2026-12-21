@@ -35,8 +35,8 @@ pub use stmt::{
     TileOrder, ValueExpr, WARP_LANES,
 };
 pub use text::{
-    TraceError, TraceErrorKind, parse_trace, print_compute, print_kernel, print_schedule,
-    print_trace,
+    TraceError, TraceErrorKind, parse_chain_trace, parse_trace, print_chain_trace, print_compute,
+    print_kernel, print_schedule, print_trace,
 };
 pub use unroll::unrolled;
 pub use verify::{VerifyError, verify};
