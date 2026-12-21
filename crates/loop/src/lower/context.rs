@@ -3,7 +3,9 @@
 
 use super::cache::{Tile, allocate_tiles};
 use super::local::LocalTile;
-use crate::compute::{ComputeDef, IndexVar, IterVarId, TensorExpr, TensorParamId, VarName};
+use crate::compute::{
+    ComputeDef, IndexVar, IterKind, IterVarId, TensorExpr, TensorName, TensorParamId, VarName,
+};
 use crate::expr::{Expr, ExprArena, ExprId, Interval, Simplifier, VarId, VarRanges};
 use crate::schedule::{
     CacheId, Guard, LoopAnnotation, LoopId, LoopKind, LoopTree, ThreadAxis, WARP_LANES,
@@ -115,7 +117,7 @@ impl<'s, 'k> Lowerer<'s, 'k> {
 
     fn global(
         &mut self,
-        name: crate::compute::TensorName,
+        name: TensorName,
         dtype: DType,
         shape: &Shape,
         access: Access,
@@ -135,7 +137,7 @@ impl<'s, 'k> Lowerer<'s, 'k> {
         scope: MemScope,
         size: u64,
     ) -> BufferId {
-        let name = crate::compute::TensorName::new(name);
+        let name = TensorName::new(name);
         self.kernel.buffers.push(Buffer { name, dtype, scope, size: ElementCount::new(size) })
     }
 
@@ -313,7 +315,7 @@ impl<'s, 'k> Lowerer<'s, 'k> {
             .compute
             .iter_vars()
             .iter_enumerated()
-            .filter(|(_, iter)| iter.kind == crate::compute::IterKind::Spatial)
+            .filter(|(_, iter)| iter.kind == IterKind::Spatial)
             .map(|(axis, _)| self.tree.axis_index(axis))
             .collect();
         let dims = self.compute.output_shape().dims().to_vec();

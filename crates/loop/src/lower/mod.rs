@@ -18,7 +18,7 @@ mod tensorize;
 mod warp_reduce;
 
 use crate::compute::TensorExpr;
-use crate::schedule::{LoopAnnotation, LoopKind, Schedule, TensorTile, Validated};
+use crate::schedule::{LoopAnnotation, LoopKind, LoopTree, Schedule, TensorTile, Validated};
 use crate::stmt::{LaunchShape, LoweredKernel, MemScope};
 pub(crate) use cache::{slots_at, stored_extents, tile_extents};
 use context::{KernelParts, Lowerer};
@@ -90,7 +90,7 @@ pub(super) fn bound_extent(extent: u64) -> u32 {
     u32::try_from(extent).unwrap_or(u32::MAX)
 }
 
-fn launch_shape(tree: &crate::schedule::LoopTree) -> LaunchShape {
+fn launch_shape(tree: &LoopTree) -> LaunchShape {
     use crate::schedule::ThreadAxis::{BlockX, BlockY, BlockZ, ThreadX, ThreadY, ThreadZ};
     let count = |axis| bound_extent(tree.axis_extent(axis));
     LaunchShape {

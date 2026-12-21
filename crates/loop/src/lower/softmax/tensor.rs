@@ -11,7 +11,7 @@
 
 mod online;
 
-use crate::compute::{BinaryOp, IterVarId, Scalar, TensorExpr};
+use crate::compute::{BinaryOp, IterVarId, Scalar, TensorExpr, VarName};
 use crate::expr::{ExprId, VarId};
 use crate::lower::context::Lowerer;
 use crate::lower::guards::largest_at;
@@ -185,8 +185,7 @@ impl Lowerer<'_, '_> {
         let width = i64::try_from(tile.tile.instruction.shape.n.get()).unwrap_or(i64::MAX);
         let mut updates = Vec::new();
         for (index, &scores) in fragments.scores.iter().enumerate() {
-            let column =
-                self.kernel.vars.push(KernelVar::Loop(crate::compute::VarName::new("key")));
+            let column = self.kernel.vars.push(KernelVar::Loop(VarName::new("key")));
             let value = self.value(logit, &ValueExpr::Element(scores.buffer));
             let value = match visible {
                 Some(visible) => hidden_past(visible, value),
