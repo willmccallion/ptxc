@@ -9,6 +9,7 @@ pub(crate) mod matmul_shape;
 pub(crate) mod matmul_simt;
 pub(crate) mod products;
 pub(crate) mod reduction;
+pub(crate) mod row_chain;
 pub(crate) mod softmax;
 pub(crate) mod warp_gemv;
 

@@ -1,0 +1,83 @@
+root
+  bind %r blockIdx.x
+  split %c [256]
+  bind %c.1 threadIdx.x
+stage 0 at %r
+  split %c [256]
+  bind %c.1 threadIdx.x
+
+kernel centered(%x: f32[6144] read, %y: f32[6144] write)
+  grid(8, 1, 1) block(256, 1, 1) smem 1028
+  %r = blockIdx.x
+  %c.1 = threadIdx.x
+  %mean_c.1 = threadIdx.x
+  alloc %mean_region: f32[1] shared {
+    alloc %partials: f32[256] shared {
+      for %mean_r in 1 {
+        alloc %partial: f32[1] local {
+          %partial[0] = 0.0:f32
+          for %mean_c.0 in 3 {
+            %partial[0] = add(%partial[0], %x[%r * 768 + %mean_r * 768 + %mean_c.0 * 256 + %mean_c.1])
+          }
+          %partials[%mean_c.1] = %partial[0]
+          barrier
+          if %mean_c.1 < 128 {
+            if %mean_c.1 + 128 < 256 {
+              %partials[%mean_c.1] = add(%partials[%mean_c.1], %partials[%mean_c.1 + 128])
+            }
+          }
+          barrier
+          if %mean_c.1 < 64 {
+            if %mean_c.1 + 64 < 256 {
+              %partials[%mean_c.1] = add(%partials[%mean_c.1], %partials[%mean_c.1 + 64])
+            }
+          }
+          barrier
+          if %mean_c.1 < 32 {
+            if %mean_c.1 + 32 < 256 {
+              %partials[%mean_c.1] = add(%partials[%mean_c.1], %partials[%mean_c.1 + 32])
+            }
+          }
+          barrier
+          if %mean_c.1 < 16 {
+            if %mean_c.1 + 16 < 256 {
+              %partials[%mean_c.1] = add(%partials[%mean_c.1], %partials[%mean_c.1 + 16])
+            }
+          }
+          barrier
+          if %mean_c.1 < 8 {
+            if %mean_c.1 + 8 < 256 {
+              %partials[%mean_c.1] = add(%partials[%mean_c.1], %partials[%mean_c.1 + 8])
+            }
+          }
+          barrier
+          if %mean_c.1 < 4 {
+            if %mean_c.1 + 4 < 256 {
+              %partials[%mean_c.1] = add(%partials[%mean_c.1], %partials[%mean_c.1 + 4])
+            }
+          }
+          barrier
+          if %mean_c.1 < 2 {
+            if %mean_c.1 + 2 < 256 {
+              %partials[%mean_c.1] = add(%partials[%mean_c.1], %partials[%mean_c.1 + 2])
+            }
+          }
+          barrier
+          if %mean_c.1 < 1 {
+            if %mean_c.1 + 1 < 256 {
+              %partials[%mean_c.1] = add(%partials[%mean_c.1], %partials[%mean_c.1 + 1])
+            }
+          }
+          barrier
+          if %mean_c.1 < 1 {
+            %mean_region[%mean_r] = %partials[%mean_c.1]
+          }
+          barrier
+        }
+      }
+    }
+    barrier
+    for %c.0 in 3 {
+      %y[%r * 768 + %c.1 + %c.0 * 256] = sub(%x[%r * 768 + %c.1 + %c.0 * 256], %mean_region[0])
+    }
+  }

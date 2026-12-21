@@ -1,0 +1,135 @@
+//! The default schedule of a chain: a block per row of its root, the
+//! stages it reads computed at the row across the row's threads.
+
+use crate::shape;
+use ptxc_core::{DType, Dim, Idx, IndexVec, Layout};
+use ptxc_loop::{
+    BinaryOp, ChainInput, ChainParamId, ChainScheduleError, ChainStageId, ComputeBuilder,
+    ComputeChain, ComputeDef, ComputeName, ReduceOp, TensorExpr, TensorName, TensorParam, VarName,
+    print_chain_trace, print_kernel,
+};
+use ptxc_schedule::{ChainRuleError, default_chain_schedule};
+use ptxc_target::{SmVersion, preset};
+use ptxc_testkit::golden;
+use std::sync::Arc;
+
+const ROWS: u64 = 8;
+
+/// `mean[r] = sum over c of x[r, c] / columns`.
+fn row_mean(columns: u64) -> Arc<ComputeDef> {
+    let mut compute = ComputeBuilder::new(ComputeName::new("mean"));
+    let x = compute.input(TensorName::new("x"), DType::F32, shape(&[ROWS, columns]));
+    let (_, row) = compute.spatial(VarName::new("r"), Dim::new(ROWS));
+    let (axis, column) = compute.reduce_axis(VarName::new("c"), Dim::new(columns));
+    let body = Box::new(TensorExpr::load(x, vec![row, column]));
+    let sum = TensorExpr::Reduce { op: ReduceOp::Sum, axes: vec![axis], body };
+    compute.output(TensorName::new("mean"), sum);
+    Arc::new(compute.finish().unwrap())
+}
+
+/// `y[r, c] = x[r, c] - mean[r]`, or `y[r, c] = x[r, c] - mean[r, c]`
+/// where the mean is per element.
+fn centered(columns: u64, mean_dims: &[u64], per_element: bool) -> Arc<ComputeDef> {
+    let mut compute = ComputeBuilder::new(ComputeName::new("centered"));
+    let x = compute.input(TensorName::new("x"), DType::F32, shape(&[ROWS, columns]));
+    let mean = compute.input(TensorName::new("mean"), DType::F32, shape(mean_dims));
+    let (_, row) = compute.spatial(VarName::new("r"), Dim::new(ROWS));
+    let (_, column) = compute.spatial(VarName::new("c"), Dim::new(columns));
+    let mean_index = if per_element { vec![row, column] } else { vec![row] };
+    let centred = TensorExpr::Binary(
+        BinaryOp::Sub,
+        Box::new(TensorExpr::load(x, vec![row, column])),
+        Box::new(TensorExpr::load(mean, mean_index)),
+    );
+    compute.output(TensorName::new("y"), centred);
+    Arc::new(compute.finish().unwrap())
+}
+
+/// `stages` reading the kernel's one input `x`, of `columns` columns, and
+/// each other.
+fn chain(columns: u64, stages: Vec<(Arc<ComputeDef>, Vec<ChainInput>)>) -> Arc<ComputeChain> {
+    let x = TensorParam {
+        name: TensorName::new("x"),
+        dtype: DType::F32,
+        shape: shape(&[ROWS, columns]),
+        layout: Layout::RowMajor,
+    };
+    let params: IndexVec<ChainParamId, TensorParam> = std::iter::once(x).collect();
+    Arc::new(ComputeChain::new(params, stages).unwrap())
+}
+
+fn x() -> ChainInput {
+    ChainInput::Param(ChainParamId::new(0))
+}
+
+fn first_stage() -> ChainInput {
+    ChainInput::Stage(ChainStageId::new(0))
+}
+
+fn centring(columns: u64) -> Arc<ComputeChain> {
+    let stages = vec![
+        (row_mean(columns), vec![x()]),
+        (centered(columns, &[ROWS], false), vec![x(), first_stage()]),
+    ];
+    chain(columns, stages)
+}
+
+#[test]
+fn a_row_statistic_is_summed_by_the_block_of_the_row_that_reads_it() {
+    let target = preset(SmVersion::SM_89).unwrap();
+
+    let schedule = default_chain_schedule(&centring(768), &target).unwrap();
+
+    let text = [print_chain_trace(&schedule), print_kernel(&schedule.lower())].join("\n");
+    golden::check("row_chain.txt", &text).unwrap();
+}
+
+#[test]
+fn a_row_shorter_than_a_block_takes_a_thread_per_column() {
+    let target = preset(SmVersion::SM_89).unwrap();
+
+    let schedule = default_chain_schedule(&centring(64), &target).unwrap();
+
+    let launch = schedule.lower().launch();
+    assert_eq!(launch.block[0].get(), 64);
+    assert_eq!(launch.grid[0].get(), u32::try_from(ROWS).unwrap());
+}
+
+#[test]
+fn a_root_reading_its_stages_along_every_axis_has_no_rows() {
+    let target = preset(SmVersion::SM_89).unwrap();
+    let doubled = |columns| {
+        let mut compute = ComputeBuilder::new(ComputeName::new("copy"));
+        let x = compute.input(TensorName::new("x"), DType::F32, shape(&[ROWS, columns]));
+        let (_, row) = compute.spatial(VarName::new("r"), Dim::new(ROWS));
+        let (_, column) = compute.spatial(VarName::new("c"), Dim::new(columns));
+        compute.output(TensorName::new("copy"), TensorExpr::load(x, vec![row, column]));
+        Arc::new(compute.finish().unwrap())
+    };
+    let stages =
+        vec![(doubled(16), vec![x()]), (centered(16, &[ROWS, 16], true), vec![x(), first_stage()])];
+
+    let refused = default_chain_schedule(&chain(16, stages), &target).unwrap_err();
+
+    assert_eq!(refused, ChainRuleError::NoRows);
+}
+
+#[test]
+fn a_reducing_root_is_refused_by_validation() {
+    let target = preset(SmVersion::SM_89).unwrap();
+    let mut compute = ComputeBuilder::new(ComputeName::new("total"));
+    let mean = compute.input(TensorName::new("mean"), DType::F32, shape(&[ROWS]));
+    let (_, row) = compute.spatial(VarName::new("r"), Dim::new(ROWS));
+    let (axis, _) = compute.reduce_axis(VarName::new("k"), Dim::new(4));
+    let body = Box::new(TensorExpr::load(mean, vec![row]));
+    compute.output(
+        TensorName::new("total"),
+        TensorExpr::Reduce { op: ReduceOp::Sum, axes: vec![axis], body },
+    );
+    let stages =
+        vec![(row_mean(16), vec![x()]), (Arc::new(compute.finish().unwrap()), vec![first_stage()])];
+
+    let refused = default_chain_schedule(&chain(16, stages), &target).unwrap_err();
+
+    assert_eq!(refused, ChainRuleError::Chain(ChainScheduleError::RootReduces));
+}

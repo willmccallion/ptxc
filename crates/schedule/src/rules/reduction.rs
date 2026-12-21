@@ -53,7 +53,7 @@ pub(crate) fn one_block_per_row(
 }
 
 /// The nest's spatial loops and reduction loops, each in nest order.
-fn by_kind(schedule: &Schedule<Open>) -> (Vec<LoopId>, Vec<LoopId>) {
+pub(super) fn by_kind(schedule: &Schedule<Open>) -> (Vec<LoopId>, Vec<LoopId>) {
     let loops = schedule.loops().loops();
     schedule.loops().nest().iter().partition(|&&id| loops[id].kind == LoopKind::Spatial)
 }
