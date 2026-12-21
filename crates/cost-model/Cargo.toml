@@ -20,4 +20,5 @@ ptxc-target.workspace = true
 ptxc-loop.workspace = true
 
 [dev-dependencies]
+ptxc-testkit.workspace = true
 ptxc-schedule.workspace = true
