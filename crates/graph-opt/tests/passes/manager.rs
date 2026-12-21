@@ -2,8 +2,8 @@ use crate::graph;
 use ptxc_core::Idx;
 use ptxc_graph::{CycleError, Graph, NodeId, NodeOutputIndex, VerifyError};
 use ptxc_graph_opt::{
-    Canonicalize, ConstFold, Cse, Dce, FoldQdq, PadConvChannels, Pass, PassError, PassManager,
-    PassReport, PipelineError, Simplify,
+    Canonicalize, CausalAttention, ConstFold, Cse, Dce, FoldQdq, FuseAttention, PadConvChannels,
+    Pass, PassError, PassManager, PassReport, PipelineError, Simplify,
 };
 
 /// Makes the first node's output read the second node's, closing a cycle,
@@ -87,7 +87,7 @@ fn a_pass_that_fails_is_named_and_stops_the_rest() {
 
 #[test]
 fn a_pass_on_a_graph_with_a_cycle_fails_under_its_own_name() {
-    let passes: [(Box<dyn Pass>, &str); 7] = [
+    let passes: [(Box<dyn Pass>, &str); 9] = [
         (Box::new(Simplify), "simplify"),
         (Box::new(FoldQdq), "fold-qdq"),
         (Box::new(ConstFold), "const-fold"),
@@ -95,6 +95,8 @@ fn a_pass_on_a_graph_with_a_cycle_fails_under_its_own_name() {
         (Box::new(Cse), "cse"),
         (Box::new(Dce), "dce"),
         (Box::new(PadConvChannels), "pad-conv-channels"),
+        (Box::new(FuseAttention), "fuse-attention"),
+        (Box::new(CausalAttention), "causal-attention"),
     ];
     for (refusing, name) in passes {
         let mut chain = graph(CHAIN);

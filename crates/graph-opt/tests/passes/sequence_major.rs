@@ -61,6 +61,44 @@ fn a_transposed_operand_read_elsewhere_keeps_the_heads_layout() {
 }
 
 #[test]
+fn an_operand_transposed_another_way_keeps_the_heads_layout() {
+    let other = split_heads().replace(
+        "  %3 = transpose<permutation=[0, 2, 1, 3]> %0 : f16[1, 2, 4, 4]\n",
+        "  %3 = transpose<permutation=[0, 2, 3, 1]> %0 : f16[1, 2, 4, 4]\n",
+    );
+
+    let (after, report) = run(&Simplify, &other);
+
+    assert_eq!(report, PassReport { changed: false });
+    assert!(after.contains("attention<layout=heads"), "{after}");
+}
+
+#[test]
+fn attention_already_sequence_major_between_transposes_is_left_as_it_is() {
+    let sequence_major = ATTENTION.replace("layout=heads", "layout=sequence_major");
+    let text = split_heads().replace(ATTENTION, &sequence_major);
+
+    let (_, report) = run(&Simplify, &text);
+
+    assert_eq!(report, PassReport { changed: false });
+}
+
+#[test]
+fn masked_attention_transposed_from_sequence_major_keeps_its_mask() {
+    let masked = ATTENTION.replace("mask=none, causality=causal", "mask=additive, causality=full");
+    let text = split_heads()
+        .replace("graph(%x: f16[1, 4, 24])", "graph(%x: f16[1, 4, 24], %m: f16[1, 1, 4, 4])")
+        .replace(&format!("{ATTENTION} %3, %4, %5"), &format!("{masked} %3, %4, %5, %m"));
+
+    let (after, report) = run(&Simplify, &text);
+
+    assert_eq!(report, PassReport { changed: true });
+    let attention = after.lines().find(|line| line.contains("attention<")).unwrap_or_default();
+    assert!(attention.contains("layout=sequence_major, mask=additive"), "{after}");
+    assert!(attention.ends_with(": f16[1, 4, 2, 4]") && attention.contains(", %m :"), "{after}");
+}
+
+#[test]
 fn sequence_major_attention_computes_what_the_transposed_chain_did() {
     let text = split_heads();
     let mut rewritten = graph(&text);

@@ -2,35 +2,49 @@ use crate::graph;
 use ptxc_core::float::F16;
 use ptxc_core::{Dim, Evaluate, HostTensor, Shape, TensorData};
 use ptxc_graph::Graph;
-use ptxc_graph_opt::{CausalAttention, Dce, FuseAttention, Pass, PassManager, Simplify};
+use ptxc_graph_opt::{
+    CausalAttention, Dce, FuseAttention, Pass, PassManager, PassReport, Simplify,
+};
 use ptxc_interp::Interpreter;
 
 /// The lowest finite f16, which an export adds to hide a key.
 const HIDDEN: &str = "-65504.0";
 
-/// f16 attention over 2 heads of 3 positions and size 4, as GPT-2's export
-/// writes it, its scores plus the mask `mask` defines as `%m`.
-fn attention(mask: &str) -> String {
+/// Attention of `dtype` over 2 heads of 3 positions and size 4, as GPT-2's
+/// export writes it, its scores plus the mask `mask` defines as `%m`.
+fn attention_of(dtype: &str, mask: &str) -> String {
     format!(
         "\
-graph(%q: f16[1, 2, 3, 4], %k: f16[1, 3, 2, 4], %v: f16[1, 2, 3, 4], %x: f16[1, 1, 3, 3]) {{
-  %0 = const f16[] [0.5]
+graph(%q: {dtype}[1, 2, 3, 4], %k: {dtype}[1, 3, 2, 4], %v: {dtype}[1, 2, 3, 4], %x: {dtype}[1, 1, 3, 3]) {{
+  %0 = const {dtype}[] [0.5]
 {mask}
-  %1 = transpose<permutation=[0, 2, 3, 1]> %k : f16[1, 2, 4, 3]
-  %2 = matmul %q, %1 : f16[1, 2, 3, 3]
-  %3 = mul %2, %0 : f16[1, 2, 3, 3]
-  %4 = add %3, %m : f16[1, 2, 3, 3]
-  %5 = softmax<axis=3> %4 : f16[1, 2, 3, 3]
-  %6 = matmul %5, %v : f16[1, 2, 3, 4]
+  %1 = transpose<permutation=[0, 2, 3, 1]> %k : {dtype}[1, 2, 4, 3]
+  %2 = matmul %q, %1 : {dtype}[1, 2, 3, 3]
+  %3 = mul %2, %0 : {dtype}[1, 2, 3, 3]
+  %4 = add %3, %m : {dtype}[1, 2, 3, 3]
+  %5 = softmax<axis=3> %4 : {dtype}[1, 2, 3, 3]
+  %6 = matmul %5, %v : {dtype}[1, 2, 3, 4]
   return %6
 }}
 "
     )
 }
 
-/// A constant mask adding `values` row by row.
+/// f16 attention, as `attention_of` writes it.
+fn attention(mask: &str) -> String {
+    attention_of("f16", mask)
+}
+
+/// A constant f16 mask adding `values` row by row.
 fn constant_mask(values: [&str; 9]) -> String {
-    format!("  %m = const f16[1, 1, 3, 3] [{}]", values.join(", "))
+    constant_mask_of("f16", &values)
+}
+
+/// A constant mask of `dtype` adding `values` row by row, over as many
+/// keys as each of the 3 rows has values.
+fn constant_mask_of(dtype: &str, values: &[&str]) -> String {
+    let keys = values.len() / 3;
+    format!("  %m = const {dtype}[1, 1, 3, {keys}] [{}]", values.join(", "))
 }
 
 /// The causal mask, hiding with `hidden`.
@@ -124,4 +138,77 @@ fn a_mask_read_from_an_input_stays_a_mask() {
     let (_, line) = fused(&attention("  %m = neg %x : f16[1, 1, 3, 3]"));
 
     assert!(line.contains("mask=additive, causality=full"), "{line}");
+}
+
+#[test]
+fn causal_masks_hiding_by_their_type_s_lowest_value_are_recognised() {
+    for (dtype, lowest) in [("f16", HIDDEN), ("f32", "-3.4028235e38"), ("bf16", "-3.3895314e38")] {
+        let mut attention = graph(&fused_attention(Attention { dtype, lowest, ..HEADS }));
+
+        let report = CausalAttention.run(&mut attention).unwrap();
+
+        assert_eq!(report, PassReport { changed: true }, "{dtype}");
+    }
+}
+
+#[test]
+fn a_mask_adding_to_a_visible_key_stays_a_mask() {
+    let mut values = causal(HIDDEN);
+    values[4] = "1.0";
+
+    let (_, line) = fused(&attention(&constant_mask(values)));
+
+    assert!(line.contains("mask=additive, causality=full"), "{line}");
+}
+
+#[test]
+fn a_mask_over_the_keys_alone_stays_a_mask() {
+    let mask = "  %m = const f16[1, 1, 1, 3] [0.0, -65504.0, -65504.0]";
+
+    let (_, line) = fused(&attention(mask));
+
+    assert!(line.contains("mask=additive, causality=full"), "{line}");
+}
+
+/// A fused attention of 3 heads of 3 positions, its mask causal.
+#[derive(Clone, Copy)]
+struct Attention {
+    dtype: &'static str,
+    /// The value the mask hides later keys with.
+    lowest: &'static str,
+    layout: &'static str,
+    causality: &'static str,
+}
+
+const HEADS: Attention =
+    Attention { dtype: "f16", lowest: HIDDEN, layout: "heads", causality: "full" };
+
+fn fused_attention(attention: Attention) -> String {
+    let Attention { dtype, lowest, layout, causality } = attention;
+    let mask = causal(lowest).join(", ");
+    format!(
+        "\
+graph(%q: {dtype}[1, 3, 3, 4], %k: {dtype}[1, 3, 3, 4], %v: {dtype}[1, 3, 3, 4]) {{
+  %0 = const {dtype}[1, 1, 3, 3] [{mask}]
+  %1 = attention<layout={layout}, mask=additive, causality={causality}, past=absent, present=absent, nonpad_lengths=absent, scale=0.5, precision=f32> %q, %k, %v, %0 : {dtype}[1, 3, 3, 4]
+  return %1
+}}
+"
+    )
+}
+
+#[test]
+fn only_full_attention_in_the_heads_layout_takes_its_mask_as_causality() {
+    let cases = [
+        Attention { layout: "sequence_major", ..HEADS },
+        Attention { causality: "causal", ..HEADS },
+    ];
+    for attention in cases {
+        let text = fused_attention(attention);
+        let mut unchanged = graph(&text);
+
+        let report = CausalAttention.run(&mut unchanged).unwrap();
+
+        assert_eq!(report, PassReport { changed: false }, "{text}");
+    }
 }

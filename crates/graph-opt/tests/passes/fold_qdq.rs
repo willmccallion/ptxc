@@ -511,6 +511,23 @@ fn fp8_input_and_weights_fold_into_a_float_convolution_and_leave_its_quantizatio
 }
 
 #[test]
+fn an_fp8_convolution_keeps_its_float_bias_as_it_folds() {
+    let fp8_weights = Constant {
+        grid: Grid { dtype: "f8e4m3fn", params: "[f8e4m3fn, [0.25, 0]]" },
+        values: "[1.0, -2.0, 0.5, 3.0, -1.5, 2.0, 4.0, -0.25, 1.0, -3.0, 0.75, 6.0, 0.5, -1.0, 2.0, -0.5]",
+    };
+    let usual = Conv::on_grids(Bias::Float);
+    let text = Conv { input: FP8_INPUT, weights: fp8_weights, ..usual }.text();
+
+    let (after, report) = run(&FoldQdq, &text);
+
+    assert_eq!(report, CHANGED);
+    let folded = graph(&after);
+    let qconv = folded.nodes().find(|(_, node)| node.op().mnemonic() == "qconv");
+    assert_eq!(qconv.map(|(_, node)| node.operands().len()), Some(3), "{after}");
+}
+
+#[test]
 fn a_convolution_mixing_an_fp8_grid_with_integer_ones_stays_unfolded() {
     let fp8 = Grid { dtype: "f8e4m3fn", params: "[f8e4m3fn, [0.5, 0]]" };
     let fp8_weights = Constant {

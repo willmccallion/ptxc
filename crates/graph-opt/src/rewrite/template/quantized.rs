@@ -174,3 +174,35 @@ fn transposed(params: &QuantParams) -> Option<QuantParams> {
     let granularity = Granularity::PerAxis { axis: swapped, maps: maps.clone() };
     QuantParams::new(params.dtype(), granularity).ok()
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, reason = "test code: a panic is a test failure")]
+mod tests {
+    use super::bias_grid;
+    use ptxc_core::{Affine, Axis, Granularity, QuantDType, QuantParams, Scale, ZeroPoint};
+
+    fn affine(scale: f32) -> Affine {
+        Affine { scale: Scale::new(scale), zero_point: ZeroPoint::new(0) }
+    }
+
+    fn per_axis(axis: usize) -> QuantParams {
+        let maps = vec![affine(0.5), affine(0.25)];
+        QuantParams::new(QuantDType::I8, Granularity::PerAxis { axis: Axis::new(axis), maps })
+            .unwrap()
+    }
+
+    #[test]
+    fn a_bias_is_on_the_sum_s_grid_per_output_channel_and_on_none_per_input_channel() {
+        let input =
+            QuantParams::new(QuantDType::U8, Granularity::PerTensor(affine(0.125))).unwrap();
+
+        let per_output = bias_grid(&input, &per_axis(0)).unwrap();
+
+        let expected = Granularity::PerAxis {
+            axis: Axis::new(0),
+            maps: vec![affine(0.0625), affine(0.031_25)],
+        };
+        assert_eq!(per_output.granularity(), &expected);
+        assert_eq!(bias_grid(&input, &per_axis(1)), None);
+    }
+}
