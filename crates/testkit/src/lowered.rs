@@ -2,16 +2,17 @@
 //!
 //! The graph goes through the compiler's standard passes and greedy
 //! partition, each group is lowered and its products split where the
-//! compiler splits them (D75), and each stage is put under its default
-//! schedule and run by an executor the caller gives, such as the loop
+//! compiler splits them (D75), and each chain of stages under its default
+//! schedule as one kernel where it has one (D142) and each other stage
+//! under its own, run by an executor the caller gives, such as the loop
 //! interpreter or the GPU: the kernels a compiled program launches.
 
 use ptxc_core::{HostTensor, Idx, LayoutError, TensorError};
 use ptxc_graph::{Graph, PartitionError, Partitioned, ValueDef, ValueId};
 use ptxc_graph_opt::{GreedyPartitioner, Partitioner, PassManager, PipelineError};
-use ptxc_loop::{ComputeDef, LoweredKernel, ScheduleError};
-use ptxc_lower::{Binding, IntermediateId, LowerError, LoweredGroup, View};
-use ptxc_schedule::RuleError;
+use ptxc_loop::{ComputeChain, ComputeDef, LoweredKernel, ScheduleError};
+use ptxc_lower::{Binding, IntermediateId, LowerError, LoweredGroup, Stage, View};
+use ptxc_schedule::{RuleError, default_chain_schedule, default_schedule};
 use ptxc_target::{SmVersion, UnsupportedSm, preset};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -89,16 +90,23 @@ pub fn run_partitioned<E>(
         }
         tensors.intermediates.clear();
         tensors.tables = group.tables().iter().cloned().collect();
-        for stage in group.stages() {
-            let arguments = stage
-                .inputs()
-                .iter()
-                .map(|&binding| tensors.read(binding))
-                .collect::<Result<Vec<_>, _>>()?;
-            let schedule = ptxc_schedule::default_schedule(Arc::clone(stage.compute()), &target)?;
-            let outputs = run_stage(&schedule.lower(), &arguments).map_err(LoweredError::Stage)?;
-            for (&binding, flat) in stage.outputs().iter().zip(outputs) {
-                tensors.write(&group, binding, flat)?;
+        for group_kernel in group.kernels() {
+            let fused = |chain: &Arc<ComputeChain>| {
+                default_chain_schedule(chain, &target).ok().map(|schedule| schedule.lower())
+            };
+            let alone = |stage: &Stage| {
+                Ok::<_, RuleError>(default_schedule(Arc::clone(stage.compute()), &target)?.lower())
+            };
+            for (kernel, bindings) in group_kernel.lowered(fused, alone)? {
+                let arguments = bindings
+                    .reads
+                    .iter()
+                    .map(|&binding| tensors.read(binding))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let outputs = run_stage(&kernel, &arguments).map_err(LoweredError::Stage)?;
+                for (&binding, flat) in bindings.writes.iter().zip(outputs) {
+                    tensors.write(&group, binding, flat)?;
+                }
             }
         }
     }

@@ -619,6 +619,12 @@ and the GPU tests check them.
   reduction its epilogue's. A stage `inline` refuses keeps its kernel and
   writes its value to memory; a stage whose outputs no stage kept reads,
   and the group does not export, is dropped.
+- `LoweredGroup::kernels` (`chain.rs`) gives the kernels the stages may run
+  as: each run of stages whose every stage but the last writes one
+  intermediate that only later stages of the run read is a
+  `ComputeChain`, its other inputs the chain's parameters (D142); every
+  other stage runs alone. `GroupKernel::lowered` takes a chain's kernel
+  where its schedule applies, and each of its stages alone where not.
 
 ### Scheduling (`ptxc-schedule`)
 
@@ -941,6 +947,12 @@ kernel.launch()
   as data: `Compilation::schedule_with` gives each stage whose workload has
   a record the record's schedule, and reports a record that no longer
   replays or validates, its stage taking its default (D100).
+- A chain of stages takes `default_chain_schedule` (`rules/row_chain.rs`):
+  the root's axes it reads the other stages along are rows, fused onto
+  `blockIdx.x`, its other axes split across 256 threads, and every other
+  stage computed at the row, its reduction across the same threads, as
+  MetaSchedule's cross-thread reduction rule does (D142). A chain the
+  rule does not schedule runs as its stages.
 
 ## How information flows
 

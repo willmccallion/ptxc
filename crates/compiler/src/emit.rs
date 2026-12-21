@@ -15,7 +15,7 @@ use ptxc_codegen::generate;
 use ptxc_core::{ByteOffset, DType, HostTensor, Idx, IndexVec, Shape};
 use ptxc_graph::{Graph, ValueDef, ValueId, ValueName};
 use ptxc_loop::{Access, LoweredKernel};
-use ptxc_lower::{Binding, LoweredGroup, View};
+use ptxc_lower::{Binding, IntermediateId, KernelBindings, LoweredGroup, View};
 use ptxc_program::{
     BUFFER_ALIGNMENT, BufferId, InputIndex, IoBinding, KernelId, KernelSpec, LaunchConfig,
     Location, OutputIndex, Program, ProgramParts, Step,
@@ -196,11 +196,13 @@ impl<'g> Emitter<'g> {
         Ok(())
     }
 
-    /// Each of `group`'s stages as a kernel and a launch.
+    /// Each of `group`'s kernels and a launch of it. An intermediate gets
+    /// a buffer only where a launch binds it: one a chain keeps in shared
+    /// memory has none.
     fn group(
         &mut self,
         group: &LoweredGroup,
-        kernels: &[LoweredKernel],
+        kernels: &[(LoweredKernel, KernelBindings)],
         target: &Target,
     ) -> Result<(), CompileError> {
         if let Some(view) = group.as_view() {
@@ -211,14 +213,10 @@ impl<'g> Emitter<'g> {
             .iter()
             .map(|table| self.constant(table))
             .collect::<Result<Vec<_>, _>>()?;
-        let intermediates: Vec<_> = group
-            .intermediates()
-            .iter()
-            .map(|ty| self.arena_buffer(ty.dtype(), ty.shape()))
-            .collect();
-        for (stage, kernel) in group.stages().iter().zip(kernels) {
-            let mut reads = stage.inputs().iter();
-            let mut writes = stage.outputs().iter();
+        let mut intermediates: HashMap<IntermediateId, BufferId> = HashMap::new();
+        for (kernel, bindings) in kernels {
+            let mut reads = bindings.reads.iter();
+            let mut writes = bindings.writes.iter();
             let mut args = Vec::new();
             for param in kernel.params() {
                 let binding = match param.access {
@@ -228,7 +226,13 @@ impl<'g> Emitter<'g> {
                 let binding = *binding.ok_or(CompileError::StageArity)?;
                 let buffer = match binding {
                     Binding::Value(value) => Some(self.value_buffer(value)?),
-                    Binding::Intermediate(id) => intermediates.get(id.index()).copied(),
+                    Binding::Intermediate(id) => {
+                        let ty = group.intermediates().get(id).ok_or(CompileError::StageArity)?;
+                        let buffer = *intermediates
+                            .entry(id)
+                            .or_insert_with(|| self.arena_buffer(ty.dtype(), ty.shape()));
+                        Some(buffer)
+                    }
                     Binding::Table(id) => tables.get(id.index()).copied(),
                 };
                 args.push(buffer.ok_or(CompileError::StageArity)?);

@@ -8,11 +8,11 @@ use crate::tuning_db::stage_kernel;
 use ptxc_core::IndexVec;
 use ptxc_graph::{Graph, GroupId, Partitioned as PartitionedGraph};
 use ptxc_graph_opt::{GreedyPartitioner, Partitioner, PassManager};
-use ptxc_loop::{ComputeDef, LoweredKernel};
-use ptxc_lower::LoweredGroup;
+use ptxc_loop::{ComputeChain, ComputeDef, LoweredKernel};
+use ptxc_lower::{KernelBindings, LoweredGroup, Stage};
 use ptxc_onnx::{ImportOptions, import_model};
 use ptxc_program::Program;
-use ptxc_schedule::{StaleRecord, TuningRecords};
+use ptxc_schedule::{StaleRecord, TuningRecords, default_chain_schedule};
 use ptxc_target::Target;
 use std::sync::Arc;
 
@@ -55,13 +55,14 @@ pub struct Lowered {
     groups: IndexVec<GroupId, LoweredGroup>,
 }
 
-/// Each stage scheduled and lowered to a kernel, in group then stage
-/// order.
+/// Each group's kernels, a chain of its stages as one where it schedules
+/// (D142) and each other stage alone, with the tensors each reads and
+/// writes, in the order they run.
 #[derive(Debug)]
 pub struct Scheduled {
     pub(crate) partitioned: PartitionedGraph,
     pub(crate) groups: IndexVec<GroupId, LoweredGroup>,
-    pub(crate) kernels: IndexVec<GroupId, Vec<LoweredKernel>>,
+    pub(crate) kernels: IndexVec<GroupId, Vec<(LoweredKernel, KernelBindings)>>,
     /// The records that did not apply, whose stages took their defaults.
     stale: Vec<StaleRecord>,
 }
@@ -148,10 +149,16 @@ impl Compilation<Lowered> {
         let mut kernels = IndexVec::new();
         for group in &groups {
             let mut group_kernels = Vec::new();
-            for stage in group.stages() {
-                let (kernel, unused) = stage_kernel(stage.compute(), records, &target)?;
-                group_kernels.push(kernel);
-                stale.extend(unused);
+            for group_kernel in group.kernels() {
+                let fused = |chain: &Arc<ComputeChain>| {
+                    default_chain_schedule(chain, &target).ok().map(|schedule| schedule.lower())
+                };
+                let alone = |stage: &Stage| {
+                    let (kernel, unused) = stage_kernel(stage.compute(), records, &target)?;
+                    stale.extend(unused);
+                    Ok::<_, CompileError>(kernel)
+                };
+                group_kernels.extend(group_kernel.lowered(fused, alone)?);
             }
             let _group: GroupId = kernels.push(group_kernels);
         }

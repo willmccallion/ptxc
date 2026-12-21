@@ -3629,6 +3629,13 @@ the old one.
     run in each; layer norm's and softmax's roots are elementwise.
   - A chain's schedule prints as a `root` section and a `stage N at
     %loop` section per attached stage, each holding ordinary trace lines.
+  - A group's chains are its runs of stages whose every stage but the
+    last writes one intermediate that only later stages of the run read,
+    so the fused kernel never stores it; that keeps layer norm's
+    statistics outputs, when read, on their stages. A chain's default
+    schedule gives each row of its root a block of 256 threads, every
+    other stage computed at the row across them. A chain that schedule
+    does not take runs as its stages, as before.
 - **Supersedes:** D40's "M3's `compute_at` places stages in one kernel",
   which it builds, and D44's deferral of fusing the statistics stages.
 - **Reason:** `compute_at` is the general form the M3 plan named, and it
