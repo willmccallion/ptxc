@@ -140,6 +140,27 @@ fn rows_padded_off_the_run_s_alignment_copy_shorter_runs() {
 }
 
 #[test]
+fn a_box_narrower_than_a_run_copies_shorter_runs_however_aligned() {
+    // A thread holds one row of `a`'s steps, 2 elements, inside its own
+    // rows; the tile's rows are padded to 4, so the box starts 16 bytes
+    // aligned but is only 8 long.
+    let extents = [16, 16, 8];
+    let compute = matmul(extents);
+    let (mut schedule, nest) = register_tiled(&compute, 2);
+    let threads = schedule.loops().nest()[..4].to_vec();
+    let order = [threads, vec![nest.step, nest.rows, nest.depth, nest.columns]].concat();
+    schedule.apply(Primitive::Reorder { order }).unwrap();
+    let padding = RowPadding::new(2).unwrap();
+    schedule.apply(Primitive::PadRows { tensor: a(), padding }).unwrap();
+    hold(&mut schedule, a(), nest.rows);
+
+    let printed = print_kernel(&lower(schedule.clone()));
+
+    assert!(printed.contains("for %a_local_0 in 2 vectorize"), "{printed}");
+    agrees_with_default(&compute, schedule, &operands(extents));
+}
+
+#[test]
 fn only_a_staged_input_is_held_in_registers_and_only_once() {
     let compute = matmul([16, 16, 8]);
     let (mut schedule, nest) = register_tiled(&compute, 4);
