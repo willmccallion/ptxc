@@ -5,6 +5,7 @@
 mod cache;
 mod cache_errors;
 mod chain;
+mod compute_at;
 mod compute_build;
 mod compute_errors;
 mod compute_types;

@@ -130,7 +130,7 @@ impl Lowerer<'_, '_> {
     /// `at` that no axis binds, and every loop bound to a thread, since the
     /// block's threads share the tile. A loop bound to a block is fixed
     /// across it.
-    fn spanned(&self, at: LoopId) -> Vec<(VarId, Dim)> {
+    pub(super) fn spanned(&self, at: LoopId) -> Vec<(VarId, Dim)> {
         let tree = self.tree;
         let threads = tree.nest().iter().copied().filter(|&id| {
             matches!(tree.loops()[id].annotation, LoopAnnotation::Bound(axis) if !axis.is_block())

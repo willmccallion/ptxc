@@ -1,7 +1,7 @@
 //! Applying each primitive to a loop tree.
 
 mod bind;
-pub(super) mod cache;
+pub(crate) mod cache;
 mod compute_at;
 mod fuse;
 mod layout;

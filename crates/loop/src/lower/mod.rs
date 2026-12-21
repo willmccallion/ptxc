@@ -12,6 +12,7 @@ mod padding;
 mod peel;
 mod pipeline;
 mod reduction;
+mod region;
 mod reindex;
 mod softmax;
 mod tensorize;
@@ -25,6 +26,7 @@ use context::{KernelParts, Lowerer};
 pub(crate) use local::local_extents;
 use ptxc_core::KernelName;
 use ptxc_target::{BlockCount, SmemBytes, ThreadsPerBlock};
+pub(crate) use region::{AttachedAt, region_extents};
 pub(crate) use tensorize::{operand_layout, tile_steps_with};
 
 impl Schedule<Validated> {

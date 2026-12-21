@@ -9,11 +9,11 @@ use ptxc_loop::{
 };
 use std::sync::Arc;
 
-const ROWS: u64 = 4;
-const COLUMNS: u64 = 6;
+pub(crate) const ROWS: u64 = 4;
+pub(crate) const COLUMNS: u64 = 6;
 
 /// `mean[r] = sum over c of x[r, c] / COLUMNS` over `rows` rows.
-fn row_mean(rows: u64) -> Arc<ComputeDef> {
+pub(crate) fn row_mean(rows: u64) -> Arc<ComputeDef> {
     let mut compute = ComputeBuilder::new(ComputeName::new("mean"));
     let x = compute.input(TensorName::new("x"), DType::F32, shape(&[rows, COLUMNS]));
     let (_, row) = compute.spatial(VarName::new("r"), Dim::new(rows));
@@ -28,7 +28,7 @@ fn row_mean(rows: u64) -> Arc<ComputeDef> {
 }
 
 /// `y[r, c] = x[r, c] - mean[r]`.
-fn centered() -> Arc<ComputeDef> {
+pub(crate) fn centered() -> Arc<ComputeDef> {
     let mut compute = ComputeBuilder::new(ComputeName::new("centered"));
     let x = compute.input(TensorName::new("x"), DType::F32, shape(&[ROWS, COLUMNS]));
     let mean = compute.input(TensorName::new("mean"), DType::F32, shape(&[ROWS]));
@@ -40,23 +40,23 @@ fn centered() -> Arc<ComputeDef> {
 }
 
 /// The kernel's one global input, `x`.
-fn params() -> IndexVec<ChainParamId, TensorParam> {
+pub(crate) fn params() -> IndexVec<ChainParamId, TensorParam> {
     let x = TensorParam {
         name: TensorName::new("x"),
         dtype: DType::F32,
         shape: shape(&[ROWS, COLUMNS]),
         layout: Layout::RowMajor,
     };
-    [x].into_iter().collect()
+    std::iter::once(x).collect()
 }
 
 /// The input reading `x`.
-fn x() -> ChainInput {
+pub(crate) fn x() -> ChainInput {
     ChainInput::Param(ChainParamId::new(0))
 }
 
 /// The input reading the mean, the first stage's output.
-fn mean() -> ChainInput {
+pub(crate) fn mean() -> ChainInput {
     ChainInput::Stage(ChainStageId::new(0))
 }
 
