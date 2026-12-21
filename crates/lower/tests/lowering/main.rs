@@ -5,6 +5,7 @@
 
 mod activation;
 mod attention;
+mod chains;
 mod elementwise;
 mod gather;
 mod groups;
