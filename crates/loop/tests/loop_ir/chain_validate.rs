@@ -125,10 +125,10 @@ fn a_stage_staging_an_input_is_refused_and_so_is_such_a_root() {
     });
     let _mean = staging_root.compute_at(mean_stage(), root_row).unwrap();
 
-    assert_eq!(staged.validate(&target()).unwrap_err(), ChainScheduleError::NotPlain(mean_stage()));
+    assert_eq!(staged.validate(&target()).unwrap_err(), ChainScheduleError::Staged(mean_stage()));
     assert_eq!(
         staging_root.validate(&target()).unwrap_err(),
-        ChainScheduleError::NotPlain(ChainStageId::new(1))
+        ChainScheduleError::Staged(ChainStageId::new(1))
     );
 }
 

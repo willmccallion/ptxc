@@ -20,7 +20,7 @@ impl ChainSchedule<Open> {
     pub fn validate(self, target: &Target) -> Result<ChainSchedule<Validated>, ChainScheduleError> {
         self.check_all_attached()?;
         let root = self.chain.root();
-        check_plain(root, self.root.loops())?;
+        check_unstaged(root, self.root.loops())?;
         for attached in &self.attached {
             self.check_placed(attached)?;
         }
@@ -49,11 +49,11 @@ impl ChainSchedule<Open> {
         unplaced.next().map_or(Ok(()), |stage| Err(ChainScheduleError::NotAttached(stage)))
     }
 
-    /// Fails unless `attached` runs plain loops on the root's block's
+    /// Fails unless `attached` stages no input and runs on the root's block's
     /// threads, at a loop every thread of the block runs.
     fn check_placed(&self, attached: &Attached<Open>) -> Result<(), ChainScheduleError> {
         let (stage, tree) = (attached.stage, attached.schedule.loops());
-        check_plain(stage, tree)?;
+        check_unstaged(stage, tree)?;
         let root = self.root.loops();
         if let Some(inside) = threaded_around(root, attached.at) {
             return Err(ChainScheduleError::InsideThreads { stage, inside });
@@ -90,23 +90,14 @@ impl ChainSchedule<Open> {
     }
 }
 
-/// Fails unless `tree` stages no input, tensorizes nothing and pipelines
-/// no loop.
-fn check_plain(stage: ChainStageId, tree: &LoopTree) -> Result<(), ChainScheduleError> {
+/// Fails unless `tree` stages no input in shared memory. Holding inputs in
+/// registers, reindexing tiles, pipelining and tensorizing all need a
+/// staged input, which each stage's own validation checks.
+fn check_unstaged(stage: ChainStageId, tree: &LoopTree) -> Result<(), ChainScheduleError> {
     // NOTE: TVM lets a stage computed at another's loop stage its inputs
     // and use tensor cores; ptxc's chains start with the row-wise stages
     // layer norm needs, so chain lowering builds only plain loops for now.
-    let pipelined = tree
-        .nest()
-        .iter()
-        .any(|&id| matches!(tree.loops()[id].annotation, LoopAnnotation::Pipelined(_)));
-    let staged = !tree.caches().is_empty()
-        || !tree.local_caches().is_empty()
-        || !tree.reindexed().is_empty();
-    if pipelined || staged || tree.tensorized().is_some() {
-        return Err(ChainScheduleError::NotPlain(stage));
-    }
-    Ok(())
+    if tree.caches().is_empty() { Ok(()) } else { Err(ChainScheduleError::Staged(stage)) }
 }
 
 /// The first loop of `tree`'s nest, up to and including `at`, that threads
