@@ -58,6 +58,20 @@ fn pairs(inputs: usize) -> Arc<ComputeDef> {
     Arc::new(compute.finish().unwrap())
 }
 
+/// `y[r, s] = mean[r] - other[r + s]` over 2 by 2: two reads of the mean
+/// starting at the same row, one row long and two.
+fn overlapping() -> Arc<ComputeDef> {
+    let mut compute = ComputeBuilder::new(ComputeName::new("overlapping"));
+    let first = compute.input(TensorName::new("mean"), DType::F32, shape(&[ROWS]));
+    let second = compute.input(TensorName::new("other"), DType::F32, shape(&[ROWS]));
+    let (_, row) = compute.spatial(VarName::new("r"), Dim::new(2));
+    let (_, step) = compute.spatial(VarName::new("s"), Dim::new(2));
+    let ahead = compute.exprs().add(row, step);
+    let difference = binary(BinaryOp::Sub, load(first, &[row]), load(second, &[ahead]));
+    compute.output(TensorName::new("y"), difference);
+    Arc::new(compute.finish().unwrap())
+}
+
 /// The stage computing the variance, the second.
 fn variance() -> ChainInput {
     ChainInput::Stage(ChainStageId::new(1))
@@ -214,4 +228,15 @@ fn a_stage_read_at_two_indices_has_no_one_region() {
 
     assert_eq!(loads, AttachError::Loads(TensorName::new("mean")));
     assert_eq!(differ, AttachError::RegionsDiffer(TensorName::new("mean")));
+}
+
+#[test]
+fn readers_starting_at_one_row_but_reading_different_lengths_have_no_one_region() {
+    let stages = vec![(row_mean(ROWS), vec![x()]), (overlapping(), vec![mean(); 2])];
+    let chain = Arc::new(ComputeChain::new(params(), stages).unwrap());
+    let (mut chain, at) = rooted(&chain, |root| root.loops().nest()[0]);
+
+    let refused = chain.compute_at(ChainStageId::new(0), at).unwrap_err();
+
+    assert_eq!(refused, AttachError::RegionsDiffer(TensorName::new("mean")));
 }
