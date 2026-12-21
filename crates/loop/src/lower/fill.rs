@@ -33,7 +33,7 @@ pub(super) struct Run {
     copy: RunCopy,
 }
 
-impl Lowerer<'_> {
+impl Lowerer<'_, '_> {
     /// `body` after a barrier, the filling of `tiles`, a wait for their
     /// asynchronous copies, and another barrier. The first barrier keeps
     /// the fill from overwriting elements the previous iteration's body may
@@ -91,7 +91,7 @@ impl Lowerer<'_> {
                 let fits = |run: u64| {
                     extent.get().is_multiple_of(run)
                         && row.get().is_multiple_of(run)
-                        && self.exprs.is_multiple_of(origin, run)
+                        && self.kernel.exprs.is_multiple_of(origin, run)
                         && self.runs_in_input(tile, run)
                 };
                 RUN_BYTES.iter().map(|bytes| bytes / element).find(|&run| fits(run)).unwrap_or(1)
@@ -128,7 +128,7 @@ impl Lowerer<'_> {
             in_input.extend(self.open_bounds(value, bound));
         }
         // Unsimplified, so the guard on the run's index bounds the copy.
-        let target_index = start.map_or(place, |start| self.exprs.add(start, place));
+        let target_index = start.map_or(place, |start| self.kernel.exprs.add(start, place));
         let copy = match run.copy {
             RunCopy::Async => Stmt::AsyncCopy {
                 target: tile.buffer,
@@ -177,18 +177,18 @@ impl Lowerer<'_> {
             return id;
         }
         let factor = self.extent(Dim::new(factor));
-        self.exprs.mul(id, factor)
+        self.kernel.exprs.mul(id, factor)
     }
 
     /// A new loop variable over `extent`, named for filling `tensor`'s
     /// tile and its `role`, and its expression.
     fn fill_var(&mut self, tensor: TensorParamId, role: &str, extent: Dim) -> (VarId, ExprId) {
         let name = VarName::new(format!("{}_{role}", self.compute.inputs()[tensor].name));
-        let var = self.vars.push(KernelVar::Loop(name));
+        let var = self.kernel.vars.push(KernelVar::Loop(name));
         if let Some(range) = Interval::of_loop(extent) {
             self.insert_range(var, range);
         }
-        (var, self.exprs.var(var))
+        (var, self.kernel.exprs.var(var))
     }
 
     /// The tile element the thread copies in `round` of `rounds`:
@@ -215,8 +215,8 @@ impl Lowerer<'_> {
             .iter()
             .find(|&&id| tree.loops()[id].annotation == LoopAnnotation::Bound(axis));
         match (bound, self.lane) {
-            (Some(&id), _) => self.exprs.var(VarId::new(id.index())),
-            (None, Some(lane)) if axis == ThreadAxis::ThreadX => self.exprs.var(lane),
+            (Some(&id), _) => self.kernel.exprs.var(VarId::new(id.index())),
+            (None, Some(lane)) if axis == ThreadAxis::ThreadX => self.kernel.exprs.var(lane),
             _ => self.constant(0),
         }
     }
@@ -273,7 +273,7 @@ impl Lowerer<'_> {
         // `walked` has the chunks, the others and the chunk, so this matches.
         let [chunk_index, middle @ .., within] = parts.as_slice() else { return parts };
         let scaled = self.scaled(*chunk_index, chunk);
-        let along_local = self.exprs.add(scaled, *within);
+        let along_local = self.kernel.exprs.add(scaled, *within);
         let mut placed: Vec<(usize, ExprId)> =
             others.into_iter().zip(middle.iter().copied()).collect();
         placed.push((along, self.simplify(along_local)));
@@ -294,7 +294,7 @@ impl Lowerer<'_> {
             .iter()
             .zip(locals)
             .map(|(&origin, local)| {
-                let coordinate = self.exprs.add(origin, local);
+                let coordinate = self.kernel.exprs.add(origin, local);
                 self.simplify(coordinate)
             })
             .collect()

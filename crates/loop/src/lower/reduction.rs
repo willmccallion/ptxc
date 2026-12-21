@@ -23,7 +23,7 @@ pub(super) struct Accumulator {
     pub(super) index: ExprId,
 }
 
-impl Lowerer<'_> {
+impl Lowerer<'_, '_> {
     /// The loops computing the one output, whose expression holds the
     /// reduction `reduction`.
     pub(super) fn reduction(&mut self, reduction: &TensorExpr) -> Stmt {
@@ -72,7 +72,7 @@ impl Lowerer<'_> {
             inner_spatial.iter().map(|&id| self.tree.loops()[id].extent).collect();
         let size = extents.iter().map(|dim| dim.get()).product::<u64>().max(1);
         let vars: Vec<ExprId> =
-            inner_spatial.iter().map(|&id| self.exprs.var(VarId::new(id.index()))).collect();
+            inner_spatial.iter().map(|&id| self.kernel.exprs.var(VarId::new(id.index()))).collect();
         let index = self.linearize(&vars, &extents);
         let dtype = self.reduced_dtype(reduction);
         let value = self.scratch("acc", dtype, MemScope::Local, size);
@@ -138,7 +138,7 @@ impl Lowerer<'_> {
         let stores = match reduction {
             TensorExpr::Reduce { op, body, .. } => {
                 let value = self.value(body, &unused);
-                let dtype = value.dtype(&self.buffers);
+                let dtype = value.dtype(&self.kernel.buffers);
                 vec![Stmt::Store {
                     buffer: accumulator.value,
                     index: accumulator.index,
@@ -147,7 +147,7 @@ impl Lowerer<'_> {
             }
             TensorExpr::ArgReduce { kind, tie, axis, body } => {
                 let value = self.value(body, &unused);
-                let dtype = value.dtype(&self.buffers);
+                let dtype = value.dtype(&self.kernel.buffers);
                 let position =
                     ValueExpr::Index { index: self.tree.axis_index(*axis), dtype: DType::I64 };
                 let challenger = Candidate { value, position };

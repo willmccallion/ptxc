@@ -54,7 +54,7 @@ impl Fragments {
     }
 }
 
-impl Lowerer<'_> {
+impl Lowerer<'_, '_> {
     /// The loops computing the one output, a softmax sum over `axis` by
     /// `logit` up to `visible`, tensorized as `tile` describes.
     pub(in crate::lower) fn tensorized_softmax(
@@ -142,9 +142,9 @@ impl Lowerer<'_> {
         let tile = self.constant(i64::try_from(tile).unwrap_or(i64::MAX));
         let Some(block) = steps.block else { return FragmentTile { buffer, tile } };
         let per_step = self.constant(i64::try_from(per_step).unwrap_or(i64::MAX));
-        let step = self.exprs.var(VarId::new(block.index()));
-        let first = self.exprs.mul(step, per_step);
-        let index = self.exprs.add(first, tile);
+        let step = self.kernel.exprs.var(VarId::new(block.index()));
+        let first = self.kernel.exprs.mul(step, per_step);
+        let index = self.kernel.exprs.add(first, tile);
         FragmentTile { buffer, tile: self.simplify(index) }
     }
 
@@ -185,15 +185,16 @@ impl Lowerer<'_> {
         let width = i64::try_from(tile.tile.instruction.shape.n.get()).unwrap_or(i64::MAX);
         let mut updates = Vec::new();
         for (index, &scores) in fragments.scores.iter().enumerate() {
-            let column = self.vars.push(KernelVar::Loop(crate::compute::VarName::new("key")));
+            let column =
+                self.kernel.vars.push(KernelVar::Loop(crate::compute::VarName::new("key")));
             let value = self.value(logit, &ValueExpr::Element(scores.buffer));
             let value = match visible {
                 Some(visible) => hidden_past(visible, value),
                 None => value,
             };
             let start = self.constant(width * i64::try_from(index).unwrap_or(i64::MAX));
-            let column_expr = self.exprs.var(column);
-            let key = self.exprs.add(start, column_expr);
+            let column_expr = self.kernel.exprs.var(column);
+            let key = self.kernel.exprs.add(start, column_expr);
             let value = self.substituted(&value, k, key);
             updates.push(Stmt::FragmentUpdate { fragment: scores, row: m, column, value });
         }
@@ -212,11 +213,11 @@ impl Lowerer<'_> {
     ) -> Option<Condition> {
         let [m, _, k] = tile.tile.loops.map(|id| VarId::new(id.index()));
         let last_row = i64::try_from(tile.tile.instruction.shape.m.get()).ok()? - 1;
-        let bound = largest_at(&mut self.exprs, visible.bound, &[(m, last_row)])?;
+        let bound = largest_at(&mut self.kernel.exprs, visible.bound, &[(m, last_row)])?;
         let zero = self.constant(0);
-        let mut first_key = self.exprs.substitute(visible.index, k, zero);
+        let mut first_key = self.kernel.exprs.substitute(visible.index, k, zero);
         if let Some(block) = block {
-            first_key = self.exprs.substitute(first_key, VarId::new(block.index()), zero);
+            first_key = self.kernel.exprs.substitute(first_key, VarId::new(block.index()), zero);
         }
         Some(Condition { index: self.simplify(first_key), bound: self.simplify(bound) })
     }
@@ -248,7 +249,7 @@ impl Lowerer<'_> {
     /// `value` with `var` replaced by `replacement` in every index it reads.
     fn substituted(&mut self, value: &ValueExpr, var: VarId, replacement: ExprId) -> ValueExpr {
         let index = |this: &mut Self, index: ExprId| {
-            let substituted = this.exprs.substitute(index, var, replacement);
+            let substituted = this.kernel.exprs.substitute(index, var, replacement);
             this.simplify(substituted)
         };
         let sub = |this: &mut Self, operand: &ValueExpr| {

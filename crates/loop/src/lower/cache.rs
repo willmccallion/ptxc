@@ -7,7 +7,7 @@
 //! the block's threads between two barriers, and the input's loads read it
 //! instead.
 
-use super::context::Lowerer;
+use super::context::{KernelParts, Lowerer};
 use super::reindex::TileSpace;
 use crate::compute::{ComputeDef, IterVarId, Scalar, TensorName, TensorParamId};
 use crate::expr::{Expr, ExprId, LinearSum, VarId};
@@ -50,7 +50,8 @@ pub(crate) fn tile_extents(
     compute: &ComputeDef,
     tree: &LoopTree,
 ) -> Result<Vec<Vec<Dim>>, ScheduleError> {
-    let mut lowerer = Lowerer::new(compute, tree);
+    let mut parts = KernelParts::of(tree);
+    let mut lowerer = Lowerer::new(&mut parts, compute, tree);
     tree.caches().iter().map(|cache| lowerer.tile_extents(cache)).collect()
 }
 
@@ -89,7 +90,7 @@ pub(crate) fn stored_extents(extents: &[Dim], row_padding: Option<RowPadding>) -
     stored
 }
 
-impl Lowerer<'_> {
+impl Lowerer<'_, '_> {
     /// Makes each cache's tile buffer, with the `extents` validation found,
     /// to be filled by `threads` threads.
     pub(super) fn stage(&mut self, extents: &[Vec<Dim>], threads: ThreadsPerBlock) {
@@ -196,15 +197,15 @@ impl Lowerer<'_> {
     ) -> Result<Dim, ScheduleError> {
         let not_affine = || ScheduleError::CacheNotAffine(name.clone());
         let is_spanned = |var: VarId| spanned.iter().any(|&(spanned, _)| spanned == var);
-        let sum = LinearSum::of(&self.exprs, axis).ok_or(ScheduleError::ExtentOverflow)?;
+        let sum = LinearSum::of(&self.kernel.exprs, axis).ok_or(ScheduleError::ExtentOverflow)?;
         let mut extent: u64 = 1;
         for (atom, coefficient) in sum.terms() {
-            let spanned_loop = match self.exprs.get(atom) {
+            let spanned_loop = match self.kernel.exprs.get(atom) {
                 Expr::Var(var) => spanned.iter().find(|&&(spanned, _)| spanned == var),
                 _ => None,
             };
             let Some(&(_, loop_extent)) = spanned_loop else {
-                if self.exprs.vars(atom).into_iter().any(is_spanned) {
+                if self.kernel.exprs.vars(atom).into_iter().any(is_spanned) {
                     return Err(not_affine());
                 }
                 continue;
@@ -221,8 +222,9 @@ impl Lowerer<'_> {
     /// `axis` at the first point of the `spanned` loops: each at 0.
     pub(super) fn first_point(&mut self, axis: ExprId, spanned: &[(VarId, Dim)]) -> ExprId {
         let zero = self.constant(0);
-        let first =
-            spanned.iter().fold(axis, |expr, &(var, _)| self.exprs.substitute(expr, var, zero));
+        let first = spanned
+            .iter()
+            .fold(axis, |expr, &(var, _)| self.kernel.exprs.substitute(expr, var, zero));
         self.simplify(first)
     }
 
@@ -250,9 +252,9 @@ impl Lowerer<'_> {
         let tile = self.tiles[cache].clone();
         let offsets = self.offsets(coordinates, &tile.origin);
         let position = self.linearize(&offsets, &tile.stored);
-        let iteration = self.exprs.var(VarId::new(tile.at.index()));
+        let iteration = self.kernel.exprs.var(VarId::new(tile.at.index()));
         match self.slot_start(&tile, iteration) {
-            Some(start) => self.exprs.add(start, position),
+            Some(start) => self.kernel.exprs.add(start, position),
             None => position,
         }
     }
@@ -262,7 +264,7 @@ impl Lowerer<'_> {
         let mut offsets = Vec::new();
         for (&coordinate, &start) in coordinates.iter().zip(origin) {
             let negated = self.negated(start);
-            let offset = self.exprs.add(coordinate, negated);
+            let offset = self.kernel.exprs.add(coordinate, negated);
             offsets.push(self.simplify(offset));
         }
         offsets
@@ -276,11 +278,11 @@ impl Lowerer<'_> {
             return None;
         }
         let slots = self.extent(tile.slots);
-        let slot = self.exprs.floor_mod(iteration, slots);
+        let slot = self.kernel.exprs.floor_mod(iteration, slots);
         let size = self.extent(Dim::new(tile_size(&tile.stored)));
-        let start = self.exprs.mul(slot, size);
+        let start = self.kernel.exprs.mul(slot, size);
         let start = self.simplify(start);
-        (self.exprs.get(start) != Expr::Const(0)).then_some(start)
+        (self.kernel.exprs.get(start) != Expr::Const(0)).then_some(start)
     }
 
     /// The tiles staged at `at` that `body` reads.
@@ -291,6 +293,6 @@ impl Lowerer<'_> {
     /// `-id`.
     pub(super) fn negated(&mut self, id: ExprId) -> ExprId {
         let minus_one = self.constant(-1);
-        self.exprs.mul(id, minus_one)
+        self.kernel.exprs.mul(id, minus_one)
     }
 }

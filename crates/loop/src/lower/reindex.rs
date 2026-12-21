@@ -22,7 +22,7 @@ pub(super) enum TileSpace {
     Iteration { groups: Vec<Vec<IterVarId>>, index: Vec<ExprId> },
 }
 
-impl Lowerer<'_> {
+impl Lowerer<'_, '_> {
     /// Every axis a reindexed tile's index reads that varies across it,
     /// reading one of the `spanned` loops, is in one of its groups, so its
     /// coordinates place each element a load of `tensor` reads.
@@ -36,7 +36,7 @@ impl Lowerer<'_> {
         let compute = self.compute;
         let grouped = |axis: IterVarId| groups.iter().flatten().any(|&grouped| grouped == axis);
         let varies = |axis: IterVarId| {
-            let read = self.exprs.vars(self.tree.axis_index(axis));
+            let read = self.kernel.exprs.vars(self.tree.axis_index(axis));
             read.into_iter().any(|var| spanned.iter().any(|&(spanned, _)| spanned == var))
         };
         for var in index.iter().flat_map(|&part| compute.exprs().vars(part)) {

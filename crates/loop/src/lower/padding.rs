@@ -8,7 +8,7 @@ use crate::expr::{Expr, ExprId};
 use crate::stmt::ValueExpr;
 use ptxc_core::{DType, Dim};
 
-impl Lowerer<'_> {
+impl Lowerer<'_, '_> {
     /// `tensor` at compute-level `index`, or `padding` where the index lies
     /// outside it; only `padding` where the tensor is empty.
     pub(super) fn padded_load(
@@ -49,14 +49,14 @@ impl Lowerer<'_> {
     fn clamped(&mut self, part: ExprId, dim: Dim) -> ExprId {
         let zero = self.constant(0);
         let last = self.extent(Dim::new(dim.get() - 1));
-        let above = self.exprs.max(part, zero);
-        let clamped = self.exprs.min(above, last);
+        let above = self.kernel.exprs.max(part, zero);
+        let clamped = self.kernel.exprs.min(above, last);
         self.simplify(clamped)
     }
 
     /// Index `id` as an `i64` value: a constant where it is one.
     fn integer(&self, id: ExprId) -> ValueExpr {
-        match self.exprs.get(id) {
+        match self.kernel.exprs.get(id) {
             Expr::Const(value) => ValueExpr::Const(Scalar::i64(value)),
             _ => ValueExpr::Index { index: id, dtype: DType::I64 },
         }

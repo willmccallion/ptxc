@@ -5,7 +5,7 @@ use super::context::Lowerer;
 use crate::compute::Scalar;
 use crate::stmt::{Stmt, ValueExpr};
 
-impl Lowerer<'_> {
+impl Lowerer<'_, '_> {
     /// The loops over every point, storing each output there.
     pub(super) fn elementwise(&mut self) -> Stmt {
         let unused = ValueExpr::Const(Scalar::bool(false));
