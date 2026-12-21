@@ -15,6 +15,7 @@ use ptxc_loop::{
     VarName, print_kernel,
 };
 use ptxc_target::{SmVersion, preset};
+use ptxc_testkit::row_reductions::{Rows, rows, warp_rows};
 use ptxc_testkit::softmax_sum::{
     Attention, AttentionInputs, at_key_steps, attention, flash, typed_attention,
 };
@@ -221,20 +222,6 @@ fn an_f16_add_rounds_to_half_precision() {
     check_against_interpreter(compute, &[vector(a), vector(b)]);
 }
 
-/// A row reduction of `dtype` values: a block per row, threads combined
-/// through shared memory.
-fn rows(
-    dtype: DType,
-    reduce: impl FnOnce(ptxc_loop::IterVarId, TensorExpr) -> TensorExpr,
-) -> ComputeDef {
-    let mut compute = ComputeBuilder::new(ComputeName::new("rows"));
-    let x = compute.input(TensorName::new("x"), dtype, shape(&[3, 300]));
-    let (_, row) = compute.spatial(VarName::new("row"), Dim::new(3));
-    let (axis, k) = compute.reduce_axis(VarName::new("k"), Dim::new(300));
-    compute.output(TensorName::new("y"), reduce(axis, TensorExpr::load(x, vec![row, k])));
-    compute.finish().unwrap()
-}
-
 #[test]
 fn a_row_sum_and_argmax_reduce_through_shared_memory() {
     let values: Vec<f32> = (0..900_u16).map(|n| (f32::from(n) * 0.731).sin()).collect();
@@ -256,35 +243,6 @@ fn a_row_sum_and_argmax_reduce_through_shared_memory() {
         body: Box::new(body),
     });
     check_against_interpreter(argmax, &[HostTensor::new(shape(&[3, 300]), halves.into()).unwrap()]);
-}
-
-/// Where a warp-shared row reduction's rows run.
-#[derive(Clone, Copy)]
-enum Rows {
-    /// Over blocks.
-    OverBlocks,
-    /// Unrolled inside the reduction, each lane holding every row's partial.
-    InsideReduction,
-}
-
-/// `compute`, a row reduction, its reduction split into 32 lanes on
-/// `threadIdx.x`, which combine by shuffles, and its rows where `rows`
-/// says.
-fn warp_rows(compute: ComputeDef, rows: Rows) -> ptxc_loop::LoweredKernel {
-    let mut schedule = Schedule::new(Arc::new(compute));
-    let nest = schedule.loops().nest().to_vec();
-    let lanes = schedule.split(nest[1], vec![SplitFactor::new(32).unwrap()]).unwrap();
-    schedule.apply(Primitive::Bind { loop_: lanes[1], axis: ThreadAxis::ThreadX }).unwrap();
-    match rows {
-        Rows::OverBlocks => {
-            schedule.apply(Primitive::Bind { loop_: nest[0], axis: ThreadAxis::BlockX }).unwrap();
-        }
-        Rows::InsideReduction => {
-            schedule.apply(Primitive::Reorder { order: vec![lanes[0], nest[0]] }).unwrap();
-            schedule.apply(Primitive::Unroll { loop_: nest[0] }).unwrap();
-        }
-    }
-    schedule.validate(&preset(SmVersion::SM_89).unwrap()).unwrap().lower()
 }
 
 #[test]

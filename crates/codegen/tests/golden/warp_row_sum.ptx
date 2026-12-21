@@ -1,0 +1,100 @@
+.version 8.4
+.target sm_89
+.address_size 64
+
+.visible .entry rows(
+	.param .u64 rows_param_0,
+	.param .u64 rows_param_1
+)
+{
+	.reg .pred %p<3>;
+	.reg .b32 %r<14>;
+	.reg .b64 %rd<18>;
+	.reg .f32 %f<30>;
+	ld.param.u64 %rd0, [rows_param_0];
+	cvta.to.global.u64 %rd1, %rd0;
+	ld.param.u64 %rd2, [rows_param_1];
+	cvta.to.global.u64 %rd3, %rd2;
+	mov.u32 %r0, %ctaid.x;
+	cvt.s64.u32 %rd4, %r0;
+	mov.u32 %r1, %tid.x;
+	cvt.s64.u32 %rd5, %r1;
+	mov.f32 %f0, 0f00000000;
+	mov.b32 %r2, %f0;
+	mov.s64 %rd6, 0;
+	mul.lo.s64 %rd7, %rd4, 300;
+	add.s64 %rd8, %rd7, %rd5;
+	mul.lo.s64 %rd9, %rd8, 4;
+	add.s64 %rd10, %rd1, %rd9;
+$L__1:
+	setp.ge.s64 %p0, %rd6, 10;
+	@%p0 bra $L__2;
+	mul.lo.s64 %rd11, %rd6, 32;
+	add.s64 %rd12, %rd5, %rd11;
+	setp.ge.s64 %p1, %rd12, 300;
+	@%p1 bra $L__3;
+	mov.b32 %f1, %r2;
+	mul.lo.s64 %rd13, %rd6, 32;
+	mul.lo.s64 %rd14, %rd13, 4;
+	add.s64 %rd15, %rd10, %rd14;
+	ld.global.f32 %f2, [%rd15];
+	add.rn.f32 %f3, %f1, %f2;
+	mov.b32 %r2, %f3;
+$L__3:
+	add.s64 %rd6, %rd6, 1;
+	bra.uni $L__1;
+$L__2:
+	mov.b32 %f4, %r2;
+	mov.b32 %r4, %f4;
+	shfl.sync.down.b32 %r5, %r4, 16, 31, -1;
+	mov.b32 %f5, %r5;
+	mov.b32 %r3, %f5;
+	mov.b32 %f6, %r2;
+	mov.b32 %f7, %r3;
+	add.rn.f32 %f8, %f6, %f7;
+	mov.b32 %r2, %f8;
+	mov.b32 %f9, %r2;
+	mov.b32 %r6, %f9;
+	shfl.sync.down.b32 %r7, %r6, 8, 31, -1;
+	mov.b32 %f10, %r7;
+	mov.b32 %r3, %f10;
+	mov.b32 %f11, %r2;
+	mov.b32 %f12, %r3;
+	add.rn.f32 %f13, %f11, %f12;
+	mov.b32 %r2, %f13;
+	mov.b32 %f14, %r2;
+	mov.b32 %r8, %f14;
+	shfl.sync.down.b32 %r9, %r8, 4, 31, -1;
+	mov.b32 %f15, %r9;
+	mov.b32 %r3, %f15;
+	mov.b32 %f16, %r2;
+	mov.b32 %f17, %r3;
+	add.rn.f32 %f18, %f16, %f17;
+	mov.b32 %r2, %f18;
+	mov.b32 %f19, %r2;
+	mov.b32 %r10, %f19;
+	shfl.sync.down.b32 %r11, %r10, 2, 31, -1;
+	mov.b32 %f20, %r11;
+	mov.b32 %r3, %f20;
+	mov.b32 %f21, %r2;
+	mov.b32 %f22, %r3;
+	add.rn.f32 %f23, %f21, %f22;
+	mov.b32 %r2, %f23;
+	mov.b32 %f24, %r2;
+	mov.b32 %r12, %f24;
+	shfl.sync.down.b32 %r13, %r12, 1, 31, -1;
+	mov.b32 %f25, %r13;
+	mov.b32 %r3, %f25;
+	mov.b32 %f26, %r2;
+	mov.b32 %f27, %r3;
+	add.rn.f32 %f28, %f26, %f27;
+	mov.b32 %r2, %f28;
+	setp.ge.s64 %p2, %rd5, 1;
+	@%p2 bra $L__4;
+	mov.b32 %f29, %r2;
+	mul.lo.s64 %rd16, %rd4, 4;
+	add.s64 %rd17, %rd3, %rd16;
+	st.global.f32 [%rd17], %f29;
+$L__4:
+	ret;
+}

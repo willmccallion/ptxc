@@ -155,4 +155,15 @@ exclude_re = [
     # FlashAttention's aligned tiles are its per-row statistics, one tile
     # each at index 0, which no unrolled step's substitution changes.
     "loop/src/lower/softmax/tensor\\.rs:[0-9]+:[0-9]+: delete field tile from struct FragmentTile expression in Lowerer<'_>::substituted",
+    # Codegen paths no kernel ptxc lowers can reach, and which codegen's
+    # tests cannot build by hand (a LoweredKernel is built only in
+    # ptxc-loop): FlashAttention's aligned tiles are one-column per-row
+    # statistics, its fragment loops never nest, every fragment an update
+    # indexes by a loop is indexed so by an mma too, and its row
+    # reductions always reduce an accumulator into a one-column fragment.
+    "codegen/src/select/fragment_math\\.rs:[0-9]+:[0-9]+: replace Selector<'_>::leave_element with \\(\\)",
+    # The column comparison alone, `other_column == column`.
+    "codegen/src/select/fragment_math\\.rs:96:61: replace == with != in Selector<'_>::aligned",
+    "codegen/src/select/registers\\.rs:[0-9]+:[0-9]+: replace Computed<'_>::update with \\(\\)",
+    "codegen/src/select/roles\\.rs:[0-9]+:[0-9]+: replace \\|\\| with && in fragments",
 ]
