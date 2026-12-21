@@ -211,7 +211,7 @@ mod tests {
         next_token_log_probs,
     };
     use ptxc_core::float::F16;
-    use ptxc_core::{Dim, HostTensor, Shape, TensorData};
+    use ptxc_core::{DType, Dim, HostTensor, Shape, TensorData};
 
     fn tensor(dims: &[u64], data: TensorData) -> HostTensor {
         let shape = Shape::new(dims.iter().map(|&dim| Dim::new(dim)).collect()).unwrap();
@@ -286,6 +286,50 @@ mod tests {
         let error = next_token_log_probs(&logits, &ids).unwrap_err();
 
         assert_eq!(error, LikelihoodError::Shapes { logits: vec![2, 3, 2], ids: vec![1, 3] });
+    }
+
+    #[test]
+    fn windows_of_no_tokens_or_a_vocabulary_of_none_are_refused() {
+        for (logits, ids) in [([1, 0, 2], [1, 0]), ([1, 2, 0], [1, 2])] {
+            let logits = tensor(&logits, TensorData::F32(Vec::new()));
+            let tokens = usize::try_from(ids[1]).unwrap();
+            let ids = tensor(&ids, TensorData::I64(vec![0; tokens]));
+
+            let error = next_token_log_probs(&logits, &ids).unwrap_err();
+
+            assert!(matches!(error, LikelihoodError::Shapes { .. }), "{error}");
+        }
+    }
+
+    #[test]
+    fn errors_say_what_could_not_be_scored() {
+        let errors = [
+            LikelihoodError::Shapes { logits: vec![1, 2, 3], ids: vec![2, 2] },
+            LikelihoodError::NotFloat(DType::I32),
+            LikelihoodError::NotTokens(DType::F32),
+            LikelihoodError::NotAToken { id: 7, vocabulary: 5 },
+        ];
+
+        let messages: Vec<String> = errors.iter().map(ToString::to_string).collect();
+
+        assert_eq!(
+            messages,
+            [
+                "logits of extents [1, 2, 3] do not score token ids of extents [2, 2]",
+                "values of type I32 are not floats",
+                "token ids of type F32 are not i64",
+                "token id 7 is outside the vocabulary of 5",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_perplexity_reads_to_four_places() {
+        let scored = cached_log_probs(&tensor(&[2], TensorData::F32(vec![-1.0, -1.0]))).unwrap();
+        let mut entropy = CrossEntropy::default();
+        entropy.add(&scored);
+
+        assert_eq!(entropy.perplexity().unwrap().to_string(), "2.7183");
     }
 
     #[test]

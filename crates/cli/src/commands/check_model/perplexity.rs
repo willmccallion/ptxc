@@ -2,7 +2,7 @@
 //! same windows (D123).
 
 use super::likelihood::{
-    CrossEntropy, Perplexity, RelativeDifference, cached_log_probs, next_token_log_probs,
+    CrossEntropy, LogProb, Perplexity, RelativeDifference, cached_log_probs, next_token_log_probs,
 };
 use crate::ui;
 use anyhow::{Context, bail};
@@ -64,11 +64,17 @@ fn score_part(
     let expected = reference(Tool::PyTorchLogProbs(check.export), &check.model, part)?;
     let ours = next_token_log_probs(only(&outputs, "GPT-2's logits")?, only(&ids, "token ids")?)?;
     let theirs = cached_log_probs(only(&expected, "PyTorch's log-probabilities")?)?;
+    same_tokens(&ours, &theirs)?;
+    scores.ptxc.add(&ours);
+    scores.pytorch.add(&theirs);
+    Ok(())
+}
+
+/// Fails unless ptxc and PyTorch scored as many tokens.
+fn same_tokens(ours: &[LogProb], theirs: &[LogProb]) -> anyhow::Result<()> {
     if ours.len() != theirs.len() {
         bail!("ptxc scored {} tokens where PyTorch scored {}", ours.len(), theirs.len());
     }
-    scores.ptxc.add(&ours);
-    scores.pytorch.add(&theirs);
     Ok(())
 }
 
@@ -111,7 +117,7 @@ fn report(scores: &Scores) -> anyhow::Result<bool> {
 mod tests {
     #![allow(clippy::unwrap_used, reason = "test code: a panic is a test failure")]
 
-    use super::{Scores, only, report};
+    use super::{Scores, only, report, same_tokens};
     use crate::commands::check_model::likelihood::cached_log_probs;
     use ptxc_core::{Dim, HostTensor, Shape, TensorData};
 
@@ -150,5 +156,18 @@ mod tests {
         assert!(only(std::slice::from_ref(&logits), "logits").is_ok());
         let two = only(&[logits.clone(), logits], "logits").unwrap_err();
         assert_eq!(two.to_string(), "2 tensors of logits, where there is one");
+    }
+
+    #[test]
+    fn scores_of_as_many_tokens_agree_and_of_fewer_fail() {
+        let tokens = |count: usize| {
+            let shape = Shape::new(vec![Dim::new(u64::try_from(count).unwrap())]).unwrap();
+            let values = HostTensor::new(shape, TensorData::F32(vec![-1.0; count])).unwrap();
+            cached_log_probs(&values).unwrap()
+        };
+
+        assert!(same_tokens(&tokens(3), &tokens(3)).is_ok());
+        let error = same_tokens(&tokens(3), &tokens(2)).unwrap_err();
+        assert_eq!(error.to_string(), "ptxc scored 3 tokens where PyTorch scored 2");
     }
 }
