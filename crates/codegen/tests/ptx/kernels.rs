@@ -13,6 +13,7 @@ use ptxc_loop::{
     Scalar, Schedule, TensorExpr, TensorName, TieBreak, UnaryOp, VarName,
 };
 use ptxc_testkit::golden;
+use ptxc_testkit::row_reductions::{Rows, rows, warp_rows};
 use ptxc_testkit::softmax_sum::{Attention, at_key_steps, attention, flash, typed_attention};
 use std::fmt::Write;
 use std::sync::Arc;
@@ -89,8 +90,10 @@ fn a_softmax_sum_on_tensor_cores_assembles() {
     let extents = Attention { rows: 32, keys: 48, depth: 32, width: 16 };
     let compute = typed_attention(extents, true, DType::F16);
     let kernel = flash(&compute, at_key_steps).validate(&target()).unwrap().lower();
+    let module = generate(&kernel, &target()).unwrap();
 
-    assemble(&generate(&kernel, &target()).unwrap());
+    assemble(&module);
+    golden::check("flash_attention.ptx", &module.to_string()).unwrap();
 }
 
 #[test]
@@ -309,19 +312,13 @@ fn a_gather_loads_its_index_then_the_element() {
     golden::check("gather.ptx", &module.to_string()).unwrap();
 }
 
-/// A row reduction of `dtype` values, a block per row whose threads
-/// combine through shared memory.
+/// A row reduction of `dtype` values under the default schedule: a block
+/// per row whose threads combine through shared memory.
 fn row_reduction(
     dtype: DType,
     reduce: impl FnOnce(IterVarId, TensorExpr) -> TensorExpr,
 ) -> Arc<ComputeDef> {
-    let mut compute = ComputeBuilder::new(ComputeName::new("rows"));
-    let x = compute.input(TensorName::new("x"), dtype, shape(&[3, 300]));
-    let (_, row) = compute.spatial(VarName::new("row"), Dim::new(3));
-    let (axis, k) = compute.reduce_axis(VarName::new("k"), Dim::new(300));
-    let load = TensorExpr::load(x, vec![row, k]);
-    compute.output(TensorName::new("y"), reduce(axis, load));
-    Arc::new(compute.finish().unwrap())
+    Arc::new(rows(dtype, reduce))
 }
 
 #[test]
@@ -336,6 +333,26 @@ fn a_row_sum_combines_threads_in_a_shared_memory_tree() {
 
     assemble(&module);
     golden::check("row_sum.ptx", &module.to_string()).unwrap();
+}
+
+#[test]
+fn a_row_sum_shared_by_a_warp_s_lanes_combines_by_shuffles() {
+    let sum = |axis, body| TensorExpr::Reduce {
+        op: ReduceOp::Sum,
+        axes: vec![axis],
+        body: Box::new(body),
+    };
+    let [f32_rows, i64_rows] = [
+        warp_rows(rows(DType::F32, sum), Rows::OverBlocks),
+        warp_rows(rows(DType::I64, sum), Rows::InsideReduction),
+    ]
+    .map(|kernel| generate(&kernel, &target()).unwrap());
+
+    for module in [&f32_rows, &i64_rows] {
+        assemble(module);
+    }
+    golden::check("warp_row_sum.ptx", &f32_rows.to_string()).unwrap();
+    golden::check("warp_wide_rows_sum.ptx", &i64_rows.to_string()).unwrap();
 }
 
 #[test]
