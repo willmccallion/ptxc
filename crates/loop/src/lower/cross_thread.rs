@@ -7,7 +7,7 @@ use super::bound_extent;
 use super::combine::{Candidate, combine};
 use super::context::Lowerer;
 use super::reduction::Accumulator;
-use crate::compute::TensorExpr;
+use crate::compute::{Scalar, TensorExpr};
 use crate::expr::{ExprId, VarId};
 use crate::schedule::{LoopAnnotation, LoopId, LoopKind, ThreadAxis};
 use crate::stmt::{BufferId, Condition, MemScope, Stmt, ValueExpr};
@@ -154,7 +154,7 @@ impl Lowerer<'_, '_> {
 
     /// Folds the body's value into the thread's partial.
     pub(super) fn partial_update(&mut self, reduction: &TensorExpr, partial: &Accumulator) -> Stmt {
-        let unused = ValueExpr::Const(crate::compute::Scalar::bool(false));
+        let unused = ValueExpr::Const(Scalar::bool(false));
         let stores = match reduction {
             TensorExpr::Reduce { op, body, .. } => {
                 let value = self.value(body, &unused);

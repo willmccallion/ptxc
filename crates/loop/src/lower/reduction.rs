@@ -5,7 +5,7 @@
 
 use super::combine::{Candidate, arg_start, combine, identity, position_start, replaces};
 use super::context::Lowerer;
-use crate::compute::TensorExpr;
+use crate::compute::{ArgKind, Scalar, TensorExpr, TieBreak};
 use crate::expr::{ExprId, VarId};
 use crate::schedule::{Guard, LoopId, LoopKind};
 use crate::stmt::{BufferId, MemScope, Stmt, ValueExpr};
@@ -133,7 +133,7 @@ impl Lowerer<'_, '_> {
 
     /// Folds the body's value at the current point into the accumulator.
     fn update(&mut self, reduction: &TensorExpr, accumulator: &Accumulator) -> Stmt {
-        let unused = ValueExpr::Const(crate::compute::Scalar::bool(false));
+        let unused = ValueExpr::Const(Scalar::bool(false));
         let current = ValueExpr::Load { buffer: accumulator.value, index: accumulator.index };
         let stores = match reduction {
             TensorExpr::Reduce { op, body, .. } => {
@@ -162,8 +162,8 @@ impl Lowerer<'_, '_> {
     /// replaces the best so far, deciding once through the flag.
     pub(super) fn arg_update(
         &mut self,
-        kind: crate::compute::ArgKind,
-        tie: crate::compute::TieBreak,
+        kind: ArgKind,
+        tie: TieBreak,
         dtype: DType,
         challenger: &Candidate,
         accumulator: &Accumulator,
