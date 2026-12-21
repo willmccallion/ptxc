@@ -13,5 +13,6 @@ mod tiling;
 pub use default::{default_schedule, default_sketch, sketches};
 pub use record::{RecordError, StaleReason, StaleRecord, TuningRecord, TuningRecords};
 pub use rule::{RuleError, Sketch};
+pub use rules::row_chain::{ChainRuleError, default_chain_schedule};
 pub use space::{Knob, Point, SearchSpace};
 pub use split_k::split_k;
