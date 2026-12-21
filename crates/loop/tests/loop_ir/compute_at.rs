@@ -78,24 +78,24 @@ fn variance() -> ChainInput {
 }
 
 /// The mean, then the centred rows reading it.
-fn centering() -> Arc<ComputeChain> {
-    let stages = vec![(row_mean(ROWS), vec![x()]), (centered(), vec![x(), mean()])];
-    Arc::new(ComputeChain::new(params(), stages).unwrap())
+pub(crate) fn centering() -> Arc<ComputeChain> {
+    let stages = vec![(row_mean(ROWS), vec![x()]), (centered(ROWS), vec![x(), mean()])];
+    Arc::new(ComputeChain::new(params(ROWS), stages).unwrap())
 }
 
 /// The mean, the variance reading it, then the rows normalized by both.
-fn normalizing() -> Arc<ComputeChain> {
+pub(crate) fn normalizing() -> Arc<ComputeChain> {
     let stages = vec![
         (row_mean(ROWS), vec![x()]),
         (row_variance(), vec![x(), mean()]),
         (normalized(), vec![x(), mean(), variance()]),
     ];
-    Arc::new(ComputeChain::new(params(), stages).unwrap())
+    Arc::new(ComputeChain::new(params(ROWS), stages).unwrap())
 }
 
 /// `chain`'s root scheduled by `shape`, which returns the loop to attach
 /// at, and the chain schedule over it.
-fn rooted(
+pub(crate) fn rooted(
     chain: &Arc<ComputeChain>,
     shape: impl FnOnce(&mut Schedule<Open>) -> LoopId,
 ) -> (ChainSchedule<Open>, LoopId) {
@@ -197,7 +197,7 @@ fn a_loop_split_away_is_not_in_the_root_s_nest() {
 
 #[test]
 fn a_root_schedule_of_another_definition_is_refused() {
-    let other = Schedule::new(centered());
+    let other = Schedule::new(centered(ROWS));
 
     let refused = ChainSchedule::new(centering(), other).unwrap_err();
 
@@ -217,7 +217,7 @@ fn a_tile_reaching_past_the_last_row_is_refused() {
 fn a_stage_read_at_two_indices_has_no_one_region() {
     let chain = |inputs| {
         let stages = vec![(row_mean(ROWS), vec![x()]), (pairs(inputs), vec![mean(); inputs])];
-        Arc::new(ComputeChain::new(params(), stages).unwrap())
+        Arc::new(ComputeChain::new(params(ROWS), stages).unwrap())
     };
     let (one, two) = (chain(1), chain(2));
     let (mut loaded_twice, at) = rooted(&one, |root| root.loops().nest()[0]);
@@ -233,7 +233,7 @@ fn a_stage_read_at_two_indices_has_no_one_region() {
 #[test]
 fn readers_starting_at_one_row_but_reading_different_lengths_have_no_one_region() {
     let stages = vec![(row_mean(ROWS), vec![x()]), (overlapping(), vec![mean(); 2])];
-    let chain = Arc::new(ComputeChain::new(params(), stages).unwrap());
+    let chain = Arc::new(ComputeChain::new(params(ROWS), stages).unwrap());
     let (mut chain, at) = rooted(&chain, |root| root.loops().nest()[0]);
 
     let refused = chain.compute_at(ChainStageId::new(0), at).unwrap_err();
