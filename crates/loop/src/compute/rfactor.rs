@@ -396,9 +396,8 @@ impl<'c> Translator<'c> {
 impl Rebuild for Translator<'_> {
     fn index(&mut self, id: ExprId) -> Result<ExprId, ComputeError> {
         let vars = &self.vars;
-        let imported =
-            self.builder.exprs().import(self.from.exprs(), id, &|var| vars.get(&var).copied());
-        imported.map_err(ComputeError::UnknownVar)
+        let known = |var| vars.get(&var).copied().ok_or(ComputeError::UnknownVar(var));
+        self.builder.exprs().import(self.from.exprs(), id, &known)
     }
 
     fn axis(&self, axis: IterVarId) -> Result<IterVarId, ComputeError> {

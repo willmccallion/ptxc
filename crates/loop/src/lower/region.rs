@@ -153,12 +153,12 @@ impl Lowerer<'_, '_> {
         }
         let mut coordinates = Vec::new();
         for &part in &index {
+            let gathered = || AttachError::Gathered(name.clone());
             let found = |var: VarId| match compute.vars()[var] {
-                IndexVar::Iter(axis) => axes.get(&axis).copied(),
-                IndexVar::Loaded { .. } => None,
+                IndexVar::Iter(axis) => axes.get(&axis).copied().ok_or_else(gathered),
+                IndexVar::Loaded { .. } => Err(gathered()),
             };
-            let imported = self.kernel.exprs.import(compute.exprs(), part, &found);
-            let imported = imported.map_err(|_| AttachError::Gathered(name.clone()))?;
+            let imported = self.kernel.exprs.import(compute.exprs(), part, &found)?;
             coordinates.push(self.simplify(imported));
         }
         Ok(Read { coordinates, spanned })

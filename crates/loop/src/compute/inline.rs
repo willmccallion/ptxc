@@ -287,8 +287,8 @@ struct Consumer<'i, 'c>(&'i mut Inliner<'c>);
 impl Rebuild for Consumer<'_, '_> {
     fn index(&mut self, index: ExprId) -> Result<ExprId, ComputeError> {
         let (from, vars) = (self.0.consumer.exprs(), &self.0.consumer_vars);
-        let imported = self.0.builder.exprs().import(from, index, &|var| vars.get(&var).copied());
-        imported.map_err(ComputeError::UnknownVar)
+        let known = |var| vars.get(&var).copied().ok_or(ComputeError::UnknownVar(var));
+        self.0.builder.exprs().import(from, index, &known)
     }
 
     fn axis(&self, axis: IterVarId) -> Result<IterVarId, ComputeError> {
@@ -324,9 +324,8 @@ struct Producer<'i, 'c> {
 impl Rebuild for Producer<'_, '_> {
     fn index(&mut self, index: ExprId) -> Result<ExprId, ComputeError> {
         let (from, vars) = (self.inliner.producer.exprs(), &self.vars);
-        let imported =
-            self.inliner.builder.exprs().import(from, index, &|var| vars.get(&var).copied());
-        imported.map_err(ComputeError::UnknownVar)
+        let known = |var| vars.get(&var).copied().ok_or(ComputeError::UnknownVar(var));
+        self.inliner.builder.exprs().import(from, index, &known)
     }
 
     fn axis(&self, axis: IterVarId) -> Result<IterVarId, ComputeError> {
