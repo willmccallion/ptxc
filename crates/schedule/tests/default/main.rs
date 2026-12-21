@@ -191,6 +191,52 @@ fn a_softmax_sum_gives_each_row_a_thread_passing_over_the_keys_once() {
     golden::check("softmax_sum.txt", &text).unwrap();
 }
 
+/// `y[row, e] = softmax sum over key of q[row] . k[key], v[key, e]` in f32,
+/// its product's depth axis declared before its keys.
+fn attention_depth_first([rows, keys, depth, width]: [u64; 4]) -> Arc<ComputeDef> {
+    let mut compute = ComputeBuilder::new(ComputeName::new("attention"));
+    let q = compute.input(TensorName::new("q"), DType::F32, shape(&[rows, depth]));
+    let k = compute.input(TensorName::new("k"), DType::F32, shape(&[keys, depth]));
+    let v = compute.input(TensorName::new("v"), DType::F32, shape(&[keys, width]));
+    let (_, row) = compute.spatial(VarName::new("row"), Dim::new(rows));
+    let (_, element) = compute.spatial(VarName::new("e"), Dim::new(width));
+    let (depth_axis, at) = compute.reduce_axis(VarName::new("d"), Dim::new(depth));
+    let (key_axis, key) = compute.reduce_axis(VarName::new("key"), Dim::new(keys));
+    let product = TensorExpr::Binary(
+        ptxc_loop::BinaryOp::Mul,
+        Box::new(TensorExpr::load(q, vec![row, at])),
+        Box::new(TensorExpr::load(k, vec![key, at])),
+    );
+    let logit =
+        TensorExpr::Reduce { op: ReduceOp::Sum, axes: vec![depth_axis], body: Box::new(product) };
+    let weighted = TensorExpr::SoftmaxSum {
+        axis: key_axis,
+        logit: Box::new(logit),
+        value: Box::new(TensorExpr::load(v, vec![key, element])),
+        visible: None,
+    };
+    compute.output(TensorName::new("y"), weighted);
+    Arc::new(compute.finish().unwrap())
+}
+
+#[test]
+fn a_thread_per_row_passes_over_the_keys_outside_the_product_however_its_axes_are_declared() {
+    let (text, _) = scheduled(attention_depth_first([300, 7, 3, 4]));
+
+    let (key, depth) = (text.find("for %key in 7"), text.find("for %d in 3"));
+    assert!(key.zip(depth).is_some_and(|(key, depth)| key < depth), "{text}");
+}
+
+#[test]
+fn bf16_attention_takes_flash_attention_on_bf16_tensor_cores() {
+    let divided = Attention { rows: 128, keys: 96, depth: 64, width: 64 };
+
+    let (text, _) = scheduled(typed_attention(divided, false, DType::Bf16));
+
+    assert!(text.contains("mma.m16n8k16.bf16.f32("), "{text}");
+    assert!(!text.contains("mma.m16n8k16.f16.f32("), "{text}");
+}
+
 #[test]
 fn half_precision_attention_whose_tiles_divide_it_takes_flash_attention() {
     let target = preset(SmVersion::SM_89).unwrap();
