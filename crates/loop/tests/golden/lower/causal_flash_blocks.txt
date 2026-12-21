@@ -1,0 +1,96 @@
+kernel attention(%q: f16[1024] read, %k: f16[2048] read, %v: f16[1024] read, %y: f16[512] write)
+  grid(1, 1, 1) block(32, 2, 1) smem 5120
+  %row.0 = threadIdx.y
+  %lane = threadIdx.x
+  alloc %queries: f16[256] fragment<16x16> {
+    alloc %keys: f16[128] fragment<16x8> {
+      alloc %scores: f32[512] fragment<16x8> {
+        alloc %probabilities: f16[256] fragment<16x16> {
+          alloc %values: f16[128] fragment<16x8> {
+            alloc %output: f32[256] fragment<16x8> {
+              alloc %max: f32[16] fragment<16x1> {
+                alloc %previous: f32[16] fragment<16x1> {
+                  alloc %shift: f32[16] fragment<16x1> {
+                    alloc %rescale: f32[16] fragment<16x1> {
+                      alloc %total: f32[16] fragment<16x1> {
+                        %max[0] = fill(-inf:f32)
+                        %total[0] = fill(0.0:f32)
+                        for %e.0 in 2 unroll {
+                          %output[%e.0] = fill(0.0:f32)
+                        }
+                        alloc %q_tile: f16[1024] shared {
+                          alloc %k_tile: f16[1024] shared {
+                            alloc %v_tile: f16[512] shared {
+                              for %key.0.0 in 2 {
+                                barrier
+                                for %q_fill in 2 {
+                                  %q_tile[(%row.0 * 32 + %q_fill * 64 + %lane) * 8] <- async %q[%row.0 * 256 + %q_fill * 512 + %lane * 8] run 8
+                                }
+                                for %k_fill in 2 {
+                                  %k_tile[(%row.0 * 32 + %lane + %k_fill * 64) * 8] <- async %k[%row.0 * 256 + %key.0.0 * 1024 + %lane * 8 + %k_fill * 512] run 8
+                                }
+                                %v_tile[(%row.0 * 32 + %lane) * 8] <- async %v[%row.0 * 256 + %key.0.0 * 512 + %lane * 8] run 8
+                                async commit
+                                async wait 0
+                                barrier
+                                if %key.0.0 * 32 < %row.0 * 16 + 24 {
+                                  for %key.0.1 in 2 unroll {
+                                    %scores[%key.0.1 * 2] = fill(0.0:f32)
+                                    %scores[%key.0.1 * 2 + 1] = fill(0.0:f32)
+                                    for %d.0 in 2 unroll {
+                                      %queries[0] = tile %q_tile[%row.0 * 512 + %d.0 * 16] stride 32
+                                      %keys[0] = tile %k_tile[%d.0 * 16 + %key.0.1 * 512] stride 32 transposed
+                                      %scores[%key.0.1 * 2] = mma.m16n8k16.f16.f32(%queries[0], %keys[0], %scores[%key.0.1 * 2])
+                                      %keys[0] = tile %k_tile[%d.0 * 16 + %key.0.1 * 512 + 256] stride 32 transposed
+                                      %scores[%key.0.1 * 2 + 1] = mma.m16n8k16.f16.f32(%queries[0], %keys[0], %scores[%key.0.1 * 2 + 1])
+                                    }
+                                    %scores[%key.0.1 * 2] = update (%row.1, %key) select(lt(index<i64>(%key.0.1 * 16 + %key.0.0 * 32 + %key), index<i64>(%row.1 + %row.0 * 16 + 9)), mul(0.5:f32, element(%scores)), -inf:f32)
+                                    %scores[%key.0.1 * 2 + 1] = update (%row.1, %key) select(lt(index<i64>(%key.0.1 * 16 + %key.0.0 * 32 + %key + 8), index<i64>(%row.1 + %row.0 * 16 + 9)), mul(0.5:f32, element(%scores)), -inf:f32)
+                                  }
+                                  %previous[0] = update (%row, %one) aligned(%max[0])
+                                  for %key.0.1 in 2 unroll {
+                                    %max[0] = reduce_rows<reduce_max>(%scores[%key.0.1 * 2], %max[0])
+                                    %max[0] = reduce_rows<reduce_max>(%scores[%key.0.1 * 2 + 1], %max[0])
+                                  }
+                                  %shift[0] = update (%row, %one) select(isinf<negative>(aligned(%max[0])), 0.0:f32, aligned(%max[0]))
+                                  %rescale[0] = update (%row, %one) fast_exp(sub(aligned(%previous[0]), aligned(%shift[0])))
+                                  for %key.0.1 in 2 unroll {
+                                    %scores[%key.0.1 * 2] = update (%at_row, %at_column) fast_exp(sub(element(%scores), aligned(%shift[0])))
+                                    %scores[%key.0.1 * 2 + 1] = update (%at_row, %at_column) fast_exp(sub(element(%scores), aligned(%shift[0])))
+                                  }
+                                  %total[0] = update (%row, %one) mul(element(%total), aligned(%rescale[0]))
+                                  for %key.0.1 in 2 unroll {
+                                    %total[0] = reduce_rows<sum>(%scores[%key.0.1 * 2], %total[0])
+                                    %total[0] = reduce_rows<sum>(%scores[%key.0.1 * 2 + 1], %total[0])
+                                  }
+                                  for %e.0 in 2 unroll {
+                                    %output[%e.0] = update (%at_row, %at_column) mul(element(%output), aligned(%rescale[0]))
+                                  }
+                                  for %key.0.1 in 2 unroll {
+                                    %probabilities[0] = pack(%scores[%key.0.1 * 2])
+                                    for %e.0 in 2 unroll {
+                                      %values[0] = tile %v_tile[%e.0 * 8 + %key.0.1 * 256] stride 16
+                                      %output[%e.0] = mma.m16n8k16.f16.f32(%probabilities[0], %values[0], %output[%e.0])
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                        for %e.0 in 2 unroll {
+                          each %output[%e.0] as (%row.1, %e.1) {
+                            %y[%row.1 * 16 + %row.0 * 256 + %e.1 + %e.0 * 8] = cast<f16>(div(element(%output), aligned(%total[0])))
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }

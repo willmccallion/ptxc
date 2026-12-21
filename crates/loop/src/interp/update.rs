@@ -56,14 +56,12 @@ impl Block<'_, '_> {
 
     /// The element of `tile` at the row of the element the innermost
     /// `FragmentEach` or `FragmentUpdate` is at, and at its column where
-    /// the tile has more than one.
+    /// the tile has more than one. The verifier made `tile` as many rows
+    /// as that element's, and as many columns or one, so it holds it.
     pub(super) fn aligned(&mut self, tile: FragmentTile, thread: usize) -> Result<Value, RunError> {
         let at = *self.elements.last().ok_or(RunError::Index)?;
         let placed = self.placed(tile, thread)?;
         let column = if placed.shape.columns.get() == 1 { 0 } else { at.column };
-        if at.row >= placed.shape.rows.get() || column >= placed.shape.columns.get() {
-            return Err(RunError::Index);
-        }
         self.load(placed.buffer, placed.position(at.row, column)?, thread)
     }
 }

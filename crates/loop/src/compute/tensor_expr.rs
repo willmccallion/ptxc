@@ -154,3 +154,37 @@ impl TensorExpr {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::TensorExpr;
+    use crate::compute::{BinaryOp, IterVarId, TensorParamId};
+    use crate::expr::ExprId;
+    use ptxc_core::{DType, Idx};
+
+    fn load(tensor: usize, index: &[usize]) -> TensorExpr {
+        let index = index.iter().map(|&part| ExprId::new(part)).collect();
+        TensorExpr::load(TensorParamId::new(tensor), index)
+    }
+
+    #[test]
+    fn indices_are_every_load_s_and_integer_read_s_in_order() {
+        let read = TensorExpr::Index { index: ExprId::new(5), dtype: DType::I64 };
+        let sum = TensorExpr::Binary(BinaryOp::Add, Box::new(load(0, &[1, 2])), Box::new(read));
+
+        assert_eq!(sum.indices(), [1, 2, 5].map(ExprId::new));
+    }
+
+    #[test]
+    fn a_causal_softmax_sum_reads_the_last_key_each_element_sees_first() {
+        let softmax = |visible| TensorExpr::SoftmaxSum {
+            axis: IterVarId::new(0),
+            logit: Box::new(load(0, &[1])),
+            value: Box::new(load(1, &[2])),
+            visible,
+        };
+
+        assert_eq!(softmax(None).indices(), [1, 2].map(ExprId::new));
+        assert_eq!(softmax(Some(ExprId::new(7))).indices(), [7, 1, 2].map(ExprId::new));
+    }
+}

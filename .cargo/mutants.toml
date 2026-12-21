@@ -152,4 +152,7 @@ exclude_re = [
     # a 16x16 tile (8 a lane): adding or multiplying the extra work counts
     # the same per key step, 4 * 6 + 8 = 4 * 8 + 0, for every kernel.
     "cost-model/src/traffic\\.rs:[0-9]+:[0-9]+: replace \\+ with \\* in Counter<'_>::per_element",
+    # FlashAttention's aligned tiles are its per-row statistics, one tile
+    # each at index 0, which no unrolled step's substitution changes.
+    "loop/src/lower/softmax/tensor\\.rs:[0-9]+:[0-9]+: delete field tile from struct FragmentTile expression in Lowerer<'_>::substituted",
 ]

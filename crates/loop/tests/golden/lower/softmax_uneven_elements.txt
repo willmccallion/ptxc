@@ -1,0 +1,58 @@
+kernel attention(%q: f32[4] read, %k: f32[6] read, %v: f32[9] read, %y: f32[6] write)
+  grid(1, 1, 1) block(1, 1, 1) smem 0
+  for %row in 2 {
+    alloc %product: f32[1] local {
+      alloc %logit: f32[1] local {
+        alloc %max: f32[1] local {
+          alloc %total: f32[1] local {
+            alloc %rescale: f32[1] local {
+              alloc %weight: f32[1] local {
+                alloc %shift: f32[1] local {
+                  alloc %weighted: f32[4] local {
+                    %max[0] = -inf:f32
+                    %total[0] = 0.0:f32
+                    for %e.0 in 2 {
+                      for %e.1 in 2 {
+                        %weighted[%e.1 + %e.0 * 2] = 0.0:f32
+                      }
+                    }
+                    for %key in 3 {
+                      %product[0] = 0.0:f32
+                      for %d in 2 {
+                        %product[0] = fma(%q[%row * 2 + %d], %k[%key * 2 + %d], %product[0])
+                      }
+                      %logit[0] = mul(0.5:f32, %product[0])
+                      %shift[0] = select(isinf<negative>(max(%max[0], %logit[0])), 0.0:f32, max(%max[0], %logit[0]))
+                      %rescale[0] = exp(sub(%max[0], %shift[0]))
+                      %weight[0] = exp(sub(%logit[0], %shift[0]))
+                      %total[0] = fma(%total[0], %rescale[0], %weight[0])
+                      %max[0] = max(%max[0], %logit[0])
+                      for %e.0 in 1 {
+                        for %e.1 in 2 {
+                          %weighted[%e.1 + %e.0 * 2] = fma(%weight[0], %v[%key * 3 + %e.1 + %e.0 * 2], mul(%weighted[%e.1 + %e.0 * 2], %rescale[0]))
+                        }
+                      }
+                      let %e.0 = 1 {
+                        for %e.1 in 2 {
+                          if %e.1 + %e.0 * 2 < 3 {
+                            %weighted[%e.1 + %e.0 * 2] = fma(%weight[0], %v[%key * 3 + %e.1 + %e.0 * 2], mul(%weighted[%e.1 + %e.0 * 2], %rescale[0]))
+                          }
+                        }
+                      }
+                    }
+                    for %e.0 in 2 {
+                      for %e.1 in 2 {
+                        if %e.1 + %e.0 * 2 < 3 {
+                          %y[%row * 3 + %e.1 + %e.0 * 2] = div(%weighted[%e.1 + %e.0 * 2], %total[0])
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }

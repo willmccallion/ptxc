@@ -62,3 +62,35 @@ fn combined(op: ReduceOp, values: &[Value], dtype: DType) -> Result<Value, RunEr
     let first = rest.next().ok_or(RunError::Index)?;
     rest.try_fold(first, |combined, value| binary(pairwise, combined, value, dtype))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::combined;
+    use crate::compute::ReduceOp;
+    use crate::interp::value::Value;
+    use ptxc_core::DType;
+
+    #[test]
+    fn a_float_sum_is_rounded_once() {
+        let tiny = Value::Float(2.0_f64.powi(-24));
+        let floats = [Value::Float(1.0), tiny, tiny];
+
+        let sum = combined(ReduceOp::Sum, &floats, DType::F32).unwrap();
+
+        assert_eq!(sum, Value::Float(1.0 + 2.0_f64.powi(-23)));
+    }
+
+    #[test]
+    fn an_integer_sum_is_exact_then_wraps_to_its_type() {
+        let i32s = [Value::Int(i64::from(i32::MAX)), Value::Int(1), Value::Int(2)];
+        let half = Value::Int(1 << 62);
+        let i64s = [half, half, Value::Int(1)];
+
+        let wrapped = |values: &[Value], dtype| combined(ReduceOp::Sum, values, dtype).unwrap();
+
+        assert_eq!(wrapped(&i32s, DType::I32), Value::Int(i64::from(i32::MIN) + 2));
+        assert_eq!(wrapped(&i64s, DType::I64), Value::Int(i64::MIN + 1));
+        let largest = combined(ReduceOp::Max, &i32s, DType::I32).unwrap();
+        assert_eq!(largest, Value::Int(i64::from(i32::MAX)));
+    }
+}

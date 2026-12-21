@@ -11,7 +11,6 @@ use super::validate_softmax::check_softmax_sum;
 use super::validate_softmax_tile::TensorizedSoftmax;
 use super::validate_tensorize::{TensorizedProduct, check_tensorized};
 use super::{Open, Schedule};
-use crate::compute::{ComputeDef, TensorExpr};
 use ptxc_core::Dim;
 use ptxc_target::{Target, ThreadsPerBlock};
 
@@ -38,12 +37,6 @@ pub(crate) enum TensorTile {
     Softmax(TensorizedSoftmax),
 }
 
-/// Whether `compute` reduces by a softmax sum.
-fn is_softmax_sum(compute: &ComputeDef) -> bool {
-    let reduction = compute.outputs().first().and_then(|output| output.expr.reduction());
-    matches!(reduction, Some(TensorExpr::SoftmaxSum { .. }))
-}
-
 /// The lanes of a warp, which a tensorized nest puts on `threadIdx.x`.
 pub(crate) const WARP_LANES: u64 = 32;
 
@@ -68,7 +61,6 @@ impl Schedule<Open> {
         let staged = (&tiles[..], threads);
         let tensor = match check_softmax_sum(&self.compute, &self.loops, staged)? {
             Some(softmax) => Some(TensorTile::Softmax(softmax)),
-            None if is_softmax_sum(&self.compute) => None,
             None => check_tensorized(&self.compute, &self.loops, staged)?.map(TensorTile::Product),
         };
         Ok(Schedule {
