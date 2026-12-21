@@ -12,7 +12,7 @@ use ptxc_loop::{
 use std::sync::Arc;
 
 /// `var[r] = sum over c of (x[r, c] - mean[r])^2 / COLUMNS`.
-fn row_variance() -> Arc<ComputeDef> {
+pub(crate) fn row_variance() -> Arc<ComputeDef> {
     let mut compute = ComputeBuilder::new(ComputeName::new("variance"));
     let x = compute.input(TensorName::new("x"), DType::F32, shape(&[ROWS, COLUMNS]));
     let mean = compute.input(TensorName::new("mean"), DType::F32, shape(&[ROWS]));
@@ -29,7 +29,7 @@ fn row_variance() -> Arc<ComputeDef> {
 }
 
 /// `y[r, c] = (x[r, c] - mean[r]) / var[r]`.
-fn normalized() -> Arc<ComputeDef> {
+pub(crate) fn normalized() -> Arc<ComputeDef> {
     let mut compute = ComputeBuilder::new(ComputeName::new("normalized"));
     let x = compute.input(TensorName::new("x"), DType::F32, shape(&[ROWS, COLUMNS]));
     let mean = compute.input(TensorName::new("mean"), DType::F32, shape(&[ROWS]));

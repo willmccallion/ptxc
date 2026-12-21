@@ -8,7 +8,8 @@
 //! fragment, and the input's loads read the box instead.
 
 use super::cache::tile_size;
-use super::context::{KernelParts, Lowerer};
+use super::context::Lowerer;
+use super::parts::KernelParts;
 use crate::compute::{ComputeDef, TensorParamId, VarName};
 use crate::expr::{ExprId, Interval, VarId};
 use crate::schedule::{CacheId, LocalCache, LoopId, LoopTree, ScheduleError};

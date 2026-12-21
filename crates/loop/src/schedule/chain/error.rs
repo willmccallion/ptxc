@@ -68,6 +68,10 @@ pub enum ChainScheduleError {
         /// Why its schedule does not validate.
         error: ScheduleError,
     },
+    /// A root that reduces: a chain's root stores at each point of its
+    /// nest, which the stages it reads are computed inside.
+    #[error("the chain's root reduces; a root computes each point on its own")]
+    RootReduces,
     /// A stage other than the root computed at none of its loops.
     #[error("stage {0:?} is computed at no loop of the root")]
     NotAttached(ChainStageId),

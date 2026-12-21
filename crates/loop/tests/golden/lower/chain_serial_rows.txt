@@ -1,0 +1,32 @@
+kernel normalized(%x: f32[24] read, %y: f32[24] write)
+  grid(1, 1, 1) block(1, 1, 1) smem 8
+  alloc %mean_region: f32[1] shared {
+    alloc %var_region: f32[1] shared {
+      for %r in 4 {
+        barrier
+        for %mean_r in 1 {
+          alloc %acc: f32[1] local {
+            %acc[0] = 0.0:f32
+            for %mean_c in 6 {
+              %acc[0] = add(%acc[0], %x[%r * 6 + %mean_r * 6 + %mean_c])
+            }
+            %mean_region[%mean_r] = div(%acc[0], 6.0:f32)
+          }
+        }
+        barrier
+        for %var_r in 1 {
+          alloc %acc: f32[1] local {
+            %acc[0] = 0.0:f32
+            for %var_c in 6 {
+              %acc[0] = fma(sub(%x[%r * 6 + %var_r * 6 + %var_c], %mean_region[%var_r]), sub(%x[%r * 6 + %var_r * 6 + %var_c], %mean_region[%var_r]), %acc[0])
+            }
+            %var_region[%var_r] = div(%acc[0], 6.0:f32)
+          }
+        }
+        barrier
+        for %c in 6 {
+          %y[%r * 6 + %c] = div(sub(%x[%r * 6 + %c], %mean_region[0]), %var_region[0])
+        }
+      }
+    }
+  }

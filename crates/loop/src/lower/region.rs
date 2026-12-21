@@ -4,11 +4,12 @@
 //! staged at the loop would hold (`cache.rs`), so it is measured the same
 //! way.
 
-use super::context::{KernelParts, Lowerer};
+use super::context::Lowerer;
+use super::parts::KernelParts;
 use crate::compute::{
     ChainStageId, ComputeChain, ComputeDef, IndexVar, IterKind, TensorName, TensorParamId,
 };
-use crate::expr::{ExprId, Interval, VarId};
+use crate::expr::{ExprArena, ExprId, Interval, VarId};
 use crate::schedule::{AttachError, LoopId, LoopTree, ScheduleError, shared_read};
 use crate::stmt::KernelVar;
 use ptxc_core::Dim;
@@ -16,7 +17,7 @@ use std::collections::HashMap;
 
 /// A box of a stage's output: where it starts and how far it extends along
 /// each of the output's coordinates.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Region {
     pub(crate) origin: Vec<ExprId>,
     pub(crate) extents: Vec<Dim>,
@@ -37,18 +38,19 @@ pub(crate) struct AttachedAt {
     pub(crate) at: LoopId,
 }
 
-/// The extents of each of `attached`'s regions, in order, over the root's
-/// loops `tree`.
-pub(crate) fn region_extents(
+/// Each of `attached`'s regions, in order, over the root's loops `tree`,
+/// and the arena their origins are in: `tree`'s, extended. An origin reads
+/// only the root's loops outside its stage's loop, which every iteration
+/// inside it shares.
+pub(crate) fn infer_regions(
     chain: &ComputeChain,
     tree: &LoopTree,
     attached: &[AttachedAt],
-) -> Result<Vec<Vec<Dim>>, AttachError> {
+) -> Result<(ExprArena, Vec<Region>), AttachError> {
     let root = chain.stages()[chain.root()].compute();
     let mut parts = KernelParts::of(tree);
-    let mut lowerer = Lowerer::new(&mut parts, root, tree);
-    let regions = lowerer.regions(chain, attached)?;
-    Ok(regions.into_iter().map(|region| region.extents).collect())
+    let regions = Lowerer::measuring(&mut parts, root, tree).regions(chain, attached)?;
+    Ok((parts.exprs, regions))
 }
 
 impl Lowerer<'_, '_> {

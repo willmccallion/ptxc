@@ -6,7 +6,8 @@
 //! element's position, so the output's guards and epilogue apply as they
 //! do untensorized.
 
-use super::context::{KernelParts, Lowerer};
+use super::context::Lowerer;
+use super::parts::KernelParts;
 use crate::compute::{ComputeDef, Scalar};
 use crate::expr::{Expr, ExprId, VarId};
 use crate::schedule::{CacheId, LoopId, LoopKind, LoopTree, Operand, TensorizedProduct};

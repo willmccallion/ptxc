@@ -7,7 +7,8 @@
 //! the block's threads between two barriers, and the input's loads read it
 //! instead.
 
-use super::context::{KernelParts, Lowerer};
+use super::context::Lowerer;
+use super::parts::KernelParts;
 use super::reindex::TileSpace;
 use crate::compute::{ComputeDef, IterVarId, Scalar, TensorName, TensorParamId};
 use crate::expr::{Expr, ExprId, LinearSum, VarId};
