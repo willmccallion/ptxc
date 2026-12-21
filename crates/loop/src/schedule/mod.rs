@@ -13,7 +13,7 @@ mod validate_softmax_tile;
 mod validate_tensorize;
 
 pub(crate) use apply::cache::shared_read;
-pub use chain::{AttachError, Attached, ChainSchedule};
+pub use chain::{AttachError, Attached, ChainSchedule, ChainScheduleError};
 pub use error::ScheduleError;
 pub(crate) use loop_tree::CacheId;
 pub use loop_tree::{

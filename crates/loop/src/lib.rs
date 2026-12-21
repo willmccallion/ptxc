@@ -24,9 +24,10 @@ pub use compute::{
 pub use expr::{Expr, ExprArena, ExprId, Interval, Simplifier, VarId, VarRanges};
 pub use interp::{RunError, run};
 pub use schedule::{
-    AttachError, Attached, CacheRead, ChainSchedule, Guard, LocalCache, Loop, LoopAnnotation,
-    LoopId, LoopKind, LoopTree, Open, Primitive, Reindexed, RowPadding, Schedule, ScheduleError,
-    SoftmaxSumError, SplitFactor, StageCount, Tensorized, ThreadAxis, Trace, Validated,
+    AttachError, Attached, CacheRead, ChainSchedule, ChainScheduleError, Guard, LocalCache, Loop,
+    LoopAnnotation, LoopId, LoopKind, LoopTree, Open, Primitive, Reindexed, RowPadding, Schedule,
+    ScheduleError, SoftmaxSumError, SplitFactor, StageCount, Tensorized, ThreadAxis, Trace,
+    Validated,
 };
 pub use stmt::{
     Access, Buffer, BufferId, Condition, Fold, ForKind, FragmentShape, FragmentTile, KernelParam,

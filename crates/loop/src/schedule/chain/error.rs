@@ -1,7 +1,10 @@
-//! Why a stage cannot be computed at a loop of its chain's root.
+//! Why a stage cannot be computed at a loop of its chain's root, and why a
+//! chain's schedule does not run.
 
 use crate::compute::{ChainStageId, TensorName};
-use crate::schedule::LoopId;
+use crate::schedule::{LoopId, ScheduleError, ThreadAxis};
+use ptxc_core::{ByteSize, Dim};
+use ptxc_target::SmemBytes;
 use thiserror::Error;
 
 /// Why `compute_at` refuses a stage.
@@ -52,4 +55,64 @@ pub enum AttachError {
     /// Readers reading different boxes.
     #[error("the stages reading {0} read different regions of it")]
     RegionsDiffer(TensorName),
+}
+
+/// Why a chain's schedule does not run on a target.
+#[derive(Clone, PartialEq, Eq, Debug, Error)]
+pub enum ChainScheduleError {
+    /// A stage's own schedule does not validate.
+    #[error("stage {stage:?}: {error}")]
+    Stage {
+        /// The stage.
+        stage: ChainStageId,
+        /// Why its schedule does not validate.
+        error: ScheduleError,
+    },
+    /// A stage other than the root computed at none of its loops.
+    #[error("stage {0:?} is computed at no loop of the root")]
+    NotAttached(ChainStageId),
+    /// A stage computed inside a loop of the root that threads or a vector
+    /// split, where the block's threads do not all run it together.
+    #[error(
+        "stage {stage:?} is computed inside the root's loop {inside:?}, which is thread-bound or vectorized"
+    )]
+    InsideThreads {
+        /// The stage.
+        stage: ChainStageId,
+        /// The root's thread-bound or vectorized loop at or around it.
+        inside: LoopId,
+    },
+    /// A stage computed inside a block binding a block axis of its own.
+    #[error("stage {stage:?} binds {axis:?}, a block axis, inside the root's block")]
+    BlockBound {
+        /// The stage.
+        stage: ChainStageId,
+        /// The block axis.
+        axis: ThreadAxis,
+    },
+    /// A stage running another count of threads along an axis than the
+    /// root's block has.
+    #[error("stage {stage:?} runs {threads:?} threads on {axis:?}, the root's block {root:?}")]
+    Threads {
+        /// The stage.
+        stage: ChainStageId,
+        /// The axis.
+        axis: ThreadAxis,
+        /// The stage's threads along it.
+        threads: Dim,
+        /// The root's.
+        root: Dim,
+    },
+    /// A stage whose schedule stages inputs, tensorizes or pipelines, which
+    /// a chain's stages do not yet.
+    #[error("stage {0:?} stages inputs, tensorizes or pipelines")]
+    NotPlain(ChainStageId),
+    /// Regions past the shared memory a block has.
+    #[error("the stages' regions take {bytes:?} of shared memory; a block has {limit:?}")]
+    SharedTooLarge {
+        /// The regions' bytes.
+        bytes: ByteSize,
+        /// The block's shared memory.
+        limit: SmemBytes,
+    },
 }

@@ -3,12 +3,14 @@
 //! producer inside a loop of its consumer.
 
 mod error;
+mod validate;
 
-pub use error::AttachError;
+pub use error::{AttachError, ChainScheduleError};
 
 use super::{LoopId, Open, Schedule};
 use crate::compute::{ChainStageId, ComputeChain};
 use crate::lower::{AttachedAt, region_extents};
+use ptxc_core::Dim;
 use std::sync::Arc;
 
 /// A stage computed at loop `at` of the root, and its schedule over the
@@ -17,6 +19,7 @@ use std::sync::Arc;
 pub struct Attached<S> {
     stage: ChainStageId,
     at: LoopId,
+    region: Vec<Dim>,
     schedule: Schedule<S>,
 }
 
@@ -29,6 +32,11 @@ impl<S> Attached<S> {
     /// The root's loop it is computed at.
     pub const fn at(&self) -> LoopId {
         self.at
+    }
+
+    /// The region's extent along each of the stage's output coordinates.
+    pub fn region(&self) -> &[Dim] {
+        &self.region
     }
 
     /// Its schedule over its region.
@@ -77,7 +85,8 @@ impl ChainSchedule<Open> {
         let extents = region_extents(&self.chain, self.root.loops(), &placed)?;
         let region = extents.last().cloned().unwrap_or_default();
         let compute = Arc::clone(self.chain.stages()[stage].compute());
-        self.attached.push(Attached { stage, at, schedule: Schedule::attached(compute, &region) });
+        let schedule = Schedule::attached(compute, &region);
+        self.attached.push(Attached { stage, at, region, schedule });
         let last = self.attached.len() - 1;
         Ok(&mut self.attached[last].schedule)
     }

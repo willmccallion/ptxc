@@ -27,24 +27,24 @@ pub(crate) fn row_mean(rows: u64) -> Arc<ComputeDef> {
     Arc::new(compute.finish().unwrap())
 }
 
-/// `y[r, c] = x[r, c] - mean[r]`.
-pub(crate) fn centered() -> Arc<ComputeDef> {
+/// `y[r, c] = x[r, c] - mean[r]` over `rows` rows.
+pub(crate) fn centered(rows: u64) -> Arc<ComputeDef> {
     let mut compute = ComputeBuilder::new(ComputeName::new("centered"));
-    let x = compute.input(TensorName::new("x"), DType::F32, shape(&[ROWS, COLUMNS]));
-    let mean = compute.input(TensorName::new("mean"), DType::F32, shape(&[ROWS]));
-    let (_, row) = compute.spatial(VarName::new("r"), Dim::new(ROWS));
+    let x = compute.input(TensorName::new("x"), DType::F32, shape(&[rows, COLUMNS]));
+    let mean = compute.input(TensorName::new("mean"), DType::F32, shape(&[rows]));
+    let (_, row) = compute.spatial(VarName::new("r"), Dim::new(rows));
     let (_, column) = compute.spatial(VarName::new("c"), Dim::new(COLUMNS));
     let centred = binary(BinaryOp::Sub, load(x, &[row, column]), load(mean, &[row]));
     compute.output(TensorName::new("y"), centred);
     Arc::new(compute.finish().unwrap())
 }
 
-/// The kernel's one global input, `x`.
-pub(crate) fn params() -> IndexVec<ChainParamId, TensorParam> {
+/// The kernel's one global input, `x`, of `rows` rows.
+pub(crate) fn params(rows: u64) -> IndexVec<ChainParamId, TensorParam> {
     let x = TensorParam {
         name: TensorName::new("x"),
         dtype: DType::F32,
-        shape: shape(&[ROWS, COLUMNS]),
+        shape: shape(&[rows, COLUMNS]),
         layout: Layout::RowMajor,
     };
     std::iter::once(x).collect()
@@ -63,8 +63,8 @@ pub(crate) fn mean() -> ChainInput {
 #[test]
 fn a_row_statistic_and_the_stage_reading_it_make_a_chain() {
     let chain = ComputeChain::new(
-        params(),
-        vec![(row_mean(ROWS), vec![x()]), (centered(), vec![x(), mean()])],
+        params(ROWS),
+        vec![(row_mean(ROWS), vec![x()]), (centered(ROWS), vec![x(), mean()])],
     )
     .unwrap();
 
@@ -77,9 +77,9 @@ fn a_row_statistic_and_the_stage_reading_it_make_a_chain() {
 
 #[test]
 fn an_input_of_another_shape_than_the_tensor_it_reads_is_refused() {
-    let stages = vec![(row_mean(ROWS + 1), vec![x()]), (centered(), vec![x(), mean()])];
+    let stages = vec![(row_mean(ROWS + 1), vec![x()]), (centered(ROWS), vec![x(), mean()])];
 
-    let refused = ComputeChain::new(params(), stages);
+    let refused = ComputeChain::new(params(ROWS), stages);
 
     assert_eq!(refused.unwrap_err(), ChainError::Mismatched { stage: 0, input: 0 });
 }
@@ -88,19 +88,19 @@ fn an_input_of_another_shape_than_the_tensor_it_reads_is_refused() {
 fn a_stage_reads_only_earlier_stages_and_the_chain_s_params() {
     let later = vec![
         (row_mean(ROWS), vec![x()]),
-        (centered(), vec![x(), ChainInput::Stage(ChainStageId::new(1))]),
+        (centered(ROWS), vec![x(), ChainInput::Stage(ChainStageId::new(1))]),
     ];
     let unknown = vec![
         (row_mean(ROWS), vec![ChainInput::Param(ChainParamId::new(1))]),
-        (centered(), vec![x(), mean()]),
+        (centered(ROWS), vec![x(), mean()]),
     ];
 
     assert_eq!(
-        ComputeChain::new(params(), later).unwrap_err(),
+        ComputeChain::new(params(ROWS), later).unwrap_err(),
         ChainError::NotEarlier { stage: 1, read: 1 }
     );
     assert_eq!(
-        ComputeChain::new(params(), unknown).unwrap_err(),
+        ComputeChain::new(params(ROWS), unknown).unwrap_err(),
         ChainError::UnknownParam { stage: 0, param: 1 }
     );
 }
@@ -108,12 +108,12 @@ fn a_stage_reads_only_earlier_stages_and_the_chain_s_params() {
 #[test]
 fn every_stage_but_the_root_is_read_and_every_input_is_given() {
     let unread = vec![(row_mean(ROWS), vec![x()]), (row_mean(ROWS), vec![x()])];
-    let short = vec![(row_mean(ROWS), vec![x()]), (centered(), vec![x()])];
+    let short = vec![(row_mean(ROWS), vec![x()]), (centered(ROWS), vec![x()])];
 
-    assert_eq!(ComputeChain::new(params(), unread).unwrap_err(), ChainError::Unread(0));
+    assert_eq!(ComputeChain::new(params(ROWS), unread).unwrap_err(), ChainError::Unread(0));
     assert_eq!(
-        ComputeChain::new(params(), short).unwrap_err(),
+        ComputeChain::new(params(ROWS), short).unwrap_err(),
         ChainError::Arity { stage: 1, given: 1, expected: 2 }
     );
-    assert_eq!(ComputeChain::new(params(), Vec::new()).unwrap_err(), ChainError::Empty);
+    assert_eq!(ComputeChain::new(params(ROWS), Vec::new()).unwrap_err(), ChainError::Empty);
 }
