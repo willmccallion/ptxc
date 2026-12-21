@@ -1,13 +1,15 @@
 //! A chain's schedule checked against a target: the stages run together on
 //! the root's block, and each stage's own schedule validates.
 
-use crate::chain::{centered, mean, params, row_mean, x};
+use crate::chain::{ROWS, centered, mean, params, row_mean, x};
 use crate::compute_at::{centering, rooted};
+use crate::compute_build::{load, shape};
 use crate::interp::target;
-use ptxc_core::{ByteSize, Dim, Idx};
+use ptxc_core::{ByteSize, DType, Dim, Idx};
 use ptxc_loop::{
-    ChainSchedule, ChainScheduleError, ChainStageId, ComputeChain, LoopId, Open, Primitive,
-    Schedule, ScheduleError, SplitFactor, TensorParamId, ThreadAxis, VarName,
+    ChainSchedule, ChainScheduleError, ChainStageId, ComputeBuilder, ComputeChain, ComputeDef,
+    ComputeName, LoopId, Open, Primitive, ReduceOp, Schedule, ScheduleError, SplitFactor,
+    TensorExpr, TensorName, TensorParamId, ThreadAxis, VarName,
 };
 use std::sync::Arc;
 
@@ -57,6 +59,35 @@ fn a_row_statistic_summed_by_the_row_s_block_validates() {
 
     let [mean] = validated.attached() else { panic!("one stage is attached") };
     assert_eq!((mean.stage(), mean.region()), (mean_stage(), &[Dim::new(1)][..]));
+}
+
+/// `total[s] = sum over r of mean[r]`, over one `s`.
+fn sum_of_means() -> Arc<ComputeDef> {
+    let mut compute = ComputeBuilder::new(ComputeName::new("total"));
+    let mean = compute.input(TensorName::new("mean"), DType::F32, shape(&[ROWS]));
+    let _ = compute.spatial(VarName::new("s"), Dim::new(1));
+    let (axis, row) = compute.reduce_axis(VarName::new("r"), Dim::new(ROWS));
+    let body = Box::new(load(mean, &[row]));
+    compute.output(
+        TensorName::new("total"),
+        TensorExpr::Reduce { op: ReduceOp::Sum, axes: vec![axis], body },
+    );
+    Arc::new(compute.finish().unwrap())
+}
+
+#[test]
+fn a_chain_s_root_stores_each_point_on_its_own() {
+    let reducing = ComputeChain::new(
+        params(ROWS),
+        vec![(row_mean(ROWS), vec![x()]), (sum_of_means(), vec![mean()])],
+    )
+    .unwrap();
+    let (mut chain, everything) = rooted(&Arc::new(reducing), |root| root.loops().nest()[0]);
+    let _mean = chain.compute_at(mean_stage(), everything).unwrap();
+
+    let refused = chain.validate(&target()).unwrap_err();
+
+    assert_eq!(refused, ChainScheduleError::RootReduces);
 }
 
 #[test]

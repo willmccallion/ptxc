@@ -3598,3 +3598,40 @@ the old one.
   plus a 26 us pad, and ResNet-50 from 4.28 to 4.09 ms; the FP8 stem from
   403 to 143 us plus 25 us, and ResNet-50 from 4.22 to 3.99 ms. f32 and
   int8 ResNet-50, whose stems are f32, are unchanged.
+
+## D142. A chain's stages are computed at a loop of its elementwise root
+
+- **Context:** D40 makes each reduction its own stage and left placing
+  stages in one kernel to `compute_at`, which was never built. Layer
+  normalisation runs as three kernels (D44): at batch 8 they take
+  0.84 ms of BERT-base's 7.29 and 2.16 of GPT-2's 37.4, most of it
+  rereading each row from global memory.
+- **Options:** fuse each op family by hand into one kernel template; or
+  TVM's and Halide's `compute_at`, a stage computed at a loop of its
+  consumer over the region one iteration of the loop reads.
+- **Choice:** `compute_at`, on a `ComputeChain` of stages:
+  - A `ChainSchedule` holds the root's schedule, fixed before any stage
+    is placed, and a schedule per attached stage over its region, as
+    TVM's stages are scheduled one by one. Readers are placed before
+    the stages they read, so a region is what its readers read; it is
+    measured as a staged tile is (`cache.rs`).
+  - Validation requires every stage to be placed, outside every
+    thread-bound or vectorized loop of the root, binding no block axis
+    and the root's threads on each axis, as TVM requires. A stage stages
+    no input in shared memory yet.
+  - Lowering renumbers each attached stage's loop tree after the root's
+    (`LoopTree::appended`), so the existing paths lower it unchanged.
+    Its region lives in shared memory, indexed from the region's origin,
+    and runs at the start of the root's innermost serial loop at or
+    outside its loop, followed by a barrier.
+  - The root is elementwise. A reduction wraps its inner loops once each
+    for its init, update and write-back, so a stage placed there would
+    run in each; layer norm's and softmax's roots are elementwise.
+  - A chain's schedule prints as a `root` section and a `stage N at
+    %loop` section per attached stage, each holding ordinary trace lines.
+- **Supersedes:** D40's "M3's `compute_at` places stages in one kernel",
+  which it builds, and D44's deferral of fusing the statistics stages.
+- **Reason:** `compute_at` is the general form the M3 plan named, and it
+  reuses each stage's schedule space, default rules and lowering rather
+  than a template per op family. Fused kernels are compared bit for bit
+  against the stages run apart in the interpreter.

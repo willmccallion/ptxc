@@ -1,5 +1,6 @@
 //! `Schedule<S>`: a loop tree being transformed (`Open`) or checked (`Validated`).
 
+mod append;
 mod apply;
 mod chain;
 mod error;

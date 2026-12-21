@@ -1,0 +1,71 @@
+kernel normalized(%x: f32[24] read, %y: f32[24] write)
+  grid(4, 1, 1) block(3, 1, 1) smem 32
+  %r = blockIdx.x
+  %c.1 = threadIdx.x
+  %mean_c.1 = threadIdx.x
+  %var_c.1 = threadIdx.x
+  alloc %mean_region: f32[1] shared {
+    alloc %var_region: f32[1] shared {
+      alloc %partials: f32[3] shared {
+        for %mean_r in 1 {
+          alloc %partial: f32[1] local {
+            %partial[0] = 0.0:f32
+            for %mean_c.0 in 2 {
+              %partial[0] = add(%partial[0], %x[%r * 6 + %mean_r * 6 + %mean_c.0 * 3 + %mean_c.1])
+            }
+            %partials[%mean_c.1] = %partial[0]
+            barrier
+            if %mean_c.1 < 2 {
+              if %mean_c.1 + 2 < 3 {
+                %partials[%mean_c.1] = add(%partials[%mean_c.1], %partials[%mean_c.1 + 2])
+              }
+            }
+            barrier
+            if %mean_c.1 < 1 {
+              if %mean_c.1 + 1 < 3 {
+                %partials[%mean_c.1] = add(%partials[%mean_c.1], %partials[%mean_c.1 + 1])
+              }
+            }
+            barrier
+            if %mean_c.1 < 1 {
+              %mean_region[%mean_r] = div(%partials[%mean_c.1], 6.0:f32)
+            }
+            barrier
+          }
+        }
+      }
+      barrier
+      alloc %partials: f32[3] shared {
+        for %var_r in 1 {
+          alloc %partial: f32[1] local {
+            %partial[0] = 0.0:f32
+            for %var_c.0 in 2 {
+              %partial[0] = fma(sub(%x[%r * 6 + %var_r * 6 + %var_c.0 * 3 + %var_c.1], %mean_region[%var_r]), sub(%x[%r * 6 + %var_r * 6 + %var_c.0 * 3 + %var_c.1], %mean_region[%var_r]), %partial[0])
+            }
+            %partials[%var_c.1] = %partial[0]
+            barrier
+            if %var_c.1 < 2 {
+              if %var_c.1 + 2 < 3 {
+                %partials[%var_c.1] = add(%partials[%var_c.1], %partials[%var_c.1 + 2])
+              }
+            }
+            barrier
+            if %var_c.1 < 1 {
+              if %var_c.1 + 1 < 3 {
+                %partials[%var_c.1] = add(%partials[%var_c.1], %partials[%var_c.1 + 1])
+              }
+            }
+            barrier
+            if %var_c.1 < 1 {
+              %var_region[%var_r] = div(%partials[%var_c.1], 6.0:f32)
+            }
+            barrier
+          }
+        }
+      }
+      barrier
+      for %c.0 in 2 {
+        %y[%r * 6 + %c.1 + %c.0 * 3] = div(sub(%x[%r * 6 + %c.1 + %c.0 * 3], %mean_region[0]), %var_region[0])
+      }
+    }
+  }

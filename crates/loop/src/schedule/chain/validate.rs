@@ -19,6 +19,7 @@ impl ChainSchedule<Open> {
     /// stage's own schedule validates on `target`.
     pub fn validate(self, target: &Target) -> Result<ChainSchedule<Validated>, ChainScheduleError> {
         self.check_all_attached()?;
+        self.check_root_elementwise()?;
         let root = self.chain.root();
         check_unstaged(root, self.root.loops())?;
         for attached in &self.attached {
@@ -36,7 +37,21 @@ impl ChainSchedule<Open> {
                 Ok(Attached { stage: found.stage, at: found.at, region: found.region, schedule })
             })
             .collect::<Result<_, ChainScheduleError>>()?;
-        Ok(ChainSchedule { chain: self.chain, root: validate(root, self.root)?, attached })
+        let root = validate(root, self.root)?;
+        Ok(ChainSchedule { chain: self.chain, root, attached, exprs: self.exprs })
+    }
+
+    /// Fails unless the root stores each point of its nest on its own.
+    fn check_root_elementwise(&self) -> Result<(), ChainScheduleError> {
+        // NOTE: TVM computes a stage at any loop of a reducing consumer.
+        // Lowering a reduction wraps its inner loops once for each of its
+        // init, update and write-back, so a stage placed there would run in
+        // each; layer norm's and softmax's roots are elementwise.
+        let outputs = self.root.compute().outputs();
+        if outputs.iter().any(|output| output.expr.reduction().is_some()) {
+            return Err(ChainScheduleError::RootReduces);
+        }
+        Ok(())
     }
 
     /// Fails unless every stage but the root is computed at a loop.
@@ -79,7 +94,7 @@ impl ChainSchedule<Open> {
             let compute = self.chain.stages()[attached.stage].compute();
             let element = compute.outputs()[0].dtype.element_size().get();
             let region =
-                attached.region.iter().try_fold(element, |size, dim| size.checked_mul(dim.get()));
+                attached.region().iter().try_fold(element, |size, dim| size.checked_mul(dim.get()));
             bytes = region.and_then(|region| bytes.checked_add(region)).unwrap_or(u64::MAX);
         }
         let limit = target.limits().block.smem;

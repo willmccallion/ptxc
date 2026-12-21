@@ -9,7 +9,8 @@ pub use error::{AttachError, ChainScheduleError};
 
 use super::{LoopId, Open, Schedule};
 use crate::compute::{ChainStageId, ComputeChain};
-use crate::lower::{AttachedAt, region_extents};
+use crate::expr::ExprArena;
+use crate::lower::{AttachedAt, Region, infer_regions};
 use ptxc_core::Dim;
 use std::sync::Arc;
 
@@ -19,7 +20,7 @@ use std::sync::Arc;
 pub struct Attached<S> {
     stage: ChainStageId,
     at: LoopId,
-    region: Vec<Dim>,
+    region: Region,
     schedule: Schedule<S>,
 }
 
@@ -36,6 +37,13 @@ impl<S> Attached<S> {
 
     /// The region's extent along each of the stage's output coordinates.
     pub fn region(&self) -> &[Dim] {
+        &self.region.extents
+    }
+
+    /// The region: its extents, and where it starts along each output
+    /// coordinate, over the root's loops outside `at`, in its chain
+    /// schedule's arena.
+    pub(crate) const fn region_box(&self) -> &Region {
         &self.region
     }
 
@@ -53,6 +61,8 @@ pub struct ChainSchedule<S> {
     chain: Arc<ComputeChain>,
     root: Schedule<S>,
     attached: Vec<Attached<S>>,
+    /// The root's index arena, extended with the regions' origins.
+    exprs: ExprArena,
 }
 
 impl ChainSchedule<Open> {
@@ -64,7 +74,8 @@ impl ChainSchedule<Open> {
         if !std::ptr::eq(Arc::as_ptr(root_compute), root.compute()) {
             return Err(AttachError::NotRootSchedule);
         }
-        Ok(Self { chain, root, attached: Vec::new() })
+        let exprs = root.loops().exprs().clone();
+        Ok(Self { chain, root, attached: Vec::new(), exprs })
     }
 
     /// Computes `stage` at the root's loop `at`, over the region its
@@ -82,10 +93,14 @@ impl ChainSchedule<Open> {
             .map(|found| AttachedAt { stage: found.stage, at: found.at })
             .collect();
         placed.push(AttachedAt { stage, at });
-        let extents = region_extents(&self.chain, self.root.loops(), &placed)?;
-        let region = extents.last().cloned().unwrap_or_default();
+        let (exprs, mut regions) = infer_regions(&self.chain, self.root.loops(), &placed)?;
+        let region = regions.pop().unwrap_or_default();
+        for (found, inferred) in self.attached.iter_mut().zip(regions) {
+            found.region = inferred;
+        }
+        self.exprs = exprs;
         let compute = Arc::clone(self.chain.stages()[stage].compute());
-        let schedule = Schedule::attached(compute, &region);
+        let schedule = Schedule::attached(compute, &region.extents);
         self.attached.push(Attached { stage, at, region, schedule });
         let last = self.attached.len() - 1;
         Ok(&mut self.attached[last].schedule)
@@ -131,5 +146,10 @@ impl<S> ChainSchedule<S> {
     /// placed: readers before the stages they read.
     pub fn attached(&self) -> &[Attached<S>] {
         &self.attached
+    }
+
+    /// The arena the regions' origins are in: the root's, extended.
+    pub(crate) const fn exprs(&self) -> &ExprArena {
+        &self.exprs
     }
 }

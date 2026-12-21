@@ -1,6 +1,7 @@
 //! Lowers a validated schedule to a `LoweredKernel`.
 
 mod cache;
+mod chain;
 mod combine;
 mod context;
 mod cross_thread;
@@ -9,24 +10,27 @@ mod fill;
 mod guards;
 mod local;
 mod padding;
+mod parts;
 mod peel;
 mod pipeline;
 mod reduction;
 mod region;
 mod reindex;
 mod softmax;
+mod source;
 mod tensorize;
 mod warp_reduce;
 
 use crate::compute::TensorExpr;
 use crate::schedule::{LoopAnnotation, LoopKind, LoopTree, Schedule, TensorTile, Validated};
-use crate::stmt::{LaunchShape, LoweredKernel, MemScope};
+use crate::stmt::{LaunchShape, LoweredKernel, MemScope, Stmt};
 pub(crate) use cache::{slots_at, stored_extents, tile_extents};
-use context::{KernelParts, Lowerer};
+use context::Lowerer;
 pub(crate) use local::local_extents;
+use parts::KernelParts;
 use ptxc_core::KernelName;
 use ptxc_target::{BlockCount, SmemBytes, ThreadsPerBlock};
-pub(crate) use region::{AttachedAt, region_extents};
+pub(crate) use region::{AttachedAt, Region, infer_regions};
 pub(crate) use tensorize::{operand_layout, tile_steps_with};
 
 impl Schedule<Validated> {
@@ -36,41 +40,57 @@ impl Schedule<Validated> {
     pub fn lower(&self) -> LoweredKernel {
         let tree = self.loops();
         let mut parts = KernelParts::of(tree);
-        let mut lowerer = Lowerer::new(&mut parts, self.compute(), tree);
-        lowerer.stage(self.tiles(), self.threads());
-        lowerer.stage_locals(self.locals());
-        let reduction =
-            self.compute().outputs().first().and_then(|output| output.expr.reduction()).cloned();
+        let body = Lowerer::new(&mut parts, self.compute(), tree).schedule_body(self);
+        assemble(self.compute().name().as_str(), parts, launch_shape(tree), body)
+    }
+}
+
+impl Lowerer<'_, '_> {
+    /// The nest `schedule`, the stage's, lowers to, its tiles staged. Its
+    /// loops are read from the lowerer's tree, which numbers them in the
+    /// kernel.
+    pub(super) fn schedule_body(&mut self, schedule: &Schedule<Validated>) -> Stmt {
+        let tree = self.tree;
+        self.stage(schedule.tiles(), schedule.threads());
+        self.stage_locals(schedule.locals());
+        let reduction = schedule
+            .compute()
+            .outputs()
+            .first()
+            .and_then(|output| output.expr.reduction())
+            .cloned();
         let shared = tree.nest().iter().copied().find(|&id| {
             let found = &tree.loops()[id];
             found.kind == LoopKind::Reduce && matches!(found.annotation, LoopAnnotation::Bound(_))
         });
-        let body = match (&reduction, shared, self.tensor()) {
-            (None, _, _) => lowerer.elementwise(),
+        match (&reduction, shared, schedule.tensor()) {
+            (None, _, _) => self.elementwise(),
             (
                 Some(TensorExpr::SoftmaxSum { axis, logit, visible, .. }),
                 _,
                 Some(TensorTile::Softmax(tile)),
-            ) => lowerer.tensorized_softmax(tile, (*axis, logit, *visible)),
+            ) => self.tensorized_softmax(tile, (*axis, logit, *visible)),
             (Some(TensorExpr::SoftmaxSum { axis, logit, value, visible }), _, _) => {
-                lowerer.softmax_sum((*axis, *visible), logit, value)
+                self.softmax_sum((*axis, *visible), logit, value)
             }
-            (Some(_), _, Some(TensorTile::Product(product))) => lowerer.tensorized(product),
-            (Some(reduction), None, _) => lowerer.reduction(reduction),
-            (Some(reduction), Some(shared), _) => lowerer.cross_thread(reduction, shared),
-        };
-        let smem = shared_bytes(&parts);
-        let launch = launch_shape(tree);
-        LoweredKernel {
-            name: KernelName::new(self.compute().name().as_str()),
-            params: parts.params,
-            buffers: parts.buffers,
-            vars: parts.vars,
-            launch,
-            smem,
-            body,
-            exprs: parts.exprs,
+            (Some(_), _, Some(TensorTile::Product(product))) => self.tensorized(product),
+            (Some(reduction), None, _) => self.reduction(reduction),
+            (Some(reduction), Some(shared), _) => self.cross_thread(reduction, shared),
         }
+    }
+}
+
+/// The kernel `name` of `parts` running `body` on `launch`.
+fn assemble(name: &str, parts: KernelParts, launch: LaunchShape, body: Stmt) -> LoweredKernel {
+    LoweredKernel {
+        name: KernelName::new(name),
+        smem: shared_bytes(&parts),
+        params: parts.params,
+        buffers: parts.buffers,
+        vars: parts.vars,
+        launch,
+        body,
+        exprs: parts.exprs,
     }
 }
 

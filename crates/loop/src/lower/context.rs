@@ -3,17 +3,17 @@
 
 use super::cache::{Tile, allocate_tiles};
 use super::local::LocalTile;
+use super::parts::KernelParts;
+use super::source::{InputSource, Placement};
 use crate::compute::{
-    ComputeDef, IndexVar, IterKind, IterVarId, TensorExpr, TensorName, TensorParamId, VarName,
+    ComputeDef, IndexVar, IterKind, IterVarId, TensorExpr, TensorParamId, VarName,
 };
-use crate::expr::{Expr, ExprArena, ExprId, Interval, Simplifier, VarId, VarRanges};
+use crate::expr::{Expr, ExprId, Interval, Simplifier, VarId};
 use crate::schedule::{
     CacheId, Guard, LoopAnnotation, LoopId, LoopKind, LoopTree, ThreadAxis, WARP_LANES,
 };
-use crate::stmt::{
-    Access, Buffer, BufferId, Condition, ForKind, KernelParam, KernelVar, MemScope, Stmt, ValueExpr,
-};
-use ptxc_core::{DType, Dim, ElementCount, Idx, IndexVec, Layout, Rank, Shape};
+use crate::stmt::{Access, BufferId, Condition, ForKind, KernelVar, MemScope, Stmt, ValueExpr};
+use ptxc_core::{DType, Dim, Idx, IndexVec, Layout, Rank};
 use std::collections::{BTreeSet, HashMap};
 
 /// Whether gather-index collection descends into a reduction's body.
@@ -23,48 +23,15 @@ enum ReductionBodies {
     Skip,
 }
 
-/// What every stage of a kernel adds to: its expressions, variables,
-/// buffers, parameters and the variables' ranges. Its arena starts as a
-/// copy of the loop tree's, so axis indices and guards keep their ids;
-/// kernel variable `v` is loop `v` for every loop the tree made.
-pub(super) struct KernelParts {
-    pub(super) exprs: ExprArena,
-    pub(super) vars: IndexVec<VarId, KernelVar>,
-    pub(super) buffers: IndexVec<BufferId, Buffer>,
-    pub(super) params: Vec<KernelParam>,
-    pub(super) ranges: VarRanges,
-}
-
-impl KernelParts {
-    /// The parts of a kernel over `tree`'s loops: a variable for each loop,
-    /// a thread index where an axis binds it, and no buffers yet.
-    pub(super) fn of(tree: &LoopTree) -> Self {
-        let mut vars = IndexVec::new();
-        for found in tree.loops() {
-            let var = match found.annotation {
-                LoopAnnotation::Bound(axis) => KernelVar::Thread { name: found.name.clone(), axis },
-                _ => KernelVar::Loop(found.name.clone()),
-            };
-            let _id: VarId = vars.push(var);
-        }
-        Self {
-            exprs: tree.exprs().clone(),
-            vars,
-            buffers: IndexVec::new(),
-            params: Vec::new(),
-            ranges: tree.ranges(),
-        }
-    }
-}
-
 /// One stage's lowering into the kernel `kernel` is building: the stage's
 /// definition and loops, and where its tensors and staged tiles are.
 pub(super) struct Lowerer<'s, 'k> {
     pub(super) kernel: &'k mut KernelParts,
     pub(super) compute: &'s ComputeDef,
     pub(super) tree: &'s LoopTree,
-    inputs: IndexVec<TensorParamId, BufferId>,
+    inputs: IndexVec<TensorParamId, InputSource>,
     pub(super) outputs: Vec<BufferId>,
+    placement: Placement,
     loaded: HashMap<VarId, VarId>,
     /// The tiles of the inputs staged in shared memory, by stage.
     pub(super) tiles: IndexVec<CacheId, Tile>,
@@ -72,13 +39,56 @@ pub(super) struct Lowerer<'s, 'k> {
     pub(super) locals: Vec<LocalTile>,
     /// A tensorized nest's lane, its index on `threadIdx.x`.
     pub(super) lane: Option<VarId>,
+    /// The chain's stages computed at each loop, which each iteration runs
+    /// before its body.
+    pub(super) stages_at: HashMap<LoopId, Vec<Stmt>>,
+}
+
+/// What one stage of a kernel reads and writes: the buffer of each of its
+/// inputs, of each of its outputs, and where its points sit.
+pub(super) struct StageBuffers {
+    pub(super) inputs: IndexVec<TensorParamId, InputSource>,
+    pub(super) outputs: Vec<BufferId>,
+    pub(super) placement: Placement,
+}
+
+impl StageBuffers {
+    /// No buffers yet, for the kernel's own stage.
+    const fn none() -> Self {
+        Self { inputs: IndexVec::new(), outputs: Vec::new(), placement: Placement::Root }
+    }
 }
 
 impl<'s, 'k> Lowerer<'s, 'k> {
+    /// The lowerer of a kernel of one stage, `compute` over `tree`, its
+    /// inputs and outputs the kernel's parameters.
     pub(super) fn new(
         kernel: &'k mut KernelParts,
         compute: &'s ComputeDef,
         tree: &'s LoopTree,
+    ) -> Self {
+        let mut lowerer = Self::wired(kernel, compute, tree, StageBuffers::none());
+        lowerer.add_params();
+        lowerer
+    }
+
+    /// A lowerer of `compute` over `tree` that measures boxes of its
+    /// indices and loads nothing, so it adds no parameters.
+    pub(super) fn measuring(
+        kernel: &'k mut KernelParts,
+        compute: &'s ComputeDef,
+        tree: &'s LoopTree,
+    ) -> Self {
+        Self::wired(kernel, compute, tree, StageBuffers::none())
+    }
+
+    /// The lowerer of one stage of `kernel`, `compute` over `tree`, reading
+    /// and writing `buffers`.
+    pub(super) fn wired(
+        kernel: &'k mut KernelParts,
+        compute: &'s ComputeDef,
+        tree: &'s LoopTree,
+        buffers: StageBuffers,
     ) -> Self {
         let lane = tree.tensorized().map(|_| {
             let name = VarName::new("lane");
@@ -88,45 +98,33 @@ impl<'s, 'k> Lowerer<'s, 'k> {
             }
             lane
         });
-        let mut lowerer = Self {
+        Self {
             kernel,
             compute,
             tree,
-            inputs: IndexVec::new(),
-            outputs: Vec::new(),
+            inputs: buffers.inputs,
+            outputs: buffers.outputs,
+            placement: buffers.placement,
             loaded: HashMap::new(),
             tiles: IndexVec::new(),
             locals: Vec::new(),
             lane,
-        };
-        lowerer.add_params();
-        lowerer
+            stages_at: HashMap::new(),
+        }
     }
 
     fn add_params(&mut self) {
         for param in self.compute.inputs() {
-            let buffer = self.global(param.name.clone(), param.dtype, &param.shape, Access::Read);
-            let _input: TensorParamId = self.inputs.push(buffer);
+            let buffer =
+                self.kernel.global(param.name.clone(), param.dtype, &param.shape, Access::Read);
+            let _input: TensorParamId = self.inputs.push(InputSource::Global(buffer));
         }
         let shape = self.compute.output_shape().clone();
         for output in self.compute.outputs() {
-            let buffer = self.global(output.name.clone(), output.dtype, &shape, Access::Write);
+            let buffer =
+                self.kernel.global(output.name.clone(), output.dtype, &shape, Access::Write);
             self.outputs.push(buffer);
         }
-    }
-
-    fn global(
-        &mut self,
-        name: TensorName,
-        dtype: DType,
-        shape: &Shape,
-        access: Access,
-    ) -> BufferId {
-        let size = shape.element_count();
-        let buffer =
-            self.kernel.buffers.push(Buffer { name, dtype, scope: MemScope::Global, size });
-        self.kernel.params.push(KernelParam { buffer, access });
-        buffer
     }
 
     /// A new shared or local buffer.
@@ -137,13 +135,12 @@ impl<'s, 'k> Lowerer<'s, 'k> {
         scope: MemScope,
         size: u64,
     ) -> BufferId {
-        let name = TensorName::new(name);
-        self.kernel.buffers.push(Buffer { name, dtype, scope, size: ElementCount::new(size) })
+        self.kernel.scratch(name, dtype, scope, size)
     }
 
     /// `tensor`'s global buffer.
     pub(super) fn input_buffer(&self, tensor: TensorParamId) -> BufferId {
-        self.inputs[tensor]
+        self.inputs[tensor].buffer()
     }
 
     /// Adds `var`'s range, for simplifying expressions that read it.
@@ -200,7 +197,7 @@ impl<'s, 'k> Lowerer<'s, 'k> {
         match self.compute.exprs().get(id) {
             Expr::Var(var) => match &self.compute.vars()[var] {
                 IndexVar::Iter(axis) => {
-                    axes.get(axis).copied().unwrap_or_else(|| self.tree.axis_index(*axis))
+                    axes.get(axis).copied().unwrap_or_else(|| self.axis_value(*axis))
                 }
                 IndexVar::Loaded { .. } => {
                     let kernel_var = self.loaded_var(var);
@@ -232,6 +229,19 @@ impl<'s, 'k> Lowerer<'s, 'k> {
                 let (a, b) = pair(self, a, b);
                 self.kernel.exprs.max(a, b)
             }
+        }
+    }
+
+    /// The value of `axis` at the current point: its index over the loops,
+    /// from its region's origin where the stage is computed in one.
+    fn axis_value(&mut self, axis: IterVarId) -> ExprId {
+        let index = self.tree.axis_index(axis);
+        match &self.placement {
+            Placement::Attached { origins, .. } => match origins.get(&axis) {
+                Some(&origin) => self.kernel.exprs.add(origin, index),
+                None => index,
+            },
+            Placement::Root => index,
         }
     }
 
@@ -304,6 +314,10 @@ impl<'s, 'k> Lowerer<'s, 'k> {
     /// The flat position in `tensor` of the compute-level `index`.
     fn input_position(&mut self, tensor: TensorParamId, index: &[ExprId]) -> ExprId {
         let translated: Vec<ExprId> = index.iter().map(|&id| self.translate(id)).collect();
+        if let InputSource::Region { region, .. } = &self.inputs[tensor] {
+            let region = region.clone();
+            return self.region_position(&region, &translated);
+        }
         let param = &self.compute.inputs()[tensor];
         let (dims, layout) = (param.shape.dims().to_vec(), param.layout);
         self.global_position(&translated, &dims, layout)
@@ -318,6 +332,10 @@ impl<'s, 'k> Lowerer<'s, 'k> {
             .filter(|(_, iter)| iter.kind == IterKind::Spatial)
             .map(|(axis, _)| self.tree.axis_index(axis))
             .collect();
+        if let Placement::Attached { region, .. } = &self.placement {
+            let extents = region.extents.clone();
+            return self.linearize(&indices, &extents);
+        }
         let dims = self.compute.output_shape().dims().to_vec();
         let layout = self.compute.outputs()[output].layout;
         self.global_position(&indices, &dims, layout)
@@ -337,7 +355,7 @@ impl<'s, 'k> Lowerer<'s, 'k> {
                     return self.padded_load(*tensor, index, *padding);
                 }
                 let index = self.input_position(*tensor, index);
-                ValueExpr::Load { buffer: self.inputs[*tensor], index }
+                ValueExpr::Load { buffer: self.inputs[*tensor].buffer(), index }
             }
             TensorExpr::Const(scalar) => ValueExpr::Const(*scalar),
             TensorExpr::Index { index, dtype } => {
@@ -368,6 +386,12 @@ impl<'s, 'k> Lowerer<'s, 'k> {
             let found = &self.tree.loops()[id];
             let (var, extent) = (VarId::new(id.index()), found.extent);
             let kind = for_kind(found.annotation);
+            let body = match self.stages_at.remove(&id) {
+                // The barrier first keeps the last iteration's readers of
+                // the stages' regions ahead of this one's writers.
+                Some(stages) => Stmt::Seq(vec![Stmt::Barrier, after_stages(stages, body)]),
+                None => body,
+            };
             let locals = self.locals_read_in(id, &body);
             let body = self.copy_locals_before(&locals, body);
             let tiles = self.tiles_read_in(id, &body);
@@ -425,7 +449,7 @@ impl<'s, 'k> Lowerer<'s, 'k> {
             let position = self.input_position(tensor, &index);
             Stmt::LoadIndex {
                 var: kernel_var,
-                buffer: self.inputs[tensor],
+                buffer: self.inputs[tensor].buffer(),
                 index: position,
                 body: Box::new(body),
             }
@@ -494,7 +518,7 @@ impl<'s, 'k> Lowerer<'s, 'k> {
 
     /// Whether `stmt` reads any of the kernel's inputs.
     pub(super) fn reads_input(&self, stmt: &Stmt) -> bool {
-        self.inputs.iter().any(|&buffer| stmt.reads(buffer))
+        self.inputs.iter().any(|source| stmt.reads(source.buffer()))
     }
 
     /// Whether a guard reads a reduction loop.
@@ -505,6 +529,17 @@ impl<'s, 'k> Lowerer<'s, 'k> {
             .iter()
             .any(|var| self.tree.loops()[LoopId::new(var.index())].kind == LoopKind::Reduce)
     }
+}
+
+/// `body` after `stages`, each followed by a barrier, so what it stores
+/// is visible to every thread of the block before the next reads it.
+pub(super) fn after_stages(stages: Vec<Stmt>, body: Stmt) -> Stmt {
+    let mut steps = Vec::new();
+    for stage in stages {
+        steps.extend([stage, Stmt::Barrier]);
+    }
+    steps.push(body);
+    Stmt::Seq(steps)
 }
 
 /// How a loop with `annotation` runs once lowered.

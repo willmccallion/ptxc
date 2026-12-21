@@ -5,6 +5,7 @@
 mod cache;
 mod cache_errors;
 mod chain;
+mod chain_lower;
 mod chain_trace_text;
 mod chain_validate;
 mod compute_at;
