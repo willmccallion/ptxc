@@ -132,12 +132,13 @@ fn the_fast_exponential_is_within_its_bound_of_e_to_the_x() {
 
     let TensorData::F32(actual) = outputs[0].data() else { panic!("{outputs:?}") };
     for (&x, &actual) in values.iter().zip(actual) {
-        let exact = f64::from(f64_to_f32(f64::from(x).exp()));
+        let rounded = f64_to_f32(f64::from(x).exp());
+        let exact = f64::from(rounded);
         let error = (f64::from(actual) - exact).abs();
         let within = if exact.is_nan() {
             actual.is_nan()
-        } else if exact == 0.0 || exact.is_infinite() {
-            f64::from(actual) == exact
+        } else if rounded == 0.0 || rounded.is_infinite() {
+            actual.to_bits() == rounded.to_bits()
         } else {
             error <= exact * 2f64.powi(-17)
         };
