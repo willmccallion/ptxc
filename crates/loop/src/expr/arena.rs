@@ -86,19 +86,19 @@ impl ExprArena {
     }
 
     /// `id`, an expression of `from`, built in this arena with each variable
-    /// it reads replaced by `var`'s expression for it; or the first variable
-    /// `var` has none for.
-    pub(crate) fn import(
+    /// it reads replaced by `var`'s expression for it; or the error `var`
+    /// gives for the first it has none for.
+    pub(crate) fn import<E>(
         &mut self,
         from: &Self,
         id: ExprId,
-        var: &impl Fn(VarId) -> Option<ExprId>,
-    ) -> Result<ExprId, VarId> {
-        let pair = |this: &mut Self, a, b| -> Result<_, VarId> {
+        var: &impl Fn(VarId) -> Result<ExprId, E>,
+    ) -> Result<ExprId, E> {
+        let pair = |this: &mut Self, a, b| -> Result<_, E> {
             Ok((this.import(from, a, var)?, this.import(from, b, var)?))
         };
         Ok(match from.get(id) {
-            Expr::Var(read) => var(read).ok_or(read)?,
+            Expr::Var(read) => var(read)?,
             Expr::Const(value) => self.constant(value),
             Expr::Add(a, b) => {
                 let (a, b) = pair(self, a, b)?;
@@ -198,7 +198,7 @@ mod tests {
         let parts = [parts[0], parts[1], parts[2], from.min(x, y), from.max(x, y)];
         let mut to = ExprArena::new();
         let (a, b) = (to.var(VarId::new(7)), to.var(VarId::new(8)));
-        let renamed = |var: VarId| [a, b].get(var.index()).copied();
+        let renamed = |var: VarId| [a, b].get(var.index()).copied().ok_or(var);
 
         let imported = parts.map(|part| to.import(&from, part, &renamed).unwrap());
 
@@ -214,7 +214,7 @@ mod tests {
         let (x, y) = (from.var(VarId::new(0)), from.var(VarId::new(1)));
         let sum = from.add(x, y);
         let mut to = ExprArena::new();
-        let only_x = |var: VarId| (var == VarId::new(0)).then_some(ExprId::new(0));
+        let only_x = |var: VarId| (var == VarId::new(0)).then_some(ExprId::new(0)).ok_or(var);
 
         assert_eq!(to.import(&from, sum, &only_x), Err(VarId::new(1)));
     }
