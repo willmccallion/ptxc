@@ -17,7 +17,7 @@ use ptxc_core::{DType, Idx};
 const THREAD_AXES: [ThreadAxis; 3] =
     [ThreadAxis::ThreadX, ThreadAxis::ThreadY, ThreadAxis::ThreadZ];
 
-impl Lowerer<'_> {
+impl Lowerer<'_, '_> {
     /// The loops computing the one output when reduction loop `shared` is
     /// bound to a thread axis (schedule validation leaves no serial spatial
     /// loop inside the serial reduction loops).
@@ -31,7 +31,7 @@ impl Lowerer<'_> {
         let partial = self.partial_accumulator(reduction, flag);
         let tree = self.shared_partials(reduction, flag);
         let thread = self.thread_index();
-        let lane = self.exprs.var(VarId::new(shared.index()));
+        let lane = self.kernel.exprs.var(VarId::new(shared.index()));
         let lanes = bound_extent(self.tree.loops()[shared].extent.get());
         let stride = self.axis_stride(shared);
 
@@ -124,10 +124,10 @@ impl Lowerer<'_> {
         let mut stride = 1_i64;
         for axis in THREAD_AXES {
             let Some(id) = self.bound_loop(axis) else { continue };
-            let var = self.exprs.var(VarId::new(id.index()));
+            let var = self.kernel.exprs.var(VarId::new(id.index()));
             let scale = self.constant(stride);
-            let term = self.exprs.mul(var, scale);
-            flat = self.exprs.add(flat, term);
+            let term = self.kernel.exprs.mul(var, scale);
+            flat = self.kernel.exprs.add(flat, term);
             stride *= i64::from(bound_extent(self.tree.loops()[id].extent.get()));
         }
         self.simplify(flat)
@@ -158,7 +158,7 @@ impl Lowerer<'_> {
         let stores = match reduction {
             TensorExpr::Reduce { op, body, .. } => {
                 let value = self.value(body, &unused);
-                let dtype = value.dtype(&self.buffers);
+                let dtype = value.dtype(&self.kernel.buffers);
                 let current = ValueExpr::Load { buffer: partial.value, index: partial.index };
                 vec![Stmt::Store {
                     buffer: partial.value,
@@ -168,7 +168,7 @@ impl Lowerer<'_> {
             }
             TensorExpr::ArgReduce { kind, tie, axis, body } => {
                 let value = self.value(body, &unused);
-                let dtype = value.dtype(&self.buffers);
+                let dtype = value.dtype(&self.kernel.buffers);
                 let position =
                     ValueExpr::Index { index: self.tree.axis_index(*axis), dtype: DType::I64 };
                 self.arg_update(
@@ -206,7 +206,7 @@ impl Lowerer<'_> {
     /// exists fold the partner's partial into their own.
     fn tree_step(&mut self, reduction: &TensorExpr, tree: &Accumulator, step: TreeStep) -> Stmt {
         let offset = self.constant(i64::from(step.half) * step.stride);
-        let partner = self.exprs.add(step.thread, offset);
+        let partner = self.kernel.exprs.add(step.thread, offset);
         let partner = self.simplify(partner);
         let combine_step = match reduction {
             TensorExpr::Reduce { op, .. } => {
@@ -232,7 +232,7 @@ impl Lowerer<'_> {
         };
         let half = self.constant(i64::from(step.half));
         let lanes = self.constant(i64::from(step.lanes));
-        let reach = self.exprs.add(step.lane, half);
+        let reach = self.kernel.exprs.add(step.lane, half);
         let inner = Stmt::If {
             condition: Condition { index: reach, bound: lanes },
             then: Box::new(combine_step),

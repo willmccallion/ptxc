@@ -10,7 +10,7 @@ use crate::schedule::{LoopAnnotation, LoopId};
 use crate::stmt::{ForKind, Stmt};
 use ptxc_core::{Dim, Idx};
 
-impl Lowerer<'_> {
+impl Lowerer<'_, '_> {
     /// Whether loop `id` can run its last iteration apart: a pipeline
     /// there, whose prologue fills the iterations below `stages - 1`, fills
     /// none of the last's tiles before its loop.

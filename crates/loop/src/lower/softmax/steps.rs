@@ -25,7 +25,7 @@ const fn zero() -> ValueExpr {
     ValueExpr::Const(Scalar::zero(DType::F32))
 }
 
-impl Lowerer<'_> {
+impl Lowerer<'_, '_> {
     /// Each row's maximum at the lowest f32, as a maximum starts, and its
     /// sum and each element's weighted sum at 0.
     pub(super) fn initialise_sums(

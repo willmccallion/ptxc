@@ -21,30 +21,22 @@ enum ReductionBodies {
     Skip,
 }
 
-/// The kernel under construction. Its arena starts as a copy of the loop
-/// tree's, so axis indices and guards keep their ids; kernel variable `v`
-/// is loop `v` for every loop the tree made.
-pub(super) struct Lowerer<'s> {
-    pub(super) compute: &'s ComputeDef,
-    pub(super) tree: &'s LoopTree,
+/// What every stage of a kernel adds to: its expressions, variables,
+/// buffers, parameters and the variables' ranges. Its arena starts as a
+/// copy of the loop tree's, so axis indices and guards keep their ids;
+/// kernel variable `v` is loop `v` for every loop the tree made.
+pub(super) struct KernelParts {
     pub(super) exprs: ExprArena,
     pub(super) vars: IndexVec<VarId, KernelVar>,
     pub(super) buffers: IndexVec<BufferId, Buffer>,
     pub(super) params: Vec<KernelParam>,
-    inputs: IndexVec<TensorParamId, BufferId>,
-    pub(super) outputs: Vec<BufferId>,
-    loaded: HashMap<VarId, VarId>,
-    ranges: VarRanges,
-    /// The tiles of the inputs staged in shared memory, by stage.
-    pub(super) tiles: IndexVec<CacheId, Tile>,
-    /// The inputs held in registers.
-    pub(super) locals: Vec<LocalTile>,
-    /// A tensorized nest's lane, its index on `threadIdx.x`.
-    pub(super) lane: Option<VarId>,
+    pub(super) ranges: VarRanges,
 }
 
-impl<'s> Lowerer<'s> {
-    pub(super) fn new(compute: &'s ComputeDef, tree: &'s LoopTree) -> Self {
+impl KernelParts {
+    /// The parts of a kernel over `tree`'s loops: a variable for each loop,
+    /// a thread index where an axis binds it, and no buffers yet.
+    pub(super) fn of(tree: &LoopTree) -> Self {
         let mut vars = IndexVec::new();
         for found in tree.loops() {
             let var = match found.annotation {
@@ -53,26 +45,54 @@ impl<'s> Lowerer<'s> {
             };
             let _id: VarId = vars.push(var);
         }
-        let mut ranges = tree.ranges();
-        let lane = tree.tensorized().map(|_| {
-            let name = VarName::new("lane");
-            let lane = vars.push(KernelVar::Thread { name, axis: ThreadAxis::ThreadX });
-            if let Some(range) = Interval::of_loop(Dim::new(WARP_LANES)) {
-                ranges.insert(lane, range);
-            }
-            lane
-        });
-        let mut lowerer = Self {
-            compute,
-            tree,
+        Self {
             exprs: tree.exprs().clone(),
             vars,
             buffers: IndexVec::new(),
             params: Vec::new(),
+            ranges: tree.ranges(),
+        }
+    }
+}
+
+/// One stage's lowering into the kernel `kernel` is building: the stage's
+/// definition and loops, and where its tensors and staged tiles are.
+pub(super) struct Lowerer<'s, 'k> {
+    pub(super) kernel: &'k mut KernelParts,
+    pub(super) compute: &'s ComputeDef,
+    pub(super) tree: &'s LoopTree,
+    inputs: IndexVec<TensorParamId, BufferId>,
+    pub(super) outputs: Vec<BufferId>,
+    loaded: HashMap<VarId, VarId>,
+    /// The tiles of the inputs staged in shared memory, by stage.
+    pub(super) tiles: IndexVec<CacheId, Tile>,
+    /// The inputs held in registers.
+    pub(super) locals: Vec<LocalTile>,
+    /// A tensorized nest's lane, its index on `threadIdx.x`.
+    pub(super) lane: Option<VarId>,
+}
+
+impl<'s, 'k> Lowerer<'s, 'k> {
+    pub(super) fn new(
+        kernel: &'k mut KernelParts,
+        compute: &'s ComputeDef,
+        tree: &'s LoopTree,
+    ) -> Self {
+        let lane = tree.tensorized().map(|_| {
+            let name = VarName::new("lane");
+            let lane = kernel.vars.push(KernelVar::Thread { name, axis: ThreadAxis::ThreadX });
+            if let Some(range) = Interval::of_loop(Dim::new(WARP_LANES)) {
+                kernel.ranges.insert(lane, range);
+            }
+            lane
+        });
+        let mut lowerer = Self {
+            kernel,
+            compute,
+            tree,
             inputs: IndexVec::new(),
             outputs: Vec::new(),
             loaded: HashMap::new(),
-            ranges,
             tiles: IndexVec::new(),
             locals: Vec::new(),
             lane,
@@ -101,8 +121,9 @@ impl<'s> Lowerer<'s> {
         access: Access,
     ) -> BufferId {
         let size = shape.element_count();
-        let buffer = self.buffers.push(Buffer { name, dtype, scope: MemScope::Global, size });
-        self.params.push(KernelParam { buffer, access });
+        let buffer =
+            self.kernel.buffers.push(Buffer { name, dtype, scope: MemScope::Global, size });
+        self.kernel.params.push(KernelParam { buffer, access });
         buffer
     }
 
@@ -115,7 +136,7 @@ impl<'s> Lowerer<'s> {
         size: u64,
     ) -> BufferId {
         let name = crate::compute::TensorName::new(name);
-        self.buffers.push(Buffer { name, dtype, scope, size: ElementCount::new(size) })
+        self.kernel.buffers.push(Buffer { name, dtype, scope, size: ElementCount::new(size) })
     }
 
     /// `tensor`'s global buffer.
@@ -125,7 +146,7 @@ impl<'s> Lowerer<'s> {
 
     /// Adds `var`'s range, for simplifying expressions that read it.
     pub(super) fn insert_range(&mut self, var: VarId, range: Interval) {
-        self.ranges.insert(var, range);
+        self.kernel.ranges.insert(var, range);
     }
 
     /// What `build` makes with `var`, a variable with a range, in `range`
@@ -137,26 +158,26 @@ impl<'s> Lowerer<'s> {
         range: Interval,
         build: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        let Some(outer) = self.ranges.get(var) else { return build(self) };
-        self.ranges.insert(var, range);
+        let Some(outer) = self.kernel.ranges.get(var) else { return build(self) };
+        self.kernel.ranges.insert(var, range);
         let built = build(self);
-        self.ranges.insert(var, outer);
+        self.kernel.ranges.insert(var, outer);
         built
     }
 
     /// Bounds of `id`'s value over the variables' ranges, if they have them.
     pub(super) fn bounds(&self, id: ExprId) -> Option<Interval> {
-        self.exprs.bounds(id, &self.ranges)
+        self.kernel.exprs.bounds(id, &self.kernel.ranges)
     }
 
     /// `expr`, a constant, in the kernel arena.
     pub(super) fn constant(&mut self, value: i64) -> ExprId {
-        self.exprs.constant(value)
+        self.kernel.exprs.constant(value)
     }
 
     /// `id` simplified over the loops' ranges.
     pub(super) fn simplify(&mut self, id: ExprId) -> ExprId {
-        Simplifier::new(&self.ranges).simplify(&mut self.exprs, id)
+        Simplifier::new(&self.kernel.ranges).simplify(&mut self.kernel.exprs, id)
     }
 
     /// The kernel expression for compute index expression `id`: axes become
@@ -181,33 +202,33 @@ impl<'s> Lowerer<'s> {
                 }
                 IndexVar::Loaded { .. } => {
                     let kernel_var = self.loaded_var(var);
-                    self.exprs.var(kernel_var)
+                    self.kernel.exprs.var(kernel_var)
                 }
             },
-            Expr::Const(value) => self.exprs.constant(value),
+            Expr::Const(value) => self.kernel.exprs.constant(value),
             Expr::Add(a, b) => {
                 let (a, b) = pair(self, a, b);
-                self.exprs.add(a, b)
+                self.kernel.exprs.add(a, b)
             }
             Expr::Mul(a, b) => {
                 let (a, b) = pair(self, a, b);
-                self.exprs.mul(a, b)
+                self.kernel.exprs.mul(a, b)
             }
             Expr::FloorDiv(a, b) => {
                 let (a, b) = pair(self, a, b);
-                self.exprs.floor_div(a, b)
+                self.kernel.exprs.floor_div(a, b)
             }
             Expr::FloorMod(a, b) => {
                 let (a, b) = pair(self, a, b);
-                self.exprs.floor_mod(a, b)
+                self.kernel.exprs.floor_mod(a, b)
             }
             Expr::Min(a, b) => {
                 let (a, b) = pair(self, a, b);
-                self.exprs.min(a, b)
+                self.kernel.exprs.min(a, b)
             }
             Expr::Max(a, b) => {
                 let (a, b) = pair(self, a, b);
-                self.exprs.max(a, b)
+                self.kernel.exprs.max(a, b)
             }
         }
     }
@@ -217,7 +238,8 @@ impl<'s> Lowerer<'s> {
         if let Some(&kernel_var) = self.loaded.get(&var) {
             return kernel_var;
         }
-        let kernel_var = self.vars.push(KernelVar::Loaded(self.compute.var_name(var).clone()));
+        let kernel_var =
+            self.kernel.vars.push(KernelVar::Loaded(self.compute.var_name(var).clone()));
         let _new: Option<VarId> = self.loaded.insert(var, kernel_var);
         kernel_var
     }
@@ -225,7 +247,7 @@ impl<'s> Lowerer<'s> {
     /// `dim` as an index constant. It fits: `ComputeBuilder::finish`
     /// rejects extents and tensor sizes past `i64::MAX`.
     pub(super) fn extent(&mut self, dim: Dim) -> ExprId {
-        self.exprs.constant(i64::try_from(dim.get()).unwrap_or(i64::MAX))
+        self.kernel.exprs.constant(i64::try_from(dim.get()).unwrap_or(i64::MAX))
     }
 
     /// The row-major flat position of `indices` in `dims`, simplified.
@@ -233,8 +255,8 @@ impl<'s> Lowerer<'s> {
         let mut flat = self.constant(0);
         for (&index, &dim) in indices.iter().zip(dims) {
             let extent = self.extent(dim);
-            let scaled = self.exprs.mul(flat, extent);
-            flat = self.exprs.add(scaled, index);
+            let scaled = self.kernel.exprs.mul(flat, extent);
+            flat = self.kernel.exprs.add(scaled, index);
         }
         self.simplify(flat)
     }
@@ -256,8 +278,8 @@ impl<'s> Lowerer<'s> {
         let mut coordinates = Vec::new();
         for (&dim, inside) in dims.iter().zip(inner) {
             let (divisor, modulus) = (self.extent(Dim::new(inside)), self.extent(dim));
-            let quotient = self.exprs.floor_div(flat, divisor);
-            coordinates.push(self.exprs.floor_mod(quotient, modulus));
+            let quotient = self.kernel.exprs.floor_div(flat, divisor);
+            coordinates.push(self.kernel.exprs.floor_mod(quotient, modulus));
         }
         coordinates
     }

@@ -52,7 +52,7 @@ const fn zero() -> Scalar {
     Scalar::zero(DType::F32)
 }
 
-impl Lowerer<'_> {
+impl Lowerer<'_, '_> {
     /// One-column f32 fragments of the tile's rows.
     pub(super) fn warp_rows(&mut self, tile: &TensorizedSoftmax) -> RowState {
         let rows = tile.tile.instruction.shape.m;
@@ -60,7 +60,8 @@ impl Lowerer<'_> {
             let buffer = this.fragment_buffer((name, DType::F32), [rows, Dim::new(1)], 1);
             FragmentTile { buffer, tile: this.constant(0) }
         };
-        let place = ["row", "one"].map(|name| self.vars.push(KernelVar::Loop(VarName::new(name))));
+        let place =
+            ["row", "one"].map(|name| self.kernel.vars.push(KernelVar::Loop(VarName::new(name))));
         RowState {
             max: fragment(self, "max"),
             previous: fragment(self, "previous"),
@@ -147,7 +148,8 @@ impl Lowerer<'_> {
     /// Fresh variables for an element's row and column, which an update
     /// binds and its value need not read.
     fn element_place(&mut self) -> [VarId; 2] {
-        ["at_row", "at_column"].map(|name| self.vars.push(KernelVar::Loop(VarName::new(name))))
+        ["at_row", "at_column"]
+            .map(|name| self.kernel.vars.push(KernelVar::Loop(VarName::new(name))))
     }
 
     /// The output stored from each output tile over its row's sum.

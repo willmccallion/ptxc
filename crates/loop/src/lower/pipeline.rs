@@ -14,7 +14,7 @@ use crate::schedule::StageCount;
 use crate::stmt::{ForKind, Stmt};
 use ptxc_core::Dim;
 
-impl Lowerer<'_> {
+impl Lowerer<'_, '_> {
     /// The loop over `var` to `extent`, running `body`, with `tiles`
     /// filled `stages - 1` iterations ahead.
     pub(super) fn pipelined(
@@ -105,9 +105,9 @@ impl Lowerer<'_> {
         if u64::from(ahead) >= extent.get() {
             return Stmt::Seq(Vec::new());
         }
-        let current = self.exprs.var(var);
+        let current = self.kernel.exprs.var(var);
         let offset = self.extent(Dim::new(u64::from(ahead)));
-        let next = self.exprs.add(current, offset);
+        let next = self.kernel.exprs.add(current, offset);
         // The copies run only where `next < extent`, so `var` is below
         // `extent - ahead` there: their bounds need checking only past it.
         let fills = match Interval::of_loop(Dim::new(extent.get() - u64::from(ahead))) {
@@ -128,7 +128,7 @@ impl Lowerer<'_> {
                 .origin
                 .iter()
                 .map(|&axis| {
-                    let substituted = self.exprs.substitute(axis, var, at);
+                    let substituted = self.kernel.exprs.substitute(axis, var, at);
                     self.simplify(substituted)
                 })
                 .collect();

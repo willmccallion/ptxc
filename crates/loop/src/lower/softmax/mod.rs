@@ -73,7 +73,7 @@ struct Weighted {
     index: ExprId,
 }
 
-impl Lowerer<'_> {
+impl Lowerer<'_, '_> {
     /// The loops computing the one output, whose expression holds the
     /// softmax sum over `axis` of `value` by `logit`, up to `visible`.
     pub(super) fn softmax_sum(
@@ -139,7 +139,7 @@ impl Lowerer<'_> {
         let index = self.tree.axis_index(axis);
         let limit = self.translate(visible);
         let one = self.constant(1);
-        let bound = self.exprs.add(limit, one);
+        let bound = self.kernel.exprs.add(limit, one);
         Condition { index, bound: self.simplify(bound) }
     }
 
@@ -159,7 +159,7 @@ impl Lowerer<'_> {
             let translated = self.translate(index);
             let simplified = self.simplify(translated);
             read.extend(
-                self.exprs.vars(simplified).into_iter().map(|var| LoopId::new(var.index())),
+                self.kernel.exprs.vars(simplified).into_iter().map(|var| LoopId::new(var.index())),
             );
         }
         read.retain(|id| !keys.contains(id));
@@ -198,7 +198,7 @@ impl Lowerer<'_> {
         let extents: Vec<Dim> = loops.iter().map(|&id| self.tree.loops()[id].extent).collect();
         let size = extents.iter().map(|dim| dim.get()).product::<u64>().max(1);
         let vars: Vec<ExprId> =
-            loops.iter().map(|&id| self.exprs.var(VarId::new(id.index()))).collect();
+            loops.iter().map(|&id| self.kernel.exprs.var(VarId::new(id.index()))).collect();
         (size, self.linearize(&vars, &extents))
     }
 

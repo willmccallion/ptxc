@@ -8,7 +8,7 @@
 //! fragment, and the input's loads read the box instead.
 
 use super::cache::tile_size;
-use super::context::Lowerer;
+use super::context::{KernelParts, Lowerer};
 use crate::compute::{ComputeDef, TensorParamId, VarName};
 use crate::expr::{ExprId, Interval, VarId};
 use crate::schedule::{CacheId, LocalCache, LoopId, LoopTree, ScheduleError};
@@ -38,11 +38,12 @@ pub(crate) fn local_extents(
     compute: &ComputeDef,
     tree: &LoopTree,
 ) -> Result<Vec<Vec<Dim>>, ScheduleError> {
-    let mut lowerer = Lowerer::new(compute, tree);
+    let mut parts = KernelParts::of(tree);
+    let mut lowerer = Lowerer::new(&mut parts, compute, tree);
     tree.local_caches().iter().map(|&local| lowerer.local_extents(local)).collect()
 }
 
-impl Lowerer<'_> {
+impl Lowerer<'_, '_> {
     /// The extents of `local`'s box: each coordinate of its input's shared
     /// tile over the loops inside `local.at` that no axis binds.
     fn local_extents(&mut self, local: LocalCache) -> Result<Vec<Dim>, ScheduleError> {
@@ -155,8 +156,8 @@ impl Lowerer<'_> {
         let first = self.copy_loop(local, runs, ForKind::Unrolled, loops);
         let element = self.copy_loop(local, Dim::new(run), ForKind::Vectorized, loops);
         let length = self.extent(Dim::new(run));
-        let scaled = self.exprs.mul(first, length);
-        self.exprs.add(scaled, element)
+        let scaled = self.kernel.exprs.mul(first, length);
+        self.kernel.exprs.add(scaled, element)
     }
 
     /// A new copy loop over `extent` of `kind`, added to `loops`, and its
@@ -174,12 +175,12 @@ impl Lowerer<'_> {
         }
         let input = &self.compute.inputs()[local.tensor].name;
         let name = VarName::new(format!("{input}_local_{}", loops.len()));
-        let var = self.vars.push(KernelVar::Loop(name));
+        let var = self.kernel.vars.push(KernelVar::Loop(name));
         if let Some(range) = Interval::of_loop(extent) {
             self.insert_range(var, range);
         }
         loops.push((var, extent, kind));
-        self.exprs.var(var)
+        self.kernel.exprs.var(var)
     }
 
     /// `local`'s element at `offsets` from its origin stored from its
@@ -199,7 +200,7 @@ impl Lowerer<'_> {
             .iter()
             .zip(offsets)
             .map(|(&origin, &offset)| {
-                let coordinate = self.exprs.add(origin, offset);
+                let coordinate = self.kernel.exprs.add(origin, offset);
                 self.simplify(coordinate)
             })
             .collect();
@@ -222,7 +223,7 @@ impl Lowerer<'_> {
         let fits = |this: &Self, run: u64| {
             extent.get().is_multiple_of(run)
                 && row.get().is_multiple_of(run)
-                && this.exprs.is_multiple_of(first, run)
+                && this.kernel.exprs.is_multiple_of(first, run)
         };
         RUN_BYTES.iter().map(|bytes| bytes / element).find(|&run| fits(self, run)).unwrap_or(1)
     }

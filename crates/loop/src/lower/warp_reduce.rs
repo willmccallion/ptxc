@@ -12,7 +12,7 @@ use crate::schedule::{LoopId, LoopKind};
 use crate::stmt::{Condition, LaneOffset, MemScope, Stmt, ValueExpr, WARP_LANES};
 use ptxc_core::Idx;
 
-impl Lowerer<'_> {
+impl Lowerer<'_, '_> {
     /// The loops computing the outputs when reduction loop `shared` is a
     /// warp's lanes, as `is_warp` says: each lane keeps a partial for each
     /// point of the spatial loops inside the reduction's, folds its share
@@ -50,7 +50,7 @@ impl Lowerer<'_> {
             steps.extend(self.fold(reduction, partial, theirs));
             half /= 2;
         }
-        let lane = self.exprs.var(VarId::new(shared.index()));
+        let lane = self.kernel.exprs.var(VarId::new(shared.index()));
         let result = ValueExpr::Load {
             buffer: partial.position.unwrap_or(partial.value),
             index: partial.index,

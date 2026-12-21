@@ -21,7 +21,7 @@ use crate::compute::TensorExpr;
 use crate::schedule::{LoopAnnotation, LoopKind, Schedule, TensorTile, Validated};
 use crate::stmt::{LaunchShape, LoweredKernel, MemScope};
 pub(crate) use cache::{slots_at, stored_extents, tile_extents};
-use context::Lowerer;
+use context::{KernelParts, Lowerer};
 pub(crate) use local::local_extents;
 use ptxc_core::KernelName;
 use ptxc_target::{BlockCount, SmemBytes, ThreadsPerBlock};
@@ -33,7 +33,8 @@ impl Schedule<Validated> {
     /// per thread and, when bound to threads, combined in shared memory.
     pub fn lower(&self) -> LoweredKernel {
         let tree = self.loops();
-        let mut lowerer = Lowerer::new(self.compute(), tree);
+        let mut parts = KernelParts::of(tree);
+        let mut lowerer = Lowerer::new(&mut parts, self.compute(), tree);
         lowerer.stage(self.tiles(), self.threads());
         lowerer.stage_locals(self.locals());
         let reduction =
@@ -56,24 +57,24 @@ impl Schedule<Validated> {
             (Some(reduction), None, _) => lowerer.reduction(reduction),
             (Some(reduction), Some(shared), _) => lowerer.cross_thread(reduction, shared),
         };
-        let smem = shared_bytes(&lowerer);
+        let smem = shared_bytes(&parts);
         let launch = launch_shape(tree);
         LoweredKernel {
             name: KernelName::new(self.compute().name().as_str()),
-            params: lowerer.params,
-            buffers: lowerer.buffers,
-            vars: lowerer.vars,
+            params: parts.params,
+            buffers: parts.buffers,
+            vars: parts.vars,
             launch,
             smem,
             body,
-            exprs: lowerer.exprs,
+            exprs: parts.exprs,
         }
     }
 }
 
 /// The bytes of the shared buffers.
-fn shared_bytes(lowerer: &Lowerer<'_>) -> SmemBytes {
-    let bytes: u64 = lowerer
+fn shared_bytes(parts: &KernelParts) -> SmemBytes {
+    let bytes: u64 = parts
         .buffers
         .iter()
         .filter(|buffer| matches!(buffer.scope, MemScope::Shared { .. }))

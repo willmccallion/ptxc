@@ -26,7 +26,7 @@ struct Unswitch {
     whole: ExprId,
 }
 
-impl Lowerer<'_> {
+impl Lowerer<'_, '_> {
     /// `body` inside `loops` under `guards`, each just inside the innermost
     /// loop it reads and inside every loop that fills a tile, whose barriers
     /// the whole block must reach. A guard on the depth then encloses a
@@ -155,13 +155,13 @@ impl Lowerer<'_> {
             let last = Interval::of_loop(self.tree.loops()[id].extent)?.max();
             lasts.push((VarId::new(id.index()), last));
         }
-        let largest = largest_at(&mut self.exprs, index, &lasts)?;
+        let largest = largest_at(&mut self.kernel.exprs, index, &lasts)?;
         Some(self.simplify(largest))
     }
 
     /// Whether `guard` reads loop `id`'s variable.
     fn reads_loop(&self, guard: Guard, id: LoopId) -> bool {
-        self.exprs.vars(guard.index).contains(&VarId::new(id.index()))
+        self.kernel.exprs.vars(guard.index).contains(&VarId::new(id.index()))
     }
 }
 

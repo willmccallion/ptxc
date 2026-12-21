@@ -6,7 +6,7 @@
 //! element's position, so the output's guards and epilogue apply as they
 //! do untensorized.
 
-use super::context::Lowerer;
+use super::context::{KernelParts, Lowerer};
 use crate::compute::{ComputeDef, Scalar};
 use crate::expr::{Expr, ExprId, VarId};
 use crate::schedule::{CacheId, LoopId, LoopKind, LoopTree, Operand, TensorizedProduct};
@@ -29,10 +29,11 @@ pub(crate) fn operand_layout(
     cache: CacheId,
     [rows, columns, other]: [VarId; 3],
 ) -> Option<(TileOrder, Dim)> {
-    let mut lowerer = Lowerer::new(compute, tree);
+    let mut parts = KernelParts::of(tree);
+    let mut lowerer = Lowerer::new(&mut parts, compute, tree);
     lowerer.stage(extents, threads);
     let position = lowerer.tile_position(cache);
-    if lowerer.exprs.vars(position).contains(&other) {
+    if lowerer.kernel.exprs.vars(position).contains(&other) {
         return None;
     }
     let vars = [rows, columns];
@@ -60,13 +61,14 @@ pub(crate) fn tile_steps_with(
     cache: CacheId,
     var: VarId,
 ) -> bool {
-    let mut lowerer = Lowerer::new(compute, tree);
+    let mut parts = KernelParts::of(tree);
+    let mut lowerer = Lowerer::new(&mut parts, compute, tree);
     lowerer.stage(extents, threads);
     let position = lowerer.tile_position(cache);
-    lowerer.exprs.vars(position).contains(&var)
+    lowerer.kernel.exprs.vars(position).contains(&var)
 }
 
-impl Lowerer<'_> {
+impl Lowerer<'_, '_> {
     /// The loops computing `product`, a tensorized reduction.
     pub(super) fn tensorized(&mut self, product: &TensorizedProduct) -> Stmt {
         let (outer, nest) = self.tile_nest(product);
@@ -116,7 +118,7 @@ impl Lowerer<'_> {
     /// The loops of `tiles` whose variables `operand`'s tile reads.
     fn operand_loops(&mut self, operand: &Operand, tiles: &[LoopId]) -> Vec<LoopId> {
         let position = self.tile_position(operand.cache);
-        let read = self.exprs.vars(position);
+        let read = self.kernel.exprs.vars(position);
         tiles.iter().copied().filter(|&id| read.contains(&VarId::new(id.index()))).collect()
     }
 
@@ -173,7 +175,7 @@ impl Lowerer<'_> {
         let extents: Vec<Dim> = loops.iter().map(|&id| self.tree.loops()[id].extent).collect();
         let count = extents.iter().map(|extent| extent.get()).product::<u64>();
         let vars: Vec<ExprId> =
-            loops.iter().map(|&id| self.exprs.var(VarId::new(id.index()))).collect();
+            loops.iter().map(|&id| self.kernel.exprs.var(VarId::new(id.index()))).collect();
         let tile = self.linearize(&vars, &extents);
         FragmentTile { buffer: self.fragment_buffer((name, dtype), [rows, columns], count), tile }
     }
@@ -215,7 +217,7 @@ impl Lowerer<'_> {
         let mut substituted = position;
         for (var, value) in vars.into_iter().zip(values) {
             let constant = self.constant(value);
-            substituted = self.exprs.substitute(substituted, var, constant);
+            substituted = self.kernel.exprs.substitute(substituted, var, constant);
         }
         self.simplify(substituted)
     }
@@ -223,10 +225,10 @@ impl Lowerer<'_> {
     /// `to - from`, if it is a constant.
     fn difference(&mut self, from: ExprId, to: ExprId) -> Option<i64> {
         let minus_one = self.constant(-1);
-        let negated = self.exprs.mul(from, minus_one);
-        let sum = self.exprs.add(to, negated);
+        let negated = self.kernel.exprs.mul(from, minus_one);
+        let sum = self.kernel.exprs.add(to, negated);
         let simplified = self.simplify(sum);
-        match self.exprs.get(simplified) {
+        match self.kernel.exprs.get(simplified) {
             Expr::Const(value) => Some(value),
             _ => None,
         }
