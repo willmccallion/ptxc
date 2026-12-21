@@ -122,6 +122,8 @@ mod tests {
     fn a_sum_longer_than_i32_holds_exactly_is_centered_in_i64() {
         let (a, b) = (per_tensor(0), per_tensor(0));
 
+        // 2^31 over the largest product, 128 by 128.
+        assert_eq!(I32_EXACT_DEPTH, 131_072);
         assert_eq!(IntegerSum::of(&a, &b, I32_EXACT_DEPTH), IntegerSum::Plain);
         assert_eq!(IntegerSum::of(&a, &b, I32_EXACT_DEPTH + 1), IntegerSum::Centered);
     }

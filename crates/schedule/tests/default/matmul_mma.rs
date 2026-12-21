@@ -82,6 +82,17 @@ fn a_product_of_whole_small_tiles_takes_them_however_many() {
 }
 
 #[test]
+fn whole_small_tiles_along_the_rows_alone_do_not_choose_the_tile() {
+    // 1024 rows are 16 small tiles, but 1000 columns are ragged: 8 by 8
+    // large tiles fill the grid.
+    let rows_whole = product(DType::F16, [1, 1024, 1000, 16], PLAIN);
+
+    let (_, launch) = scheduled(rows_whole);
+
+    assert_eq!(launch_dims(launch), ([64, 1, 1], [32, 2, 2]));
+}
+
+#[test]
 fn a_product_shorter_or_narrower_than_the_large_tile_takes_the_small_one() {
     // 32 large tiles would cover each, 4 rows or 4 columns of them in use.
     let short = product(DType::F16, [16, 4, 136, 16], PLAIN);
