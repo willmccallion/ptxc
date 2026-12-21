@@ -930,6 +930,7 @@ dependencies = [
  "ptxc-loop",
  "ptxc-schedule",
  "ptxc-target",
+ "ptxc-testkit",
 ]
 
 [[package]]

@@ -4,6 +4,7 @@ use crate::{add, lowered, matmul, target};
 use ptxc_core::DType;
 use ptxc_cost_model::{KernelFeatures, kendall_tau};
 use ptxc_target::{BlockCount, Limits, RegisterCount, SmLimits, SmemBytes};
+use ptxc_testkit::softmax_sum::{Attention, at_key_steps, flash, typed_attention};
 
 fn features(kernel: &ptxc_loop::LoweredKernel) -> KernelFeatures {
     KernelFeatures::of(kernel, target().limits())
@@ -136,4 +137,23 @@ fn features_list_in_a_fixed_order() {
 #[test]
 fn tau_of_a_model_that_orders_like_the_measurements_is_one() {
     assert_eq!(kendall_tau(&[3.0, 1.0, 2.0], &[30.0, 10.0, 20.0]), Some(1.0));
+}
+
+/// FlashAttention-2's kernel of 16 rows, 32 keys in two steps of 16, and 8
+/// output elements, on one warp. Per lane and key step: 4 elements of each
+/// score tile scaled (1 op) and exponentiated (2), each row reduction of a
+/// tile its 4 elements and 2 shuffles, half an element of each per-row
+/// update (2 ops for the shift and the rescale, 1 for the total), the
+/// output's 4 elements rescaled, and the 8 halves packed: 62.5. The
+/// epilogue divides the output's 4 elements: 129 a lane in all.
+#[test]
+fn flash_attention_counts_each_lane_s_part_of_its_fragment_math() {
+    let extents = Attention { rows: 16, keys: 32, depth: 16, width: 8 };
+    let compute = typed_attention(extents, false, DType::F16);
+    let kernel = flash(&compute, at_key_steps).validate(&target()).unwrap().lower();
+
+    let found = features(&kernel);
+
+    assert_eq!(found.flops, 129.0 * 32.0);
+    assert_eq!(found.tensor_flops, 2.0 * 3.0 * 2.0 * 16.0 * 8.0 * 16.0);
 }
