@@ -12,6 +12,7 @@ use ptxc_loop::{
     BinaryOp, ComputeBuilder, ComputeName, LoopId, Open, Primitive, ReduceOp, Scalar, Schedule,
     ScheduleError, SoftmaxSumError, SplitFactor, TensorExpr, TensorName, ThreadAxis, VarName, run,
 };
+use ptxc_testkit::golden;
 use ptxc_testkit::softmax_sum::{
     Attention as Extents, AttentionInputs, Keys, SCALE, attention, keyed_attention,
 };
@@ -369,4 +370,24 @@ fn keys_fused_with_the_depth_and_split_unevenly_skip_their_overhang() {
     let actual = run(&validated.lower(), &inputs.tensors(extents)).unwrap();
 
     assert_close(&floats(&actual[0]), &expected(&inputs, extents));
+}
+
+/// Elements inside the keys split unevenly guard the elements alone: the
+/// row's update, outside them, needs no check that a key exists.
+#[test]
+fn elements_split_unevenly_inside_the_keys_guard_the_elements_and_not_the_rows() {
+    let extents = Extents { rows: 2, keys: 3, depth: 2, width: 3 };
+    let compute = attention(extents, false);
+    let inputs = AttentionInputs::new(extents, None);
+    let mut schedule = Schedule::new(compute);
+    let [_, element, key, depth] = nest(&schedule)[..] else { panic!() };
+    apply(&mut schedule, Primitive::Reorder { order: vec![key, depth, element] });
+    let factor = ptxc_loop::SplitFactor::new(2).unwrap();
+    apply(&mut schedule, Primitive::Split { loop_: element, factors: vec![factor] });
+    let kernel = schedule.validate(&target()).unwrap().lower();
+
+    let actual = run(&kernel, &inputs.tensors(extents)).unwrap();
+
+    assert_close(&floats(&actual[0]), &expected(&inputs, extents));
+    golden::check("lower/softmax_uneven_elements.txt", &ptxc_loop::print_kernel(&kernel)).unwrap();
 }

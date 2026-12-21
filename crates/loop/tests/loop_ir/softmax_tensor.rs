@@ -10,6 +10,7 @@ use ptxc_loop::{
     ThreadAxis, run,
 };
 use ptxc_target::{SmVersion, preset};
+use ptxc_testkit::golden;
 use ptxc_testkit::softmax_sum::{
     Attention, AttentionInputs, FlashNest, Keys, at_key_steps, flash, flash_nest, keyed_attention,
     tensorize, typed_attention,
@@ -62,6 +63,18 @@ fn hidden_keys_weigh_nothing_on_tensor_cores_and_a_row_hiding_every_key_is_nan()
     assert_close(&halves(&outputs[0]), &expected);
 }
 
+#[test]
+fn queries_and_keys_staged_at_the_depth_steps_compute_the_softmax_sum() {
+    let compute = typed_attention(EXTENTS, false, DType::F16);
+    let inputs = AttentionInputs::new(EXTENTS, None);
+    let at_depth_steps = |nest: &FlashNest| [nest.depth_steps, nest.depth_steps, nest.key_steps];
+
+    let kernel = lower(flash(&compute, at_depth_steps));
+    let outputs = run(&kernel, &inputs.half_tensors(EXTENTS)).unwrap();
+
+    assert_close(&halves(&outputs[0]), &expected(&inputs, EXTENTS));
+}
+
 /// The error validating `schedule` gives.
 fn refusal(schedule: Schedule<Open>) -> ScheduleError {
     schedule.validate(&preset(SmVersion::SM_89).unwrap()).unwrap_err()
@@ -73,6 +86,13 @@ fn a_tile_that_does_not_divide_the_keys_is_refused() {
     let compute = typed_attention(uneven, false, DType::F16);
 
     assert_eq!(refusal(flash(&compute, at_key_steps)), SoftmaxSumError::Guarded.into());
+}
+
+#[test]
+fn f32_operands_on_an_f16_tensor_core_tile_are_refused() {
+    let compute = typed_attention(EXTENTS, false, DType::F32);
+
+    assert_eq!(refusal(flash(&compute, at_key_steps)), SoftmaxSumError::NotTensorizable.into());
 }
 
 #[test]
@@ -236,4 +256,6 @@ fn a_block_of_keys_across_the_diagonal_masks_each_hidden_key() {
     let outputs = run(&kernel, &inputs.half_tensors(extents)).unwrap();
 
     assert_close(&halves(&outputs[0]), &expected(&reference, extents));
+    let text = ptxc_loop::print_kernel(&kernel);
+    golden::check("lower/causal_flash_blocks.txt", &text).unwrap();
 }

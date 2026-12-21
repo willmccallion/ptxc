@@ -104,8 +104,8 @@ fn check_nest(
         .into_iter()
         .flat_map(|index| compute.exprs().vars(index))
         .filter_map(|var| match compute.vars()[var] {
-            crate::compute::IndexVar::Iter(row) if row != axis => Some(row),
-            _ => None,
+            crate::compute::IndexVar::Iter(row) => Some(row),
+            crate::compute::IndexVar::Loaded { .. } => None,
         })
         .collect();
     let over_rows = |id: LoopId| rows.iter().any(|&row| tree.loops_over(row).contains(&id));

@@ -237,16 +237,18 @@ fn a_tile_index_stays_within_its_fragment_buffer() {
     assert_eq!(past_the_last, Err(VerifyError::OutOfBounds(TensorName::new("c"))));
 }
 
-/// A fill of `product`'s accumulator under a condition on a new
-/// `threadIdx.y` of a block `x` threads wide, and a barrier under the same
-/// condition.
-fn under_warp_index(x: u32) -> [Result<(), VerifyError>; 2] {
+/// A fill of `product`'s accumulator under a condition on a new thread
+/// index along `axis`, of a block `[x, y]` threads across, two deep along
+/// `axis`, and a barrier under the same condition.
+fn under_thread_index(axis: ThreadAxis, [x, y]: [u32; 2]) -> [Result<(), VerifyError>; 2] {
     let guarded = |stmt: Stmt| {
         let mut product = product();
-        product.kernel.launch.block[0] = ThreadsPerBlock::new(x);
-        product.kernel.launch.block[1] = ThreadsPerBlock::new(2);
+        let block = &mut product.kernel.launch.block;
+        block[0] = ThreadsPerBlock::new(x);
+        block[1] = ThreadsPerBlock::new(y);
+        block[if axis == ThreadAxis::ThreadZ { 2 } else { 1 }] = ThreadsPerBlock::new(2);
         let name = VarName::new("warp");
-        let warp = product.kernel.vars.push(KernelVar::Thread { name, axis: ThreadAxis::ThreadY });
+        let warp = product.kernel.vars.push(KernelVar::Thread { name, axis });
         let (index, bound) = (product.kernel.exprs.var(warp), product.kernel.exprs.constant(1));
         let body = Stmt::If {
             condition: Condition { index, bound },
@@ -261,6 +263,16 @@ fn under_warp_index(x: u32) -> [Result<(), VerifyError>; 2] {
 
 #[test]
 fn a_condition_on_the_warp_index_keeps_each_warp_whole_but_not_the_block() {
-    assert_eq!(under_warp_index(32), [Ok(()), Err(VerifyError::DivergentBarrier)]);
-    assert_eq!(under_warp_index(16)[0], Err(VerifyError::DivergentWarp));
+    let under_y = |x| under_thread_index(ThreadAxis::ThreadY, [x, 2]);
+
+    assert_eq!(under_y(32), [Ok(()), Err(VerifyError::DivergentBarrier)]);
+    assert_eq!(under_y(16)[0], Err(VerifyError::DivergentWarp));
+}
+
+#[test]
+fn a_condition_on_threadidx_z_keeps_each_warp_whole_where_x_and_y_fill_warps() {
+    let under_z = |block| under_thread_index(ThreadAxis::ThreadZ, block)[0].clone();
+
+    assert_eq!(under_z([16, 2]), Ok(()));
+    assert_eq!(under_z([16, 1]), Err(VerifyError::DivergentWarp));
 }

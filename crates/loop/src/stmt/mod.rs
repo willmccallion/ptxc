@@ -331,7 +331,7 @@ mod tests {
     use super::{
         BufferId, Condition, ForKind, FragmentTile, Stmt, TileAccess, TileOrder, ValueExpr,
     };
-    use crate::compute::{BinaryOp, Scalar};
+    use crate::compute::{BinaryOp, ReduceOp, Scalar};
     use crate::expr::{ExprId, VarId};
     use ptxc_core::{DType, Dim, Idx};
     use ptxc_target::{MmaInstruction, MmaShape};
@@ -399,6 +399,23 @@ mod tests {
         assert!(each(Stmt::Barrier).reads(buffer(1)));
         assert!(each(store_loading(7)).reads(buffer(7)));
         assert!(!each(Stmt::Barrier).reads(buffer(7)));
+        let reduce =
+            Stmt::FragmentReduceRows { op: ReduceOp::Max, source: whole(1), rows: whole(2) };
+        let pack = Stmt::FragmentPack { source: whole(1), target: whole(2) };
+        for combined in [reduce, pack] {
+            let read = [1, 2, 3].map(|index| combined.reads(buffer(index)));
+            assert_eq!(read, [true, true, false]);
+        }
+        let update = |value| Stmt::FragmentUpdate {
+            fragment: whole(1),
+            row: VarId::new(0),
+            column: VarId::new(1),
+            value,
+        };
+        let loading = ValueExpr::Load { buffer: buffer(7), index: ExprId::new(0) };
+        assert!(update(ValueExpr::Const(Scalar::f32(0.0))).reads(buffer(1)));
+        assert!(update(loading.clone()).reads(buffer(7)));
+        assert!(!update(loading).reads(buffer(8)));
     }
 
     #[test]

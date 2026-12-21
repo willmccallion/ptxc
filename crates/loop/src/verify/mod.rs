@@ -341,6 +341,8 @@ impl Scope<'_> {
 #[cfg(test)]
 mod async_tests;
 #[cfg(test)]
+mod fragment_math_tests;
+#[cfg(test)]
 mod fragment_tests;
 #[cfg(test)]
 mod shuffle_tests;
