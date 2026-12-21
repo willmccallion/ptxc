@@ -169,6 +169,20 @@ impl LoopTree {
     /// One serial loop per axis: the spatial axes outermost, then the
     /// reduction axes, each in declaration order.
     pub(crate) fn new(compute: &ComputeDef) -> Self {
+        let spatial: Vec<Dim> = compute
+            .iter_vars()
+            .iter()
+            .filter(|iter| iter.kind == IterKind::Spatial)
+            .map(|iter| iter.extent)
+            .collect();
+        Self::over_region(compute, &spatial)
+    }
+
+    /// The default nest over a region of `compute`'s domain: its spatial
+    /// axes `region` long, in declaration order, each indexing a coordinate
+    /// within the region, and its reduction axes whole, as a stage computed
+    /// at a loop of its reader covers what one iteration of the loop reads.
+    pub(crate) fn over_region(compute: &ComputeDef, region: &[Dim]) -> Self {
         let mut tree = Self {
             loops: IndexVec::new(),
             nest: Vec::new(),
@@ -181,12 +195,13 @@ impl LoopTree {
             tensorized: None,
         };
         let mut reductions = Vec::new();
+        let mut region = region.iter();
         for iter in compute.iter_vars() {
-            let kind = match iter.kind {
-                IterKind::Spatial => LoopKind::Spatial,
-                IterKind::Reduce => LoopKind::Reduce,
+            let (kind, extent) = match iter.kind {
+                IterKind::Spatial => (LoopKind::Spatial, *region.next().unwrap_or(&iter.extent)),
+                IterKind::Reduce => (LoopKind::Reduce, iter.extent),
             };
-            let id = tree.add_loop(iter.name.clone(), iter.extent, kind);
+            let id = tree.add_loop(iter.name.clone(), extent, kind);
             let index = tree.var(id);
             let _axis: IterVarId = tree.axes.push(index);
             if kind == LoopKind::Reduce { reductions.push(id) } else { tree.nest.push(id) }

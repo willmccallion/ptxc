@@ -1,6 +1,7 @@
 //! `Schedule<S>`: a loop tree being transformed (`Open`) or checked (`Validated`).
 
 mod apply;
+mod chain;
 mod error;
 mod loop_tree;
 mod primitive;
@@ -11,6 +12,8 @@ mod validate_softmax;
 mod validate_softmax_tile;
 mod validate_tensorize;
 
+pub(crate) use apply::cache::shared_read;
+pub use chain::{AttachError, Attached, ChainSchedule};
 pub use error::ScheduleError;
 pub(crate) use loop_tree::CacheId;
 pub use loop_tree::{
@@ -48,6 +51,14 @@ impl Schedule<Open> {
     /// The default nest: one serial loop per axis, spatial axes outermost.
     pub fn new(compute: Arc<ComputeDef>) -> Self {
         let loops = LoopTree::new(&compute);
+        Self { compute, loops, trace: Trace::new(), state: Open }
+    }
+
+    /// The default nest over a region of `compute`'s domain, `region` long
+    /// along each spatial axis: a stage's schedule inside the loop of its
+    /// chain's root it is computed at.
+    pub(crate) fn attached(compute: Arc<ComputeDef>, region: &[Dim]) -> Self {
+        let loops = LoopTree::over_region(&compute, region);
         Self { compute, loops, trace: Trace::new(), state: Open }
     }
 

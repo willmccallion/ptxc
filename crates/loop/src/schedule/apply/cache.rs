@@ -87,7 +87,7 @@ impl LoopTree {
 }
 
 /// The one index every load of `tensor` reads, and its padding.
-fn shared_read(
+pub(crate) fn shared_read(
     compute: &ComputeDef,
     tensor: TensorParamId,
 ) -> Result<(Vec<ExprId>, Option<Scalar>), ScheduleError> {

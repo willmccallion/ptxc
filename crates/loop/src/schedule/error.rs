@@ -1,5 +1,6 @@
 //! `ScheduleError`: why a primitive cannot be applied.
 
+use super::chain::AttachError;
 use super::loop_tree::LoopId;
 use super::primitive::ThreadAxis;
 use super::validate_softmax::SoftmaxSumError;
@@ -17,6 +18,9 @@ pub enum ScheduleError {
     /// A softmax sum's nest that lowering does not build (D111).
     #[error(transparent)]
     SoftmaxSum(#[from] SoftmaxSumError),
+    /// A stage that cannot be computed at the loop asked.
+    #[error(transparent)]
+    Attach(#[from] AttachError),
     /// A loop that is not in the nest: unknown, or split or fused away.
     #[error("loop {0} is not in the loop nest")]
     NotInNest(VarName),
