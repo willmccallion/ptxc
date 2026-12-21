@@ -1,6 +1,7 @@
 //! Compute definitions: what a kernel computes, without saying how.
 
 mod builder;
+mod chain;
 mod check;
 mod compute_def;
 mod error;
@@ -16,6 +17,7 @@ pub(crate) mod types;
 mod workload_key;
 
 pub use builder::ComputeBuilder;
+pub use chain::{ChainError, ChainInput, ChainParamId, ChainStage, ChainStageId, ComputeChain};
 pub use compute_def::{ComputeDef, IndexVar, OutputDef, TensorParam};
 pub use error::ComputeError;
 pub use inline::{InlineError, Inlined, InlinedInput, inline};
