@@ -16,5 +16,6 @@ mod outputs;
 mod ptxas;
 mod reference;
 mod shrink;
+mod softmax_sum;
 mod sums;
 mod tensorized;

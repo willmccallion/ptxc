@@ -4,17 +4,38 @@ use ptxc_core::{Dim, ElementCount, HostTensor};
 use ptxc_testkit::compare::OutputsMismatch;
 use ptxc_testkit::data::{DataError, Export, Precision};
 use ptxc_testkit::models::{
-    BERT_BASE, BERT_BASE_F16, MLP, ModelCheck, RESNET50, RESNET50_F16, RESNET50_UNFOLDED,
-    bert_base_against_pytorch,
+    BERT_BASE, BERT_BASE_F16, BERT_BASE_FP8, BERT_BASE_INT8, GPT2, GPT2_F16, MLP, ModelCheck,
+    RESNET50, RESNET50_F16, RESNET50_FP8, RESNET50_INT8, RESNET50_UNFOLDED,
+    bert_base_against_pytorch, quantized,
 };
 use ptxc_testkit::reference::{ReferenceError, Tool};
 
 #[test]
 fn f16_checks_read_pytorch_s_outputs_for_their_own_export() {
-    for (f16, f32) in [(&RESNET50_F16, &RESNET50), (&BERT_BASE_F16, &BERT_BASE)] {
+    for (f16, f32) in [(&RESNET50_F16, &RESNET50), (&BERT_BASE_F16, &BERT_BASE), (&GPT2_F16, &GPT2)]
+    {
         assert_eq!(f16.export, Export { model: f32.export.model, precision: Precision::F16 });
         assert_eq!(f16.tool, Tool::PyTorch(f16.export));
         assert_eq!(f16.longest_reduction, f32.longest_reduction);
+    }
+}
+
+#[test]
+fn quantized_checks_run_onnx_runtime_on_their_own_export_of_the_f32_model_s_inputs() {
+    let checks = [
+        (&RESNET50_INT8, &RESNET50, Precision::Int8),
+        (&BERT_BASE_INT8, &BERT_BASE, Precision::Int8),
+        (&RESNET50_FP8, &RESNET50, Precision::Fp8),
+        (&BERT_BASE_FP8, &BERT_BASE, Precision::Fp8),
+    ];
+    let of_pytorch_s_f16_check = quantized(RESNET50_F16, Precision::Int8);
+
+    assert_eq!(of_pytorch_s_f16_check.tool, Tool::OnnxRuntime);
+    for (quantized, f32, precision) in checks {
+        assert_eq!(quantized.export, Export { model: f32.export.model, precision });
+        assert_eq!(quantized.tool, Tool::OnnxRuntime);
+        assert_eq!(quantized.inputs, f32.inputs);
+        assert_eq!(quantized.longest_reduction, f32.longest_reduction);
     }
 }
 

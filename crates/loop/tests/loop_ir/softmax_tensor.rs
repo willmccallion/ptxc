@@ -41,7 +41,7 @@ fn a_warp_per_16_rows_computes_the_softmax_sum_on_tensor_cores() {
     let inputs = AttentionInputs::new(EXTENTS, None);
 
     let kernel = lower(flash(&compute, at_key_steps));
-    let outputs = run(&kernel, &inputs.typed_tensors(EXTENTS, DType::F16)).unwrap();
+    let outputs = run(&kernel, &inputs.half_tensors(EXTENTS)).unwrap();
 
     assert_close(&halves(&outputs[0]), &expected(&inputs, EXTENTS));
 }
@@ -55,7 +55,7 @@ fn hidden_keys_weigh_nothing_on_tensor_cores_and_a_row_hiding_every_key_is_nan()
     let inputs = AttentionInputs::new(EXTENTS, Some(hidden));
 
     let kernel = lower(flash(&compute, at_key_steps));
-    let outputs = run(&kernel, &inputs.typed_tensors(EXTENTS, DType::F16)).unwrap();
+    let outputs = run(&kernel, &inputs.half_tensors(EXTENTS)).unwrap();
 
     let expected = expected(&inputs, EXTENTS);
     assert!(expected.iter().any(|value| value.is_nan()));
@@ -168,7 +168,7 @@ fn a_warp_skips_the_keys_past_its_rows_after(past: u64) {
     let reference = AttentionInputs { hidden: Some(hidden.collect()), ..inputs.clone() };
 
     let kernel = lower(flash(&compute, at_key_steps));
-    let outputs = run(&kernel, &inputs.typed_tensors(extents, DType::F16)).unwrap();
+    let outputs = run(&kernel, &inputs.half_tensors(extents)).unwrap();
 
     assert_close(&halves(&outputs[0]), &expected(&reference, extents));
     let unlimited = lower(flash(&typed_attention(extents, false, DType::F16), at_key_steps));
@@ -216,7 +216,7 @@ fn an_unrolled_step_of_keys_updates_the_softmax_once_for_all_its_keys() {
     let inputs = AttentionInputs::new(extents, None);
 
     let kernel = lower(blocked(&compute, 2));
-    let outputs = run(&kernel, &inputs.typed_tensors(extents, DType::F16)).unwrap();
+    let outputs = run(&kernel, &inputs.half_tensors(extents)).unwrap();
 
     assert_close(&halves(&outputs[0]), &expected(&inputs, extents));
     // Two steps' two 16 by 8 score tiles each.
@@ -233,7 +233,7 @@ fn a_block_of_keys_across_the_diagonal_masks_each_hidden_key() {
     let reference = AttentionInputs { hidden: Some(hidden.collect()), ..inputs.clone() };
 
     let kernel = lower(blocked(&compute, 2));
-    let outputs = run(&kernel, &inputs.typed_tensors(extents, DType::F16)).unwrap();
+    let outputs = run(&kernel, &inputs.half_tensors(extents)).unwrap();
 
     assert_close(&halves(&outputs[0]), &expected(&reference, extents));
 }

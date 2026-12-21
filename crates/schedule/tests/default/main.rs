@@ -221,7 +221,7 @@ fn every_point_of_flash_attention_computes_the_thread_per_row_result_or_is_rejec
     let target = preset(SmVersion::SM_89).unwrap();
     let extents = Attention { rows: 64, keys: 64, depth: 32, width: 16 };
     let compute = typed_attention(extents, false, DType::F16);
-    let inputs = AttentionInputs::new(extents, None).typed_tensors(extents, DType::F16);
+    let inputs = AttentionInputs::new(extents, None).half_tensors(extents);
     let sketches = ptxc_schedule::sketches(&compute, &target);
     let [flash, per_row] = &sketches[..] else { panic!("{sketches:?}") };
     let halves = |schedule: &ptxc_loop::Schedule<ptxc_loop::Validated>| -> Vec<f32> {

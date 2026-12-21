@@ -125,7 +125,7 @@ fn error_spread(tensor: &HostTensor, float: &HostTensor) -> Option<ErrorSpread> 
 
 #[cfg(test)]
 mod tests {
-    use super::{QuantizedCheck, QuantizedMismatch};
+    use super::{ErrorSpread, QuantizedCheck, QuantizedMismatch};
     use ptxc_core::{Dim, HostTensor, Shape, TensorData};
 
     fn vector(values: &[f32]) -> HostTensor {
@@ -146,6 +146,44 @@ mod tests {
             QuantizedCheck::compare(&far, &ort, &float),
             Err(QuantizedMismatch::Worse { output: 0, .. })
         ));
+    }
+
+    #[test]
+    fn a_model_as_close_at_the_median_but_further_at_the_99th_percentile_fails() {
+        let float = [vector(&[0.0; 100])];
+        let ort = [vector(&[0.1; 100])];
+        let mut errors = vec![0.1; 100];
+        errors[98..].fill(0.5);
+        let outlier = [vector(&errors)];
+
+        let compared = QuantizedCheck::compare(&outlier, &ort, &float);
+
+        assert!(
+            matches!(compared, Err(QuantizedMismatch::Worse { output: 0, .. })),
+            "{compared:?}"
+        );
+    }
+
+    #[test]
+    fn the_spread_is_the_median_and_99th_percentile_of_the_errors_from_f32() {
+        let float = [vector(&[1.0; 100])];
+        let errors: Vec<f32> = (0..100_u8).map(|step| 1.0 + f32::from(step) / 64.0).collect();
+        let none = [vector(&[1.0; 100])];
+
+        let compared = QuantizedCheck::compare(&[vector(&errors)], &none, &float);
+
+        let Err(QuantizedMismatch::Worse { ptxc, ort, .. }) = compared else {
+            panic!("{compared:?}")
+        };
+        assert_eq!(ptxc, ErrorSpread { median: 49.0 / 64.0, p99: 98.0 / 64.0 });
+        assert_eq!(ort, ErrorSpread { median: 0.0, p99: 0.0 });
+    }
+
+    #[test]
+    fn a_spread_reads_as_its_median_and_99th_percentile() {
+        let spread = ErrorSpread { median: 0.05, p99: 0.25 };
+
+        assert_eq!(spread.to_string(), "median 0.0500, p99 0.2500");
     }
 
     #[test]

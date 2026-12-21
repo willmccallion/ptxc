@@ -11,7 +11,7 @@
 )]
 
 use crate::families::cases::single_node;
-use ptxc_core::float::{Bf16, F16, Overflow};
+use ptxc_core::float::{F16, Overflow};
 use ptxc_core::{DType, Dim, HostTensor, Idx, Shape, TensorData};
 use ptxc_graph::{
     AttentionAttrs, AttentionLayout, AttentionMask, Causality, F32Attr, Graph, Op, Presence,
@@ -131,8 +131,8 @@ pub fn keyed_attention(
     Arc::new(compute.finish().unwrap())
 }
 
-/// `count` multiples of 1/256 in `[-2, 2)`, which f16 and bf16 hold
-/// exactly, the same for each `seed`.
+/// `count` multiples of 1/256 in `[-2, 2)`, which f16 holds exactly, the
+/// same for each `seed`.
 fn values(count: u64, seed: u32) -> Vec<f32> {
     let mut state = seed;
     (0..count)
@@ -173,25 +173,27 @@ impl AttentionInputs {
 
     /// The inputs as f32 tensors, in the definition's order.
     pub fn tensors(&self, extents: Attention) -> Vec<HostTensor> {
-        self.typed_tensors(extents, DType::F32)
+        self.encoded(extents, |values| TensorData::F32(values.to_vec()))
     }
 
-    /// The inputs as tensors, queries, keys and values of `dtype`: f32,
-    /// f16 or bf16, which hold them exactly.
-    pub fn typed_tensors(&self, extents: Attention, dtype: DType) -> Vec<HostTensor> {
+    /// The inputs as tensors whose queries, keys and values are f16, which
+    /// holds them exactly, in the definition's order.
+    pub fn half_tensors(&self, extents: Attention) -> Vec<HostTensor> {
+        self.encoded(extents, |values| {
+            TensorData::F16(values.iter().map(|&value| F16::from_f32(value)).collect())
+        })
+    }
+
+    /// The inputs as tensors, queries, keys and values as `encode` stores
+    /// them.
+    fn encoded(
+        &self,
+        extents: Attention,
+        encode: impl Fn(&[f32]) -> TensorData,
+    ) -> Vec<HostTensor> {
         let Attention { rows, keys, depth, width } = extents;
-        let tensor = |dims: &[u64], values: &[f32]| {
-            let data = match dtype {
-                DType::F16 => {
-                    TensorData::F16(values.iter().map(|&value| F16::from_f32(value)).collect())
-                }
-                DType::Bf16 => {
-                    TensorData::Bf16(values.iter().map(|&value| Bf16::from_f32(value)).collect())
-                }
-                _ => TensorData::F32(values.to_vec()),
-            };
-            HostTensor::new(shape(dims), data).unwrap()
-        };
+        let tensor =
+            |dims: &[u64], values: &[f32]| HostTensor::new(shape(dims), encode(values)).unwrap();
         let mut tensors = vec![
             tensor(&[rows, depth], &self.q),
             tensor(&[keys, depth], &self.k),
