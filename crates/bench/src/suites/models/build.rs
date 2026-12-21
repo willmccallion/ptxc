@@ -54,13 +54,15 @@ struct BuiltCase {
     load_seconds: Vec<f64>,
 }
 
+/// Fails unless `value`, the cache variable's, disables the driver's cache.
+fn jit_cache_disabled(value: Option<&str>) -> Result<(), ModelsError> {
+    if value == Some(CACHE_DISABLED.1) { Ok(()) } else { Err(ModelsError::JitCache) }
+}
+
 /// Compiles and loads every selected case `REPEATS` times and writes how
 /// long each took under `args.out`.
 pub(crate) fn run(args: &BuildArgs, repository: &Path) -> Result<(), ModelsError> {
-    let (variable, disabled) = CACHE_DISABLED;
-    if std::env::var(variable).as_deref() != Ok(disabled) {
-        return Err(ModelsError::JitCache);
-    }
+    jit_cache_disabled(std::env::var(CACHE_DISABLED.0).ok().as_deref())?;
     ensure_idle()?;
     let device = Driver::load()?.device(DeviceOrdinal::new(0))?;
     let selected: Vec<ModelCase> = cases()?
@@ -95,4 +97,17 @@ pub(crate) fn run(args: &BuildArgs, repository: &Path) -> Result<(), ModelsError
         cases: built,
     };
     write_json(&args.out.join("build-ptxc.json"), &results)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ModelsError, jit_cache_disabled};
+
+    #[test]
+    fn timing_loads_needs_the_driver_s_cache_disabled() {
+        assert!(jit_cache_disabled(Some("1")).is_ok());
+        for value in [None, Some("0"), Some("")] {
+            assert!(matches!(jit_cache_disabled(value), Err(ModelsError::JitCache)), "{value:?}");
+        }
+    }
 }

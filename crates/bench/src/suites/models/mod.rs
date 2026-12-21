@@ -218,3 +218,39 @@ fn copy_out<'a>(
     let mut host = bytes.to_vec();
     Ok(move || Ok(stream.copy_to_host(&device, &mut host)?))
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "test code: a panic is a test failure")]
+
+    use super::{ModelsError, host_bytes, read_records, write_json};
+    use ptxc_core::HostTensor;
+
+    #[test]
+    fn a_run_copies_its_tensors_bytes_back_to_back_little_endian() {
+        let tensors =
+            [HostTensor::vector(vec![1_i32, -2].into()), HostTensor::vector(vec![3_u8].into())];
+
+        assert_eq!(host_bytes(&tensors), [1, 0, 0, 0, 0xfe, 0xff, 0xff, 0xff, 3]);
+    }
+
+    #[test]
+    fn a_tuning_db_to_replay_must_exist() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let missing = read_records(&dir.path().join("none.jsonl"));
+
+        assert!(matches!(missing, Err(ModelsError::TuningDb { .. })), "{missing:?}");
+    }
+
+    #[test]
+    fn results_are_written_as_indented_json_in_a_directory_made_for_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("new").join("results.json");
+
+        write_json(&path, &serde_json::json!({"suite": "build", "cases": [1]})).unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(text, "{\n  \"cases\": [\n    1\n  ],\n  \"suite\": \"build\"\n}\n");
+    }
+}

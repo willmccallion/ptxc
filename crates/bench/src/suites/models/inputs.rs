@@ -75,7 +75,46 @@ fn pattern(k: usize) -> f32 {
 #[cfg(test)]
 #[allow(clippy::unwrap_used, reason = "test code: a panic is a test failure")]
 mod tests {
-    use super::{IntegerFill, IntegerInputs, filled, pattern};
+    use super::{IntegerFill, IntegerInputs, filled, inputs, pattern};
+    use ptxc_compiler::Compilation;
+    use ptxc_core::{DType, TensorData};
+    use ptxc_program::Program;
+    use ptxc_target::{SmVersion, preset};
+
+    /// The program of a graph whose inputs are `%a` and `%b` of `dtypes`.
+    fn program([a, b]: [&str; 2]) -> Program {
+        let text = format!("graph(%a: {a}[3], %b: {b}[3]) {{\n  return %a as %y, %b as %z\n}}\n");
+        let graph = ptxc_graph::text::parse(&text, &[]).unwrap();
+        let target = preset(SmVersion::SM_89).unwrap();
+        let optimized = Compilation::from_graph(graph, target).optimize().unwrap();
+        optimized.partition().unwrap().lower().unwrap().schedule().unwrap().emit().unwrap()
+    }
+
+    #[test]
+    fn float_inputs_take_the_pattern_and_integer_ones_their_named_fill() {
+        let integers: IntegerInputs = [("b".to_owned(), IntegerFill::Ones)].into();
+
+        let floats = inputs(&program(["f32", "f16"]), &integers).unwrap();
+        let named = inputs(&program(["f32", "i64"]), &integers).unwrap();
+
+        let dtypes: Vec<DType> = floats.iter().map(ptxc_core::HostTensor::dtype).collect();
+        assert_eq!(dtypes, [DType::F32, DType::F16]);
+        let TensorData::F32(values) = floats[0].data() else { panic!("{floats:?}") };
+        assert_eq!(values, &[pattern(0), pattern(1), pattern(2)]);
+        let TensorData::F16(halves) = floats[1].data() else { panic!("{floats:?}") };
+        let widened: Vec<f32> = halves.iter().map(|half| half.to_f32()).collect();
+        assert!(widened.iter().zip([-1.0, -0.63, -0.26]).all(|(v, e)| (v - e).abs() < 1e-3));
+        let TensorData::I64(ids) = named[1].data() else { panic!("{named:?}") };
+        assert_eq!(ids, &[1; 3]);
+    }
+
+    #[test]
+    fn an_integer_input_without_a_fill_or_an_input_of_another_type_has_no_inputs() {
+        let none = IntegerInputs::new();
+
+        assert!(inputs(&program(["f32", "i64"]), &none).is_none());
+        assert!(inputs(&program(["f32", "bool"]), &none).is_none());
+    }
 
     #[test]
     fn token_ids_step_through_the_vocabulary_and_wrap_around_it() {
