@@ -162,6 +162,15 @@ mod tests {
     }
 
     #[test]
+    fn a_tuning_db_that_cannot_be_read_is_an_error_not_an_empty_log() {
+        let dir = tempfile::tempdir().unwrap();
+
+        let error = read_log(dir.path()).unwrap_err();
+
+        assert!(error.to_string().contains(&dir.path().display().to_string()), "{error}");
+    }
+
+    #[test]
     fn a_tuning_db_that_does_not_read_is_an_error_naming_its_line() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("records.jsonl");

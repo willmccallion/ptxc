@@ -166,4 +166,9 @@ exclude_re = [
     "codegen/src/select/fragment_math\\.rs:96:61: replace == with != in Selector<'_>::aligned",
     "codegen/src/select/registers\\.rs:[0-9]+:[0-9]+: replace Computed<'_>::update with \\(\\)",
     "codegen/src/select/roles\\.rs:[0-9]+:[0-9]+: replace \\|\\| with && in fragments",
+    # The model suites' runs build, load and tune the exported models on the
+    # GPU (D89); the suites themselves are their check, and their inputs,
+    # files and checks are tested on their own.
+    "bench/src/suites/models/(mod|build|tune)\\.rs:[0-9]+:[0-9]+: replace run -> Result<\\(\\), ModelsError> with Ok\\(\\(\\)\\)",
+    "bench/src/suites/models/tune\\.rs:[0-9]+:[0-9]+: replace (\\+=|\\+) with .* in tune_case",
 ]
