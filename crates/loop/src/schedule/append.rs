@@ -60,3 +60,71 @@ impl LoopTree {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::compute::{
+        BinaryOp, ComputeBuilder, ComputeName, ReduceOp, TensorExpr, TensorName, TensorParamId,
+        VarName,
+    };
+    use crate::expr::VarId;
+    use crate::schedule::{LoopId, LoopTree, Primitive, Schedule, SplitFactor};
+    use ptxc_core::{DType, Dim, Idx, Shape};
+    use std::sync::Arc;
+
+    /// `out[i, j] = sum over k of a[i, k] * b[k, j]` on 4 by 4 by 4, its
+    /// depth split in steps of 2, `a` staged at each step and held in
+    /// registers at each element of it, and `b` reindexed.
+    fn staged_matmul() -> LoopTree {
+        let mut compute = ComputeBuilder::new(ComputeName::new("matmul"));
+        let square = || Shape::new(vec![Dim::new(4); 2]).unwrap();
+        let left = compute.input(TensorName::new("a"), DType::F32, square());
+        let right = compute.input(TensorName::new("b"), DType::F32, square());
+        let (_, row) = compute.spatial(VarName::new("i"), Dim::new(4));
+        let (column_axis, column) = compute.spatial(VarName::new("j"), Dim::new(4));
+        let (depth_axis, depth) = compute.reduce_axis(VarName::new("k"), Dim::new(4));
+        let product = TensorExpr::Binary(
+            BinaryOp::Mul,
+            Box::new(TensorExpr::load(left, vec![row, depth])),
+            Box::new(TensorExpr::load(right, vec![depth, column])),
+        );
+        let body = Box::new(product);
+        compute.output(
+            TensorName::new("out"),
+            TensorExpr::Reduce { op: ReduceOp::Sum, axes: vec![depth_axis], body },
+        );
+        let mut schedule = Schedule::new(Arc::new(compute.finish().unwrap()));
+        let depth_loop = schedule.loops().nest()[2];
+        let steps = schedule.split(depth_loop, vec![SplitFactor::new(2).unwrap()]).unwrap();
+        let (left, right) = (TensorParamId::new(0), TensorParamId::new(1));
+        let staging = [
+            Primitive::CacheRead { tensor: left, at: steps[0] },
+            Primitive::CacheLocal { tensor: left, at: steps[1] },
+            Primitive::Reindex { tensor: right, groups: vec![vec![depth_axis, column_axis]] },
+        ];
+        for step in staging {
+            schedule.apply(step).unwrap();
+        }
+        schedule.loops().clone()
+    }
+
+    #[test]
+    fn a_staged_tree_appended_after_others_keeps_its_stages_at_its_own_loops() {
+        let tree = staged_matmul();
+        let before = staged_matmul();
+        let mut exprs = before.exprs().clone();
+
+        let appended = tree.appended(before.loops(), &mut exprs);
+
+        let offset = before.loops().len();
+        let moved = |id: LoopId| LoopId::new(id.index() + offset);
+        assert_eq!(appended.caches()[0].at, moved(tree.caches()[0].at));
+        assert_eq!(appended.local_caches()[0].at, moved(tree.local_caches()[0].at));
+        let vars = |tree: &LoopTree, id| tree.exprs().vars(id);
+        let shifted: Vec<_> = vars(&tree, tree.reindexed()[0].coordinates[0])
+            .into_iter()
+            .map(|var| VarId::new(var.index() + offset))
+            .collect();
+        assert_eq!(vars(&appended, appended.reindexed()[0].coordinates[0]), shifted);
+    }
+}
