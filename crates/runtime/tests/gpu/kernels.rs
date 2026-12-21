@@ -384,7 +384,7 @@ fn a_softmax_sum_on_tensor_cores_matches_with_hidden_keys() {
     let compute = typed_attention(extents, true, DType::F16);
     let kernel = flash(&compute, at_key_steps).validate(&crate::device::target()).unwrap().lower();
 
-    let tensors = inputs.typed_tensors(extents, DType::F16);
+    let tensors = inputs.half_tensors(extents);
     let _interpreted = match_interpreter(&kernel, &tensors, "tensorized softmax sum").unwrap();
 }
 
