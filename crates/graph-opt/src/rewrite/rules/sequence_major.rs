@@ -67,3 +67,44 @@ fn rule(name: &'static str, mask: AttentionMask) -> RewriteRule {
 fn transposed(value: Pattern, capture: Capture) -> Pattern {
     Pattern::Op { op: "transpose", operands: vec![value], capture }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::sequence_major;
+    use crate::rewrite::{GreedyEngine, RewriteEngine};
+    use ptxc_graph::text::parse;
+
+    /// Attention of transposed sequence-major operands, `mask` its mask
+    /// attribute and `operand` its mask operand, its output transposed back.
+    fn transposed_attention(mask: &str, operand: &str) -> String {
+        let attention = format!(
+            "attention<layout=heads, mask={mask}, causality=full, past=absent, present=absent, nonpad_lengths=absent, scale=0.5, precision=f32>"
+        );
+        format!(
+            "\
+graph(%q: f16[1, 4, 2, 4], %k: f16[1, 4, 2, 4], %v: f16[1, 4, 2, 4], %m: f16[1, 1, 4, 4]) {{
+  %0 = transpose<permutation=[0, 2, 1, 3]> %q : f16[1, 2, 4, 4]
+  %1 = transpose<permutation=[0, 2, 1, 3]> %k : f16[1, 2, 4, 4]
+  %2 = transpose<permutation=[0, 2, 1, 3]> %v : f16[1, 2, 4, 4]
+  %3 = {attention} %0, %1, %2{operand} : f16[1, 2, 4, 4]
+  %4 = transpose<permutation=[0, 2, 1, 3]> %3 : f16[1, 4, 2, 4]
+  return %4
+}}
+"
+        )
+    }
+
+    fn applied(text: &str) -> Vec<&'static str> {
+        let mut graph = parse(text, &[]).unwrap();
+        GreedyEngine.apply(&mut graph, &sequence_major()).unwrap()
+    }
+
+    #[test]
+    fn masked_and_unmasked_attention_are_each_rewritten_by_the_rule_named_for_them() {
+        let masked = transposed_attention("additive", ", %m");
+        let unmasked = transposed_attention("none", "");
+
+        assert_eq!(applied(&masked), ["sequence-major-masked-attention"]);
+        assert_eq!(applied(&unmasked), ["sequence-major-attention"]);
+    }
+}

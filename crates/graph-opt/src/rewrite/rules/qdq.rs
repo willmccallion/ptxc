@@ -301,5 +301,21 @@ graph(%x: u8[1, 1, 2, 2], %w: i8[1, 1, 1, 1], %b: i32[1]) {{
         assert_eq!(applied(gemm), ["dequantized-gemm-transposed-b-plus-c"]);
         assert_eq!(applied(&conv(bias, ", %2")), ["quantized-biased-conv"]);
         assert_eq!(applied(&conv("", "")), ["quantized-conv"]);
+        assert_eq!(applied(&fp8_conv(", %b")), ["fp8-dequantized-conv-plus-bias"]);
+        assert_eq!(applied(&fp8_conv("")), ["fp8-dequantized-conv"]);
+    }
+
+    /// An FP8 convolution of dequantized operands into f32, plus `operand`.
+    fn fp8_conv(operand: &str) -> String {
+        format!(
+            "\
+graph(%x: f8e4m3fn[1, 1, 2, 2], %w: f8e4m3fn[1, 1, 1, 1], %b: f32[1]) {{
+  %0 = dequantize<params=[f8e4m3fn, [0.5, 0]], output=f32> %x : f32[1, 1, 2, 2]
+  %1 = dequantize<params=[f8e4m3fn, [0.25, 0]], output=f32> %w : f32[1, 1, 1, 1]
+  %2 = conv<groups=1, axes=[[1, 1, 0, 0], [1, 1, 0, 0]]> %0, %1{operand} : f32[1, 1, 2, 2]
+  return %2
+}}
+"
+        )
     }
 }

@@ -4,10 +4,11 @@ use ptxc_graph::Graph;
 use ptxc_graph_opt::{PassReport, Simplify};
 use ptxc_interp::Interpreter;
 
-/// `sqrt(2 / pi)` and 0.044715 rounded to f32 and to f16, as GPT-2's f32
-/// and f16 exports write them.
+/// `sqrt(2 / pi)` and 0.044715 rounded to f32, f16 and bf16, as GPT-2's
+/// exports in each write them.
 const F32_CONSTANTS: [&str; 2] = ["0.7978845834732056", "0.044714998453855515"];
 const F16_CONSTANTS: [&str; 2] = ["0.7978515625", "0.044708251953125"];
+const BF16_CONSTANTS: [&str; 2] = ["0.796875", "0.044677734375"];
 
 /// Which operand of each commutative op comes first.
 #[derive(Clone, Copy)]
@@ -67,7 +68,9 @@ graph(%x: {float}[2, 3]) {{
 
 #[test]
 fn gelus_tanh_form_as_gpt2_exports_it_is_one_gelu() {
-    for (float, constants) in [("f32", F32_CONSTANTS), ("f16", F16_CONSTANTS)] {
+    for (float, constants) in
+        [("f32", F32_CONSTANTS), ("f16", F16_CONSTANTS), ("bf16", BF16_CONSTANTS)]
+    {
         let (after, report) = run(&Simplify, &written_out(float, constants, Order::Exported));
 
         assert_eq!(after, gelu(float), "{float}");

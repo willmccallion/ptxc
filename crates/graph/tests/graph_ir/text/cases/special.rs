@@ -105,7 +105,7 @@ pub(in crate::text) fn resize() -> Vec<(Op, Vec<TensorType>)> {
     ]
 }
 
-/// Attention in both layouts, with and without every optional part.
+/// Attention in each layout, with and without every optional part.
 pub(in crate::text) fn attention() -> Vec<(Op, Vec<TensorType>)> {
     let full = AttentionAttrs {
         layout: AttentionLayout::Packed {
@@ -142,5 +142,12 @@ pub(in crate::text) fn attention() -> Vec<(Op, Vec<TensorType>)> {
     ];
     let plain_operands =
         vec![f32_type(&[2, 4, 5, 16]), f32_type(&[2, 2, 7, 16]), f32_type(&[2, 2, 7, 16])];
-    vec![(Op::Attention(full), full_operands), (Op::Attention(plain), plain_operands)]
+    let sequence_major = AttentionAttrs { layout: AttentionLayout::SequenceMajor, ..plain };
+    let sequence_major_operands =
+        vec![f32_type(&[2, 5, 4, 16]), f32_type(&[2, 7, 4, 16]), f32_type(&[2, 7, 4, 16])];
+    vec![
+        (Op::Attention(full), full_operands),
+        (Op::Attention(plain), plain_operands),
+        (Op::Attention(sequence_major), sequence_major_operands),
+    ]
 }

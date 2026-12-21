@@ -308,9 +308,12 @@ fn fp8_operands_give_only_a_float_qconv_and_never_beside_integers() {
     let mixed = QConvAttrs { input: per_tensor(QuantDType::F8E4M3Fn), ..float_qconv(DType::F32) };
 
     let quantized = fp8_input(QuantizedOutput::Quantized(per_tensor(QuantDType::U8)));
+    let mixed_quantized =
+        QConvAttrs { input: per_tensor(QuantDType::F8E4M3Fn), ..qconv(per_tensor(QuantDType::U8)) };
 
     assert_eq!(quantized.infer(&[&x, &fp8_w]), Err(TypeError::UnsupportedDType(DType::F8E4M3Fn)));
     assert_eq!(mixed.infer(&[&x, &w]), Err(TypeError::UnsupportedDType(DType::I8)));
+    assert_eq!(mixed_quantized.infer(&[&x, &w]), Err(TypeError::UnsupportedDType(DType::F8E4M3Fn)));
 }
 
 #[test]
