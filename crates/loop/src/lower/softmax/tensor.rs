@@ -15,7 +15,7 @@ use crate::compute::{BinaryOp, IterVarId, Scalar, TensorExpr, VarName};
 use crate::expr::{ExprId, VarId};
 use crate::lower::context::Lowerer;
 use crate::lower::guards::largest_at;
-use crate::schedule::{LoopAnnotation, LoopId, LoopKind, TensorizedSoftmax, ThreadAxis};
+use crate::schedule::{CacheId, LoopAnnotation, LoopId, LoopKind, TensorizedSoftmax, ThreadAxis};
 use crate::stmt::{BufferId, Condition, FragmentTile, KernelVar, Stmt, ValueExpr};
 use ptxc_core::{DType, Idx};
 use ptxc_target::MmaShape;
@@ -63,13 +63,14 @@ impl Lowerer<'_, '_> {
         (axis, logit, visible): (IterVarId, &TensorExpr, Option<ExprId>),
     ) -> Stmt {
         let steps = self.steps(tile, axis);
-        let fragments = self.softmax_fragments(tile, &steps);
+        let once = self.queries_staged_once(tile, &steps);
+        let fragments = self.softmax_fragments(tile, &steps, once.is_some());
         let rows = self.warp_rows(tile);
         let init = self.initial_state(&rows, &fragments, &steps);
         let visible = visible.map(|visible| self.key_visible(axis, visible));
         let block: Vec<LoopId> = steps.block.into_iter().collect();
         let scored = Stmt::Seq(vec![
-            self.scores(tile, &fragments, &steps),
+            self.scores(tile, &fragments, &steps, once.is_none()),
             self.logits(tile, (logit, visible), &fragments),
         ]);
         let weighted = self.weighted_values(tile, &fragments, &steps);
@@ -88,7 +89,15 @@ impl Lowerer<'_, '_> {
         {
             let _first = self.fill_guards.insert(staged_at, needed);
         }
-        let keys = self.wrap_loops(&steps.keys, per_key);
+        let keys = match once {
+            Some(split) => {
+                let (outer, inner) = steps.keys.split_at(split + 1);
+                let loaded = self.query_fragments(tile, &fragments, &steps);
+                let inner = self.wrap_loops(inner, per_key);
+                self.wrap_loops(outer, Stmt::Seq(vec![loaded, inner]))
+            }
+            None => self.wrap_loops(&steps.keys, per_key),
+        };
         let write_back = self.tensor_write_back(tile, &rows, &fragments, &steps);
         let buffers = fragments.buffers().into_iter().chain(rows.buffers());
         let body = Stmt::Seq(vec![init, keys, write_back]);
@@ -115,7 +124,38 @@ impl Lowerer<'_, '_> {
         Steps { keys, block, depth, elements }
     }
 
-    fn softmax_fragments(&mut self, tile: &TensorizedSoftmax, steps: &Steps) -> Fragments {
+    /// Where Q is staged at a loop over the keys outside the one K is, so
+    /// one fill serves every step: that loop's position among the key
+    /// steps, after which a warp loads its Q fragments once.
+    fn queries_staged_once(&self, tile: &TensorizedSoftmax, steps: &Steps) -> Option<usize> {
+        let at = |cache: CacheId| self.tree.caches()[cache.index()].at;
+        let (queries, keys) = (at(tile.queries.cache), at(tile.keys.cache));
+        let outside = steps.keys.iter().position(|&id| id == queries)?;
+        let inside = steps.keys.iter().position(|&id| id == keys)?;
+        (outside < inside).then_some(outside)
+    }
+
+    /// A warp's Q fragments, one per step of the depth, loaded from Q's
+    /// tile.
+    fn query_fragments(
+        &mut self,
+        tile: &TensorizedSoftmax,
+        fragments: &Fragments,
+        steps: &Steps,
+    ) -> Stmt {
+        let [m, _, _] = tile.tile.loops.map(|id| VarId::new(id.index()));
+        let depth = VarId::new(tile.depth.index());
+        let (source, at) = self.operand_access_at(&tile.queries, [m, depth], [0, 0]);
+        let load = Stmt::FragmentLoad { fragment: fragments.queries, source, at };
+        self.wrap_loops(&steps.depth, load)
+    }
+
+    fn softmax_fragments(
+        &mut self,
+        tile: &TensorizedSoftmax,
+        steps: &Steps,
+        held: bool,
+    ) -> Fragments {
         let instruction = tile.tile.instruction;
         let MmaShape { m, n, k } = instruction.shape;
         let (half, float) = (instruction.multiplicands, DType::F32);
@@ -126,7 +166,11 @@ impl Lowerer<'_, '_> {
             .map(|tile| self.score_tile(buffer, (tile, score_tiles), steps))
             .collect();
         Fragments {
-            queries: self.fragment_array(("queries", half), [m, k], &[]),
+            queries: self.fragment_array(
+                ("queries", half),
+                [m, k],
+                if held { &steps.depth } else { &[] },
+            ),
             keys: self.fragment_array(("keys", half), [k, n], &[]),
             scores,
             probabilities: self.fragment_array(("probabilities", half), [m, k], &[]),
@@ -156,15 +200,24 @@ impl Lowerer<'_, '_> {
     /// The scores of the current keys: each score tile zeroed, then for each
     /// step of the depth, the queries' tile and each keys' tile loaded and
     /// multiplied.
-    fn scores(&mut self, tile: &TensorizedSoftmax, fragments: &Fragments, steps: &Steps) -> Stmt {
+    fn scores(
+        &mut self,
+        tile: &TensorizedSoftmax,
+        fragments: &Fragments,
+        steps: &Steps,
+        load_queries: bool,
+    ) -> Stmt {
         let instruction = tile.tile.instruction;
         let [m, _, k] = tile.tile.loops.map(|id| VarId::new(id.index()));
         let depth = VarId::new(tile.depth.index());
         let zero = Scalar::zero(DType::F32);
         let fills =
             fragments.scores.iter().map(|&fragment| Stmt::FragmentFill { fragment, value: zero });
-        let (source, at) = self.operand_access_at(&tile.queries, [m, depth], [0, 0]);
-        let mut product = vec![Stmt::FragmentLoad { fragment: fragments.queries, source, at }];
+        let mut product = Vec::new();
+        if load_queries {
+            let (source, at) = self.operand_access_at(&tile.queries, [m, depth], [0, 0]);
+            product.push(Stmt::FragmentLoad { fragment: fragments.queries, source, at });
+        }
         let width = i64::try_from(instruction.shape.n.get()).unwrap_or(i64::MAX);
         for (index, &scores) in fragments.scores.iter().enumerate() {
             let start = width * i64::try_from(index).unwrap_or(i64::MAX);
@@ -232,7 +285,9 @@ impl Lowerer<'_, '_> {
     /// sees it. Every warp skips a step the block does not see, so its
     /// tiles need not be filled (D145).
     fn seen_by_block(&mut self, visible: Condition, steps: &Steps) -> Option<(LoopId, Condition)> {
-        let staged_at = self.tree.caches().first()?.at;
+        let position = |id: LoopId| self.tree.nest().iter().position(|&nested| nested == id);
+        let staged_at =
+            self.tree.caches().iter().map(|cache| cache.at).max_by_key(|&at| position(at))?;
         let rows: Vec<(VarId, i64)> = self
             .tree
             .nest()

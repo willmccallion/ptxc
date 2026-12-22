@@ -3684,3 +3684,25 @@ the old one.
 - **Reason:** GPT-2 at batch 8 and 512 tokens drops from 36.73 to
   35.62 ms, its 36 split kernels gone and attention within 0.3%; its
   perplexity holds (-0.002%).
+
+## D145. Attention holds Q in registers, steps 32 keys and skips hidden copies
+
+- **Context:** FlashAttention-2's kernel (D115, D136) staged Q, K and V at
+  each step of 64 keys over two pipeline stages: 48 KiB of shared memory
+  and 128 registers a thread, so two blocks, eight warps, shared an SM.
+  Each step copied Q again and each 16 keys loaded its fragments again,
+  though a block's queries never change; and causal attention copied K
+  and V for steps no row of the block sees (D119). Attention took 4.42
+  ms of GPT-2 at batch 8 and 512 tokens and 0.66 ms of BERT-base (#334).
+- **Choice:** as FlashAttention-2 does, the rule stages Q once, at a loop
+  of one iteration over all the keys outside the pipelined steps, and the
+  lowering loads each warp's Q fragments into registers once after that
+  fill; the default steps 32 keys rather than 64, which keeps a block's
+  tiles in 24 KiB, so four blocks share an SM. A loop's fills may carry a
+  guard: a causal softmax sum's steps copy their tiles only where the
+  step's first key is visible to the block's last row, which every warp
+  that skips the step implies.
+- **Reason:** at batch 8 in f16, attention drops from 4.42 to 3.01 ms on
+  GPT-2 at 512 tokens and from 0.66 to 0.49 ms on BERT-base, past #334's
+  2x; GPT-2's perplexity holds (-0.001%) and BERT-base's outputs stay
+  within tolerance.

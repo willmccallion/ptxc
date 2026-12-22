@@ -1,8 +1,9 @@
 //! Softmax sums on tensor cores, as FlashAttention-2's kernel schedules
 //! attention (D115, D116): a block per tile of query rows of one batch and
-//! head, a warp per 16 of them on `threadIdx.y`; for each step of keys, Q,
-//! K and V staged in shared memory, then for each 16 keys of it both
-//! products tensorized with the scores in registers.
+//! head, a warp per 16 of them on `threadIdx.y`; Q staged in shared memory
+//! once and held in each warp's registers (D145), then for each step of
+//! keys, K and V staged, and for each 16 keys of it both products
+//! tensorized with the scores in registers.
 
 use super::matmul_loops::{own_loop, parts, pipeline_step};
 use super::{bind, fused};
@@ -29,6 +30,11 @@ const TILE: u64 = 16;
 
 /// The output elements of one tile: `m16n8k16`'s `n`.
 const ELEMENTS: u64 = 8;
+
+/// The longest step of keys the default stages: 32 keys keep a block's
+/// tiles in 24 KiB, so four blocks of four warps share an SM, where 64
+/// keys fit two (D145).
+const DEFAULT_KEY_STEP: u64 = 32;
 
 /// The stages a key step's copies are pipelined over: 2 loads the next
 /// step's tiles while this step's multiply, as shared memory allows.
@@ -69,20 +75,24 @@ impl ScheduleRule for FlashAttention {
         SearchSpace::new(vec![WARPS, KEY_TILE, STAGES])
     }
 
-    /// The most warps and the longest key tile that divide the queries and
-    /// keys, so no tile overhangs, pipelined over two stages.
+    /// The most warps and the longest key tile up to `DEFAULT_KEY_STEP`
+    /// that divide the queries and keys, so no tile overhangs, pipelined
+    /// over two stages.
     fn default_point(&self, compute: &Arc<ComputeDef>, target: &Target) -> Point {
         let extent = |axis: IterVarId| compute.iter_vars()[axis].extent.get();
         let Some(found) = attention(compute, target) else {
             return Point::new(vec![1, TILE, PIPELINED]);
         };
-        let largest = |knob: Knob, total: u64, unit: u64| {
-            let dividing =
-                knob.values.iter().copied().filter(|&value| total.is_multiple_of(value * unit));
+        let largest = |knob: Knob, total: u64, unit: u64, most: u64| {
+            let dividing = knob
+                .values
+                .iter()
+                .copied()
+                .filter(|&value| value <= most && total.is_multiple_of(value * unit));
             dividing.max().unwrap_or(1)
         };
-        let warps = largest(WARPS, extent(found.query), TILE);
-        let key_tile = largest(KEY_TILE, extent(found.key), 1);
+        let warps = largest(WARPS, extent(found.query), TILE, u64::MAX);
+        let key_tile = largest(KEY_TILE, extent(found.key), 1, DEFAULT_KEY_STEP);
         Point::new(vec![warps, key_tile, PIPELINED])
     }
 
@@ -111,8 +121,9 @@ pub(crate) fn is_default(compute: &ComputeDef, target: &Target) -> bool {
 }
 
 /// The nest: batch and query blocks on `blockIdx.x`, `warps` warps of 16
-/// rows on `threadIdx.y`, steps of `key_tile` keys staging Q, K and V, then
-/// steps of 16 keys, of the depth and of 8 elements, then the tile.
+/// rows on `threadIdx.y`, one iteration over all the keys staging Q, steps
+/// of `key_tile` keys staging K and V, then steps of 16 keys, of the depth
+/// and of 8 elements, then the tile.
 fn flash(
     schedule: &mut Schedule<Open>,
     (found, target): (&Attention, &Target),
@@ -124,17 +135,31 @@ fn flash(
         [found.query, found.elements, found.key, found.depth].map(|axis| own_loop(schedule, axis));
     let [blocks, warp, m] = parts(schedule, query?, &[warps, TILE])?;
     let [element_steps, n] = parts(schedule, elements?, &[ELEMENTS])?;
-    let [key_steps, key_tiles, k] = parts(schedule, key?, &[key_tile / TILE, TILE])?;
+    let steps = schedule.compute().iter_vars()[found.key].extent.get().div_ceil(key_tile);
+    let [once, key_steps, key_tiles, k] = parts(schedule, key?, &[steps, key_tile / TILE, TILE])?;
     let [depth_steps, depth] = parts(schedule, depth?, &[TILE])?;
     let mut order = batch.clone();
-    order.extend([blocks, warp, key_steps, key_tiles, depth_steps, element_steps, m, n, k, depth]);
+    order.extend([
+        blocks,
+        warp,
+        once,
+        key_steps,
+        key_tiles,
+        depth_steps,
+        element_steps,
+        m,
+        n,
+        k,
+        depth,
+    ]);
     schedule.apply(Primitive::Reorder { order })?;
     let grid: Vec<LoopId> = batch.into_iter().chain([blocks]).collect();
     if let Some(grid) = fused(schedule, &grid)? {
         bind(schedule, grid, ThreadAxis::BlockX)?;
     }
     bind(schedule, warp, ThreadAxis::ThreadY)?;
-    for tensor in [found.queries, found.keys, found.values] {
+    schedule.apply(Primitive::CacheRead { tensor: found.queries, at: once })?;
+    for tensor in [found.keys, found.values] {
         schedule.apply(Primitive::CacheRead { tensor, at: key_steps })?;
     }
     for loop_ in [key_tiles, depth_steps, element_steps] {

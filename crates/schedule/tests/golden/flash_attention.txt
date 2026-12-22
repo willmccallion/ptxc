@@ -1,0 +1,114 @@
+kernel attention(%q: f16[4096] read, %k: f16[4096] read, %v: f16[4096] read, %y: f16[4096] write)
+  grid(1, 1, 1) block(32, 4, 1) smem 24576
+  %row.0 = blockIdx.x
+  %row.1 = threadIdx.y
+  %lane = threadIdx.x
+  alloc %queries: f16[1024] fragment<16x16> {
+    alloc %keys: f16[128] fragment<16x8> {
+      alloc %scores: f32[512] fragment<16x8> {
+        alloc %probabilities: f16[256] fragment<16x16> {
+          alloc %values: f16[128] fragment<16x8> {
+            alloc %output: f32[1024] fragment<16x8> {
+              alloc %max: f32[16] fragment<16x1> {
+                alloc %previous: f32[16] fragment<16x1> {
+                  alloc %shift: f32[16] fragment<16x1> {
+                    alloc %rescale: f32[16] fragment<16x1> {
+                      alloc %total: f32[16] fragment<16x1> {
+                        %max[0] = fill(-inf:f32)
+                        %total[0] = fill(0.0:f32)
+                        for %e.0 in 8 unroll {
+                          %output[%e.0] = fill(0.0:f32)
+                        }
+                        alloc %q_tile: f16[4096] shared {
+                          for %key.0 in 1 {
+                            barrier
+                            for %q_fill in 4 {
+                              %q_tile[(%row.1 * 32 + %lane + %q_fill * 128) * 8] <- async %q[%row.1 * 256 + %row.0 * 4096 + %lane * 8 + %q_fill * 1024] run 8
+                            }
+                            async commit
+                            async wait 0
+                            barrier
+                            for %d.0 in 4 unroll {
+                              %queries[%d.0] = tile %q_tile[%row.1 * 1024 + %d.0 * 16] stride 64
+                            }
+                            alloc %k_tile: f16[4096] shared {
+                              alloc %v_tile: f16[4096] shared {
+                                barrier
+                                for %k_fill in 2 {
+                                  %k_tile[(%row.1 * 32 + %k_fill * 128 + %lane) * 8] <- async %k[%row.1 * 256 + %key.0 * 4096 + %k_fill * 1024 + %lane * 8] run 8
+                                }
+                                for %v_fill in 2 {
+                                  %v_tile[(%row.1 * 32 + %lane + %v_fill * 128) * 8] <- async %v[%row.1 * 256 + %key.0 * 4096 + %lane * 8 + %v_fill * 1024] run 8
+                                }
+                                async commit
+                                for %key.1 in 2 {
+                                  async wait 0
+                                  barrier
+                                  if %key.1 + 1 < 2 {
+                                    for %k_fill in 2 {
+                                      %k_tile[%key.1 * 2048 + 2048 + (%row.1 * 32 + %lane + %k_fill * 128) * 8] <- async %k[%row.1 * 256 + %key.1 * 2048 + %key.0 * 4096 + %lane * 8 + %k_fill * 1024 + 2048] run 8
+                                    }
+                                    for %v_fill in 2 {
+                                      %v_tile[%key.1 * 2048 + 2048 + (%row.1 * 32 + %lane + %v_fill * 128) * 8] <- async %v[%row.1 * 256 + %key.1 * 2048 + %key.0 * 4096 + %lane * 8 + %v_fill * 1024 + 2048] run 8
+                                    }
+                                  }
+                                  async commit
+                                  for %key.2 in 2 unroll {
+                                    %scores[%key.2 * 2] = fill(0.0:f32)
+                                    %scores[%key.2 * 2 + 1] = fill(0.0:f32)
+                                    for %d.0 in 4 unroll {
+                                      %keys[0] = tile %k_tile[%key.2 * 1024 + %key.1 * 2048 + %d.0 * 16] stride 64 transposed
+                                      %scores[%key.2 * 2] = mma.m16n8k16.f16.f32(%queries[%d.0], %keys[0], %scores[%key.2 * 2])
+                                      %keys[0] = tile %k_tile[%key.2 * 1024 + %key.1 * 2048 + %d.0 * 16 + 512] stride 64 transposed
+                                      %scores[%key.2 * 2 + 1] = mma.m16n8k16.f16.f32(%queries[%d.0], %keys[0], %scores[%key.2 * 2 + 1])
+                                    }
+                                    %scores[%key.2 * 2] = update (%row.2, %key) mul(0.5:f32, element(%scores))
+                                    %scores[%key.2 * 2 + 1] = update (%row.2, %key) mul(0.5:f32, element(%scores))
+                                  }
+                                  %previous[0] = update (%row, %one) aligned(%max[0])
+                                  for %key.2 in 2 unroll {
+                                    %max[0] = reduce_rows<reduce_max>(%scores[%key.2 * 2], %max[0])
+                                    %max[0] = reduce_rows<reduce_max>(%scores[%key.2 * 2 + 1], %max[0])
+                                  }
+                                  %shift[0] = update (%row, %one) select(isinf<negative>(aligned(%max[0])), 0.0:f32, aligned(%max[0]))
+                                  %rescale[0] = update (%row, %one) fast_exp(sub(aligned(%previous[0]), aligned(%shift[0])))
+                                  for %key.2 in 2 unroll {
+                                    %scores[%key.2 * 2] = update (%at_row, %at_column) fast_exp(sub(element(%scores), aligned(%shift[0])))
+                                    %scores[%key.2 * 2 + 1] = update (%at_row, %at_column) fast_exp(sub(element(%scores), aligned(%shift[0])))
+                                  }
+                                  %total[0] = update (%row, %one) mul(element(%total), aligned(%rescale[0]))
+                                  for %key.2 in 2 unroll {
+                                    %total[0] = reduce_rows<sum>(%scores[%key.2 * 2], %total[0])
+                                    %total[0] = reduce_rows<sum>(%scores[%key.2 * 2 + 1], %total[0])
+                                  }
+                                  for %e.0 in 8 unroll {
+                                    %output[%e.0] = update (%at_row, %at_column) mul(element(%output), aligned(%rescale[0]))
+                                  }
+                                  for %key.2 in 2 unroll {
+                                    %probabilities[0] = pack(%scores[%key.2 * 2])
+                                    for %e.0 in 8 unroll {
+                                      %values[0] = tile %v_tile[%e.0 * 8 + %key.2 * 1024 + %key.1 * 2048] stride 64
+                                      %output[%e.0] = mma.m16n8k16.f16.f32(%probabilities[0], %values[0], %output[%e.0])
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                        for %e.0 in 8 unroll {
+                          each %output[%e.0] as (%row.2, %e.1) {
+                            %y[%row.2 * 64 + %row.1 * 1024 + %row.0 * 4096 + %e.1 + %e.0 * 8] = cast<f16>(div(element(%output), aligned(%total[0])))
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }

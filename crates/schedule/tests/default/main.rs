@@ -239,6 +239,15 @@ fn bf16_attention_takes_flash_attention_on_bf16_tensor_cores() {
 }
 
 #[test]
+fn flash_attention_stages_q_once_and_holds_it_in_registers_across_its_keys() {
+    let extents = Attention { rows: 64, keys: 64, depth: 64, width: 64 };
+
+    let (text, _) = scheduled(typed_attention(extents, false, DType::F16));
+
+    golden::check("flash_attention.txt", &text).unwrap();
+}
+
+#[test]
 fn half_precision_attention_whose_tiles_divide_it_takes_flash_attention() {
     let target = preset(SmVersion::SM_89).unwrap();
     let divided = Attention { rows: 128, keys: 96, depth: 64, width: 64 };
