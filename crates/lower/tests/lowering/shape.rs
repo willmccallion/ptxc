@@ -140,8 +140,12 @@ fn negated_reshape(from: &[u64], to: &[u64]) -> String {
 fn a_reshape_splitting_axes_reads_each_at_its_parts_row_major_position() {
     let split = negated_reshape(&[2, 8, 16], &[2, 8, 2, 8]);
     let merged = negated_reshape(&[2, 8, 2, 8], &[2, 8, 16]);
+    let unit_in = negated_reshape(&[2, 8, 16, 1], &[2, 8, 2, 8]);
+    let unit_out = negated_reshape(&[2, 8, 16], &[2, 8, 1, 2, 8]);
 
     assert!(split.contains("%i2 * 8 + %i3"), "{split}");
-    assert!(!split.contains("floordiv"), "{split}");
+    for affine in [&split, &unit_in, &unit_out] {
+        assert!(!affine.contains("floordiv"), "{affine}");
+    }
     assert!(merged.contains("floordiv"), "{merged}");
 }
