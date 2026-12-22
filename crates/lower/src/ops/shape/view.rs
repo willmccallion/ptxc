@@ -37,14 +37,16 @@ pub(in crate::ops) fn reshape(
 
 /// For a reshape from `input` to `output` that splits each input axis into
 /// a run of output axes, in order, each input axis's run; `None` for one
-/// that merges axes or moves them across others.
+/// that merges axes or moves them across others. An input axis of one
+/// element takes no output axes, its index always 0, and output axes of
+/// one element join the run after them.
 fn split_runs(input: &[Dim], output: &[Dim]) -> Option<Vec<Range<usize>>> {
     let mut runs = Vec::with_capacity(input.len());
     let mut next = 0;
     for &dim in input {
         let start = next;
         let mut product = 1_u64;
-        while product < dim.get() || (next == start && next < output.len()) {
+        while product < dim.get() {
             product = product.checked_mul(output.get(next)?.get())?;
             next += 1;
         }
