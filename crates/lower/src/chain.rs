@@ -116,8 +116,9 @@ impl LoweredGroup {
 }
 
 /// `stages[first..=last]` as a chain, if every stage of it but the last
-/// writes one intermediate, read by a later stage of it and by no stage
-/// outside it.
+/// writes one intermediate that no stage after it reads. A stage reads only
+/// what earlier ones write, and `ComputeChain::new` requires each to be
+/// read by a later stage of the chain.
 fn chain_of(stages: &[Stage], first: usize, last: usize) -> Option<StageChain<'_>> {
     let run = &stages[first..=last];
     let (_, produced) = run.split_last()?;
@@ -129,16 +130,11 @@ fn chain_of(stages: &[Stage], first: usize, last: usize) -> Option<StageChain<'_
         })
         .collect();
     let produced = produced?;
-    let read_in = |range: &[Stage], binding: &Binding| {
-        range.iter().any(|stage| stage.inputs().iter().any(|input| input == binding))
+    let after = &stages[last + 1..];
+    let read_after = |binding: &Binding| {
+        after.iter().any(|stage| stage.inputs().iter().any(|input| input == binding))
     };
-    let (before, after) = (&stages[..first], &stages[last + 1..]);
-    let kept = produced.iter().enumerate().all(|(position, binding)| {
-        read_in(&run[position + 1..], binding)
-            && !read_in(before, binding)
-            && !read_in(after, binding)
-    });
-    if !kept {
+    if produced.iter().any(read_after) {
         return None;
     }
     wired(run, &produced)
@@ -179,4 +175,98 @@ fn param_of(
     }
     reads.push(binding);
     params.push(param.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GroupKernel;
+    use crate::stage::{Binding, IntermediateId, LoweredGroup, Stage};
+    use ptxc_core::{DType, Dim, Idx, IndexVec, Shape};
+    use ptxc_graph::{Layout, TensorType, ValueId};
+    use ptxc_loop::{
+        BinaryOp, ComputeBuilder, ComputeDef, ComputeName, ReduceOp, TensorExpr, TensorName,
+        VarName,
+    };
+    use std::sync::Arc;
+
+    fn shape(dims: &[u64]) -> Shape {
+        Shape::new(dims.iter().copied().map(Dim::new).collect()).unwrap()
+    }
+
+    /// `mean[r] = sum over c of x[r, c]`.
+    fn row_sum() -> Arc<ComputeDef> {
+        let mut compute = ComputeBuilder::new(ComputeName::new("sum"));
+        let x = compute.input(TensorName::new("x"), DType::F32, shape(&[4, 6]));
+        let (_, row) = compute.spatial(VarName::new("r"), Dim::new(4));
+        let (axis, column) = compute.reduce_axis(VarName::new("c"), Dim::new(6));
+        let body = Box::new(TensorExpr::load(x, vec![row, column]));
+        compute.output(
+            TensorName::new("sum"),
+            TensorExpr::Reduce { op: ReduceOp::Sum, axes: vec![axis], body },
+        );
+        Arc::new(compute.finish().unwrap())
+    }
+
+    /// `y[r, c] = x[r, c] - sum[r]`.
+    fn centered() -> Arc<ComputeDef> {
+        let mut compute = ComputeBuilder::new(ComputeName::new("centered"));
+        let x = compute.input(TensorName::new("x"), DType::F32, shape(&[4, 6]));
+        let sum = compute.input(TensorName::new("sum"), DType::F32, shape(&[4]));
+        let (_, row) = compute.spatial(VarName::new("r"), Dim::new(4));
+        let (_, column) = compute.spatial(VarName::new("c"), Dim::new(6));
+        let difference = TensorExpr::Binary(
+            BinaryOp::Sub,
+            Box::new(TensorExpr::load(x, vec![row, column])),
+            Box::new(TensorExpr::load(sum, vec![row])),
+        );
+        compute.output(TensorName::new("y"), difference);
+        Arc::new(compute.finish().unwrap())
+    }
+
+    /// `w = z`, a stage reading none of the others' tensors.
+    fn copied() -> Arc<ComputeDef> {
+        let mut compute = ComputeBuilder::new(ComputeName::new("copy"));
+        let z = compute.input(TensorName::new("z"), DType::F32, shape(&[4]));
+        let (_, row) = compute.spatial(VarName::new("r"), Dim::new(4));
+        compute.output(TensorName::new("w"), TensorExpr::load(z, vec![row]));
+        Arc::new(compute.finish().unwrap())
+    }
+
+    fn value(index: usize) -> Binding {
+        Binding::Value(ValueId::new(index))
+    }
+
+    /// The kernels of `stages`, joined by one intermediate of four rows.
+    fn kinds(stages: Vec<Stage>) -> Vec<String> {
+        let rows = TensorType::new(DType::F32, shape(&[4]), Layout::RowMajor);
+        let intermediates: IndexVec<IntermediateId, TensorType> = std::iter::once(rows).collect();
+        let group = LoweredGroup::new(intermediates, IndexVec::new(), stages);
+        group
+            .kernels()
+            .into_iter()
+            .map(|kernel| match kernel {
+                GroupKernel::Stage(stage) => stage.compute().name().to_string(),
+                GroupKernel::Chain(chain) => format!("chain of {}", chain.stages().len()),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn stages_around_a_chain_that_read_none_of_its_intermediates_leave_it_whole() {
+        let sum = Binding::Intermediate(IntermediateId::new(0));
+        let (x, y, z, w) = (value(0), value(1), value(2), value(3));
+        let chain = || {
+            vec![
+                Stage::new(row_sum(), std::iter::once(x).collect(), vec![sum]),
+                Stage::new(centered(), [x, sum].into_iter().collect(), vec![y]),
+            ]
+        };
+        let copy = || Stage::new(copied(), std::iter::once(z).collect(), vec![w]);
+
+        let after = kinds([chain(), vec![copy()]].concat());
+        let before = kinds([vec![copy()], chain()].concat());
+
+        assert_eq!(after, ["chain of 2", "copy"]);
+        assert_eq!(before, ["copy", "chain of 2"]);
+    }
 }
