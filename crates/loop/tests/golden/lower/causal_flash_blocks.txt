@@ -23,13 +23,15 @@ kernel attention(%q: f16[1024] read, %k: f16[2048] read, %v: f16[1024] read, %y:
                             alloc %v_tile: f16[512] shared {
                               for %key.0.0 in 2 {
                                 barrier
-                                for %q_fill in 2 {
-                                  %q_tile[(%row.0 * 32 + %q_fill * 64 + %lane) * 8] <- async %q[%row.0 * 256 + %q_fill * 512 + %lane * 8] run 8
+                                if %key.0.0 * 32 < 40 {
+                                  for %q_fill in 2 {
+                                    %q_tile[(%row.0 * 32 + %q_fill * 64 + %lane) * 8] <- async %q[%row.0 * 256 + %q_fill * 512 + %lane * 8] run 8
+                                  }
+                                  for %k_fill in 2 {
+                                    %k_tile[(%row.0 * 32 + %lane + %k_fill * 64) * 8] <- async %k[%row.0 * 256 + %key.0.0 * 1024 + %lane * 8 + %k_fill * 512] run 8
+                                  }
+                                  %v_tile[(%row.0 * 32 + %lane) * 8] <- async %v[%row.0 * 256 + %key.0.0 * 512 + %lane * 8] run 8
                                 }
-                                for %k_fill in 2 {
-                                  %k_tile[(%row.0 * 32 + %lane + %k_fill * 64) * 8] <- async %k[%row.0 * 256 + %key.0.0 * 1024 + %lane * 8 + %k_fill * 512] run 8
-                                }
-                                %v_tile[(%row.0 * 32 + %lane) * 8] <- async %v[%row.0 * 256 + %key.0.0 * 512 + %lane * 8] run 8
                                 async commit
                                 async wait 0
                                 barrier

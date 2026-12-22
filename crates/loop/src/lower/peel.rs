@@ -52,12 +52,14 @@ impl Lowerer<'_, '_> {
         (whole, last): (Stmt, Stmt),
     ) -> Stmt {
         let whole = match Interval::of_loop(before) {
-            Some(earlier) => self.with_range(var, earlier, |this| this.fill_before(tiles, whole)),
-            None => self.fill_before(tiles, whole),
+            Some(earlier) => {
+                self.with_range(var, earlier, |this| this.fill_before(tiles, var, whole))
+            }
+            None => self.fill_before(tiles, var, whole),
         };
         let looped = Stmt::For { var, extent: before, kind, body: Box::new(whole) };
         let at = self.extent(before);
-        let last = self.fill_before(tiles, last);
+        let last = self.fill_before(tiles, var, last);
         Stmt::Seq(vec![looped, Stmt::Let { var, value: at, body: Box::new(last) }])
     }
 }

@@ -194,7 +194,8 @@ fn a_warp_skips_the_keys_past_its_rows_after(past: u64) {
     let unlimited = lower(flash(&typed_attention(extents, false, DType::F16), at_key_steps));
     let branches =
         |kernel: &ptxc_loop::LoweredKernel| ptxc_loop::print_kernel(kernel).matches("if ").count();
-    assert_eq!(branches(&kernel), branches(&unlimited) + 1, "the skip of hidden keys");
+    // A warp's skip of its hidden keys, and the block's of their copies.
+    assert_eq!(branches(&kernel), branches(&unlimited) + 2, "the skips of hidden keys");
 }
 
 /// The flash nest with its steps of 16 keys split into blocks of `steps`,

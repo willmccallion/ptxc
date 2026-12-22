@@ -15,7 +15,7 @@ use crate::compute::{BinaryOp, IterVarId, Scalar, TensorExpr, VarName};
 use crate::expr::{ExprId, VarId};
 use crate::lower::context::Lowerer;
 use crate::lower::guards::largest_at;
-use crate::schedule::{LoopAnnotation, LoopId, LoopKind, TensorizedSoftmax};
+use crate::schedule::{LoopAnnotation, LoopId, LoopKind, TensorizedSoftmax, ThreadAxis};
 use crate::stmt::{BufferId, Condition, FragmentTile, KernelVar, Stmt, ValueExpr};
 use ptxc_core::{DType, Idx};
 use ptxc_target::MmaShape;
@@ -83,6 +83,11 @@ impl Lowerer<'_, '_> {
             Some(condition) => Stmt::If { condition, then: Box::new(per_key), otherwise: None },
             None => per_key,
         };
+        if let Some((staged_at, needed)) =
+            visible.and_then(|visible| self.seen_by_block(visible, &steps))
+        {
+            let _first = self.fill_guards.insert(staged_at, needed);
+        }
         let keys = self.wrap_loops(&steps.keys, per_key);
         let write_back = self.tensor_write_back(tile, &rows, &fragments, &steps);
         let buffers = fragments.buffers().into_iter().chain(rows.buffers());
@@ -219,6 +224,47 @@ impl Lowerer<'_, '_> {
             first_key = self.kernel.exprs.substitute(first_key, VarId::new(block.index()), zero);
         }
         Some(Condition { index: self.simplify(first_key), bound: self.simplify(bound) })
+    }
+
+    /// The loop Q, K and V are staged at, and the condition over it under
+    /// which a step's first key is visible to some row of the block: its
+    /// last warp's last row, where the limit provably grows with the row,
+    /// sees it. Every warp skips a step the block does not see, so its
+    /// tiles need not be filled (D145).
+    fn seen_by_block(&mut self, visible: Condition, steps: &Steps) -> Option<(LoopId, Condition)> {
+        let staged_at = self.tree.caches().first()?.at;
+        let rows: Vec<(VarId, i64)> = self
+            .tree
+            .nest()
+            .iter()
+            .filter(|&&id| self.is_block_row(id))
+            .map(|&id| {
+                Some((
+                    VarId::new(id.index()),
+                    i64::try_from(self.tree.loops()[id].extent.get()).ok()? - 1,
+                ))
+            })
+            .collect::<Option<_>>()?;
+        let bound = largest_at(&mut self.kernel.exprs, visible.bound, &rows)?;
+        let zero = self.constant(0);
+        let inner = steps.keys.iter().copied().chain(steps.block).filter(|&id| id != staged_at);
+        let key_tile = self.tree.tensorized().map(|tile| tile.loops[2]);
+        let mut first_key = visible.index;
+        for id in inner.chain(key_tile) {
+            first_key = self.kernel.exprs.substitute(first_key, VarId::new(id.index()), zero);
+        }
+        Some((
+            staged_at,
+            Condition { index: self.simplify(first_key), bound: self.simplify(bound) },
+        ))
+    }
+
+    /// Whether loop `id` numbers a block's query rows: a warp's rows, the
+    /// tile's `m`, or its warps, on `threadIdx.y`.
+    fn is_block_row(&self, id: LoopId) -> bool {
+        let found = &self.tree.loops()[id];
+        let tile_rows = self.tree.tensorized().is_some_and(|tile| tile.loops[0] == id);
+        tile_rows || found.annotation == LoopAnnotation::Bound(ThreadAxis::ThreadY)
     }
 
     /// The probabilities packed into a multiplicand, then for each output

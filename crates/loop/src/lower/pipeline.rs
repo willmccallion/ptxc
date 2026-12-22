@@ -47,8 +47,9 @@ impl Lowerer<'_, '_> {
         let before = Dim::new(extent.get() - 1);
         steps.push(self.pipelined_loop((var, before), stages, tiles, whole));
         let at = self.extent(before);
+        let last_fills = self.fill_iteration(tiles, var, at);
         let last = Stmt::Seq(vec![
-            self.fill_iteration(tiles, var, at),
+            self.when_needed(var, at, last_fills),
             Stmt::AsyncCommit,
             Stmt::AsyncWait { pending: 0 },
             Stmt::Barrier,
@@ -71,7 +72,8 @@ impl Lowerer<'_, '_> {
         for iteration in 0..u64::from(stages.get() - 1) {
             if iteration < extent.get() {
                 let at = self.extent(Dim::new(iteration));
-                steps.push(self.fill_iteration(tiles, var, at));
+                let fills = self.fill_iteration(tiles, var, at);
+                steps.push(self.when_needed(var, at, fills));
             }
             steps.push(Stmt::AsyncCommit);
         }
@@ -116,7 +118,8 @@ impl Lowerer<'_, '_> {
             }
             None => self.fill_iteration(tiles, var, next),
         };
-        self.within(next, extent, fills)
+        let needed = self.when_needed(var, next, fills);
+        self.within(next, extent, needed)
     }
 
     /// The copies of `tiles` for the iteration where `var` is `at`, each
