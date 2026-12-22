@@ -15,6 +15,10 @@ pub(super) enum Role {
     /// It moves elements without arithmetic; fused only into the reads of
     /// its consumers, where it costs nothing.
     Transpose,
+    /// It reads a region of its input or the same elements under a new
+    /// shape: fused only into attention's reads and the movement reading
+    /// it, so attention reads its operands where a product wrote them.
+    Movement,
     /// It stays a group of its own: gathers, which read loaded indices,
     /// views, the other data movement, and ops of several outputs.
     Apart,
@@ -58,12 +62,10 @@ pub(super) const fn role(op: &Op) -> Role {
         | Op::Quantize(_)
         | Op::Dequantize(_) => Role::Elementwise,
         Op::Transpose(_) => Role::Transpose,
-        Op::Reshape(_)
-        | Op::Expand(_)
+        Op::Reshape(_) | Op::Slice(_) | Op::Split(_) => Role::Movement,
+        Op::Expand(_)
         | Op::Tile(_)
         | Op::Concat(_)
-        | Op::Slice(_)
-        | Op::Split(_)
         | Op::Pad(_)
         | Op::Trilu(_)
         | Op::Gather(_)
@@ -76,11 +78,17 @@ pub(super) const fn role(op: &Op) -> Role {
 /// Whether a group of ops with these `roles`, no anchor among them, may be
 /// inlined into the reads of `reader`.
 pub(super) fn takes_into_reads(reader: &Op, roles: &[Role]) -> bool {
+    let all_movement = roles.iter().all(|&role| role == Role::Movement);
     match role(reader) {
         Role::Anchor(Anchor::Product) => roles.iter().all(|&role| role == Role::Transpose),
         Role::Anchor(Anchor::Window) | Role::Apart => false,
+        Role::Movement => all_movement,
         Role::Anchor(Anchor::Reduction) | Role::Elementwise | Role::Transpose => {
-            !matches!(reader, Op::Attention(_))
+            if matches!(reader, Op::Attention(_)) {
+                all_movement
+            } else {
+                !roles.contains(&Role::Movement)
+            }
         }
     }
 }
