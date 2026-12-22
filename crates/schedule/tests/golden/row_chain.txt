@@ -7,72 +7,48 @@ stage 0 at %r
   bind %c.1 threadIdx.x
 
 kernel centered(%x: f32[6144] read, %y: f32[6144] write)
-  grid(8, 1, 1) block(256, 1, 1) smem 1028
+  grid(8, 1, 1) block(256, 1, 1) smem 36
   %r = blockIdx.x
   %c.1 = threadIdx.x
   %mean_c.1 = threadIdx.x
   alloc %mean_region: f32[1] shared {
-    alloc %partials: f32[256] shared {
+    alloc %warp_partials: f32[8] shared {
       for %mean_r in 1 {
         alloc %partial: f32[1] local {
-          %partial[0] = 0.0:f32
-          for %mean_c.0 in 3 {
-            %partial[0] = add(%partial[0], %x[%r * 768 + %mean_r * 768 + %mean_c.0 * 256 + %mean_c.1])
-          }
-          %partials[%mean_c.1] = %partial[0]
-          barrier
-          if %mean_c.1 < 128 {
-            if %mean_c.1 + 128 < 256 {
-              %partials[%mean_c.1] = add(%partials[%mean_c.1], %partials[%mean_c.1 + 128])
+          alloc %theirs: f32[1] local {
+            %partial[0] = 0.0:f32
+            for %mean_c.0 in 3 {
+              %partial[0] = add(%partial[0], %x[%r * 768 + %mean_r * 768 + %mean_c.0 * 256 + %mean_c.1])
             }
-          }
-          barrier
-          if %mean_c.1 < 64 {
-            if %mean_c.1 + 64 < 256 {
-              %partials[%mean_c.1] = add(%partials[%mean_c.1], %partials[%mean_c.1 + 64])
+            %theirs[0] <- shuffle_down %partial[0] by 16
+            %partial[0] = add(%partial[0], %theirs[0])
+            %theirs[0] <- shuffle_down %partial[0] by 8
+            %partial[0] = add(%partial[0], %theirs[0])
+            %theirs[0] <- shuffle_down %partial[0] by 4
+            %partial[0] = add(%partial[0], %theirs[0])
+            %theirs[0] <- shuffle_down %partial[0] by 2
+            %partial[0] = add(%partial[0], %theirs[0])
+            %theirs[0] <- shuffle_down %partial[0] by 1
+            %partial[0] = add(%partial[0], %theirs[0])
+            if floormod(%mean_c.1, 32) < 1 {
+              %warp_partials[floordiv(%mean_c.1, 32)] = %partial[0]
             }
-          }
-          barrier
-          if %mean_c.1 < 32 {
-            if %mean_c.1 + 32 < 256 {
-              %partials[%mean_c.1] = add(%partials[%mean_c.1], %partials[%mean_c.1 + 32])
+            barrier
+            %partial[0] = 0.0:f32
+            if floormod(%mean_c.1, 32) < 8 {
+              %partial[0] = %warp_partials[floormod(%mean_c.1, 32)]
             }
-          }
-          barrier
-          if %mean_c.1 < 16 {
-            if %mean_c.1 + 16 < 256 {
-              %partials[%mean_c.1] = add(%partials[%mean_c.1], %partials[%mean_c.1 + 16])
+            %theirs[0] <- shuffle_down %partial[0] by 4
+            %partial[0] = add(%partial[0], %theirs[0])
+            %theirs[0] <- shuffle_down %partial[0] by 2
+            %partial[0] = add(%partial[0], %theirs[0])
+            %theirs[0] <- shuffle_down %partial[0] by 1
+            %partial[0] = add(%partial[0], %theirs[0])
+            if %mean_c.1 < 1 {
+              %mean_region[%mean_r] = %partial[0]
             }
+            barrier
           }
-          barrier
-          if %mean_c.1 < 8 {
-            if %mean_c.1 + 8 < 256 {
-              %partials[%mean_c.1] = add(%partials[%mean_c.1], %partials[%mean_c.1 + 8])
-            }
-          }
-          barrier
-          if %mean_c.1 < 4 {
-            if %mean_c.1 + 4 < 256 {
-              %partials[%mean_c.1] = add(%partials[%mean_c.1], %partials[%mean_c.1 + 4])
-            }
-          }
-          barrier
-          if %mean_c.1 < 2 {
-            if %mean_c.1 + 2 < 256 {
-              %partials[%mean_c.1] = add(%partials[%mean_c.1], %partials[%mean_c.1 + 2])
-            }
-          }
-          barrier
-          if %mean_c.1 < 1 {
-            if %mean_c.1 + 1 < 256 {
-              %partials[%mean_c.1] = add(%partials[%mean_c.1], %partials[%mean_c.1 + 1])
-            }
-          }
-          barrier
-          if %mean_c.1 < 1 {
-            %mean_region[%mean_r] = %partials[%mean_c.1]
-          }
-          barrier
         }
       }
     }

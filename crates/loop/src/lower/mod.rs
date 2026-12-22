@@ -1,5 +1,6 @@
 //! Lowers a validated schedule to a `LoweredKernel`.
 
+mod block_reduce;
 mod cache;
 mod chain;
 mod combine;

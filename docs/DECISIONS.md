@@ -3642,3 +3642,25 @@ the old one.
   reuses each stage's schedule space, default rules and lowering rather
   than a template per op family. Fused kernels are compared bit for bit
   against the stages run apart in the interpreter.
+
+## D143. A reduction shared by whole warps combines by shuffles and one exchange
+
+- **Context:** a block per row with 256 threads combined its partials
+  through a shared-memory tree: 256 slots and eight barrier-separated
+  halvings. A fused layer norm (D142) pays that twice per row, at
+  25.6 us a kernel against the 15.6 us its memory traffic needs.
+- **Options:** keep the tree for every lane count but one warp's (D106);
+  or, as CUB's `BlockReduce` combines warp reductions, shuffle within
+  each warp and exchange one partial per warp through shared memory.
+- **Choice:** the second, where the reduction loop is bound to
+  `threadIdx.x`, the block's only thread axis, over 2 to 32 whole warps.
+  Each warp combines its lanes by five shuffles, as D106's warp does; its
+  first lane writes the warp's partial to a slot; after one barrier every
+  warp reads the slots into its first lanes, the starting value in the
+  rest, and combines them by shuffles over the next power of two of the
+  warps. Every warp runs that second round, so no shuffle sits where a
+  warp diverges, which the verifier refuses. Other lane counts keep the
+  tree.
+- **Reason:** one barrier and one slot per warp where the tree takes
+  eight barriers and a slot per thread; sums and arg-reductions combine
+  as the tree's steps would, positions included.

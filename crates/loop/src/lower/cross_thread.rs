@@ -1,8 +1,10 @@
 //! Lowers a reduction shared between threads: each thread reduces its
 //! share, the partials meet in shared memory, a tree halves them with a
 //! barrier between steps, and the first thread of each group stores the
-//! result, as TVM's cross-thread allreduce does.
+//! result, as TVM's cross-thread allreduce does. One warp's lanes, or whole
+//! warps along `threadIdx.x`, combine by shuffles instead.
 
+use super::block_reduce::copy_accumulated;
 use super::bound_extent;
 use super::combine::{Candidate, combine};
 use super::context::Lowerer;
@@ -25,6 +27,9 @@ impl Lowerer<'_, '_> {
         if self.tree.loops()[shared].is_warp_lanes() {
             return self.warp_reduce(reduction, shared);
         }
+        if self.is_whole_warps(shared) {
+            return self.block_reduce(reduction, shared);
+        }
         let (outer, inner) = self.outer_and_inner_loops();
         let flag = matches!(reduction, TensorExpr::ArgReduce { .. })
             .then(|| self.scratch("replace", DType::Bool, MemScope::Local, 1));
@@ -40,7 +45,7 @@ impl Lowerer<'_, '_> {
         let guards = self.tree.guards().to_vec();
         let update = self.wrap_guards(&guards, update);
         steps.push(self.wrap_loops(&inner, update));
-        steps.extend(Self::copy_partial(&partial, &tree, thread));
+        steps.extend(copy_accumulated((&partial, partial.index), (&tree, thread)));
         steps.push(Stmt::Barrier);
         let mut half = lanes.next_power_of_two() / 2;
         while half >= 1 {
@@ -183,23 +188,6 @@ impl Lowerer<'_, '_> {
             _ => Vec::new(),
         };
         self.wrap_loaded(reduction, Stmt::Seq(stores))
-    }
-
-    /// Copies the thread's partial into its shared slot.
-    fn copy_partial(partial: &Accumulator, tree: &Accumulator, thread: ExprId) -> Vec<Stmt> {
-        let mut copies = vec![Stmt::Store {
-            buffer: tree.value,
-            index: thread,
-            value: ValueExpr::Load { buffer: partial.value, index: partial.index },
-        }];
-        if let (Some(shared), Some(local)) = (tree.position, partial.position) {
-            copies.push(Stmt::Store {
-                buffer: shared,
-                index: thread,
-                value: ValueExpr::Load { buffer: local, index: partial.index },
-            });
-        }
-        copies
     }
 
     /// One halving step: lanes below `half` whose partner `half` lanes on

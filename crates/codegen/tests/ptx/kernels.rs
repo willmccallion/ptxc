@@ -322,7 +322,7 @@ fn row_reduction(
 }
 
 #[test]
-fn a_row_sum_combines_threads_in_a_shared_memory_tree() {
+fn a_row_sum_over_whole_warps_combines_by_shuffles_and_one_exchange() {
     let sum = |axis, body| TensorExpr::Reduce {
         op: ReduceOp::Sum,
         axes: vec![axis],

@@ -43,13 +43,7 @@ impl Lowerer<'_, '_> {
         (partial, theirs): (&Accumulator, &Accumulator),
         shared: LoopId,
     ) -> Stmt {
-        let mut steps = Vec::new();
-        let mut half = WARP_LANES / 2;
-        while let Some(offset) = LaneOffset::new(half) {
-            steps.extend(Self::shuffle(partial, theirs, offset));
-            steps.extend(self.fold(reduction, partial, theirs));
-            half /= 2;
-        }
+        let mut steps = self.shuffle_down(reduction, (partial, theirs), WARP_LANES);
         let lane = self.kernel.exprs.var(VarId::new(shared.index()));
         let result = ValueExpr::Load {
             buffer: partial.position.unwrap_or(partial.value),
@@ -65,6 +59,25 @@ impl Lowerer<'_, '_> {
         Stmt::Seq(steps)
     }
 
+    /// The first `lanes` lanes' partials, `lanes` a power of two no more
+    /// than a warp's, combined into the first lane's by shuffles that each
+    /// halve the lanes holding partials, as the shared tree halves them.
+    pub(super) fn shuffle_down(
+        &mut self,
+        reduction: &TensorExpr,
+        (partial, theirs): (&Accumulator, &Accumulator),
+        lanes: u32,
+    ) -> Vec<Stmt> {
+        let mut steps = Vec::new();
+        let mut half = lanes / 2;
+        while let Some(offset) = LaneOffset::new(half) {
+            steps.extend(Self::shuffle(partial, theirs, offset));
+            steps.extend(self.fold(reduction, partial, theirs));
+            half /= 2;
+        }
+        steps
+    }
+
     /// The spatial loops among `loops`, in order.
     fn spatial_among(&self, loops: &[LoopId]) -> Vec<LoopId> {
         let loops_ = self.tree.loops();
@@ -73,7 +86,7 @@ impl Lowerer<'_, '_> {
 
     /// Where a lane holds the partial a shuffle brings it: its value and,
     /// for an arg-reduction, its position.
-    fn theirs(&mut self, reduction: &TensorExpr) -> Accumulator {
+    pub(super) fn theirs(&mut self, reduction: &TensorExpr) -> Accumulator {
         let dtype = self.reduced_dtype(reduction);
         let index = self.constant(0);
         let value = self.scratch("theirs", dtype, MemScope::Local, 1);
