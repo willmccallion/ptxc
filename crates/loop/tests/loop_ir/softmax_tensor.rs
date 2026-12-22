@@ -260,3 +260,27 @@ fn a_block_of_keys_across_the_diagonal_masks_each_hidden_key() {
     let text = ptxc_loop::print_kernel(&kernel);
     golden::check("lower/causal_flash_blocks.txt", &text).unwrap();
 }
+
+#[test]
+fn a_block_skips_the_copies_of_the_keys_its_own_rows_do_not_see() {
+    // Two blocks of one warp: each block's guard reads its own rows, so the
+    // first skips the second step of 16 keys that only the second sees.
+    let extents = Attention { rows: 32, keys: 32, depth: 32, width: 16 };
+    let compute = keyed_attention(extents, (false, Keys::UpToRow { past: 0 }), DType::F16);
+    let (mut schedule, nest) = flash_nest(&compute);
+    let split = vec![ptxc_loop::SplitFactor::new(1).unwrap()];
+    let parts = schedule.split(nest.warps, split).unwrap();
+    for (loop_, axis) in [(parts[0], ThreadAxis::BlockX), (parts[1], ThreadAxis::ThreadY)] {
+        schedule.apply(Primitive::Bind { loop_, axis }).unwrap();
+    }
+    for tensor in 0..3 {
+        let at = nest.key_steps;
+        schedule.apply(Primitive::CacheRead { tensor: TensorParamId::new(tensor), at }).unwrap();
+    }
+    schedule.apply(ptxc_testkit::softmax_sum::tensorize(&nest)).unwrap();
+
+    let printed = ptxc_loop::print_kernel(&lower(schedule));
+
+    let guard = printed.lines().find(|line| line.contains("if %key.0 * 16 <"));
+    assert_eq!(guard.map(str::trim), Some("if %key.0 * 16 < %row.0.0 * 16 + 16 {"), "{printed}");
+}

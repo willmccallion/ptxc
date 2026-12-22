@@ -85,7 +85,7 @@ impl Lowerer<'_, '_> {
             None => per_key,
         };
         if let Some((staged_at, needed)) =
-            visible.and_then(|visible| self.seen_by_block(visible, &steps))
+            visible.and_then(|visible| self.seen_by_block(tile, visible, &steps))
         {
             let _first = self.fill_guards.insert(staged_at, needed);
         }
@@ -279,15 +279,18 @@ impl Lowerer<'_, '_> {
         Some(Condition { index: self.simplify(first_key), bound: self.simplify(bound) })
     }
 
-    /// The loop Q, K and V are staged at, and the condition over it under
-    /// which a step's first key is visible to some row of the block: its
-    /// last warp's last row, where the limit provably grows with the row,
-    /// sees it. Every warp skips a step the block does not see, so its
-    /// tiles need not be filled (D145).
-    fn seen_by_block(&mut self, visible: Condition, steps: &Steps) -> Option<(LoopId, Condition)> {
-        let position = |id: LoopId| self.tree.nest().iter().position(|&nested| nested == id);
-        let staged_at =
-            self.tree.caches().iter().map(|cache| cache.at).max_by_key(|&at| position(at))?;
+    /// The loop K is staged at, and the condition over it under which a
+    /// step's first key is visible to some row of the block: its last
+    /// warp's last row, where the limit provably grows with the row, sees
+    /// it. Every warp skips a step the block does not see, so its tiles
+    /// need not be filled (D145).
+    fn seen_by_block(
+        &mut self,
+        tile: &TensorizedSoftmax,
+        visible: Condition,
+        steps: &Steps,
+    ) -> Option<(LoopId, Condition)> {
+        let staged_at = self.tree.caches()[tile.keys.cache.index()].at;
         let rows: Vec<(VarId, i64)> = self
             .tree
             .nest()
