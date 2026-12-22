@@ -4,11 +4,11 @@
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code: a panic is a test failure")]
 
 use ptxc_autotune::{ModelOnly, RoundReport, Task, Tuner, Tuning, ranking, tasks};
-use ptxc_core::{DType, Dim, Microseconds, Shape};
+use ptxc_core::{DType, Dim, Idx, Layout, Microseconds, Shape};
 use ptxc_cost_model::{Boosting, DeviceRates, LearnedModel, Roofline};
 use ptxc_loop::{
-    BinaryOp, ComputeBuilder, ComputeDef, ComputeName, ReduceOp, TensorExpr, TensorName, VarName,
-    WorkloadKey, print_trace,
+    BinaryOp, ChainInput, ChainParamId, ChainStageId, ComputeBuilder, ComputeChain, ComputeDef,
+    ComputeName, ReduceOp, TensorExpr, TensorName, TensorParam, VarName, WorkloadKey, print_trace,
 };
 use ptxc_schedule::{TuningRecord, TuningRecords, Workload, default_schedule};
 use ptxc_target::{SmVersion, Target, preset};
@@ -266,4 +266,72 @@ fn once_trained_the_model_steers_rounds_to_faster_kernels_than_random_ones() {
     let random = median(latencies(&reports[..1])[1..].to_vec());
     let steered = median(latencies(&reports[2..]));
     assert!(steered < random / 2.0, "steered {steered}, random {random}");
+}
+
+/// `mean[r] = sum over c of x[r, c]` and then `x[r, c] - mean[r]`, over 8
+/// rows of 256, as one chain.
+fn centring() -> Arc<ComputeChain> {
+    let shape = |dims: &[u64]| Shape::new(dims.iter().copied().map(Dim::new).collect()).unwrap();
+    let mut mean = ComputeBuilder::new(ComputeName::new("mean"));
+    let x = mean.input(TensorName::new("x"), DType::F32, shape(&[8, 256]));
+    let (_, row) = mean.spatial(VarName::new("r"), Dim::new(8));
+    let (axis, column) = mean.reduce_axis(VarName::new("c"), Dim::new(256));
+    let body = Box::new(TensorExpr::load(x, vec![row, column]));
+    mean.output(
+        TensorName::new("mean"),
+        TensorExpr::Reduce { op: ReduceOp::Sum, axes: vec![axis], body },
+    );
+    let mut centred = ComputeBuilder::new(ComputeName::new("centred"));
+    let x = centred.input(TensorName::new("x"), DType::F32, shape(&[8, 256]));
+    let means = centred.input(TensorName::new("mean"), DType::F32, shape(&[8]));
+    let (_, row) = centred.spatial(VarName::new("r"), Dim::new(8));
+    let (_, column) = centred.spatial(VarName::new("c"), Dim::new(256));
+    let difference = TensorExpr::Binary(
+        BinaryOp::Sub,
+        Box::new(TensorExpr::load(x, vec![row, column])),
+        Box::new(TensorExpr::load(means, vec![row])),
+    );
+    centred.output(TensorName::new("y"), difference);
+    let param = TensorParam {
+        name: TensorName::new("x"),
+        dtype: DType::F32,
+        shape: shape(&[8, 256]),
+        layout: Layout::RowMajor,
+    };
+    let x_param = ChainInput::Param(ChainParamId::new(0));
+    let stages = vec![
+        (Arc::new(mean.finish().unwrap()), vec![x_param]),
+        (
+            Arc::new(centred.finish().unwrap()),
+            vec![x_param, ChainInput::Stage(ChainStageId::new(0))],
+        ),
+    ];
+    Arc::new(ComputeChain::new(std::iter::once(param).collect(), stages).unwrap())
+}
+
+#[test]
+fn a_chain_is_tuned_as_one_task_whose_records_replay() {
+    let workload = Workload::Chain(centring());
+    let measurer = ModelOnly::new(Roofline::new(RATES, *target().limits()));
+    let model = LearnedModel::new(*target().limits(), Boosting::DEFAULT);
+    let tuning = Tuning { trials: 6, round: 3, seed: 1 };
+    let mut tuner = Tuner::new(tasks([workload.clone()]), (target(), measurer), model, tuning);
+
+    let mut records = Vec::new();
+    tuner
+        .tune(|report| {
+            records.extend(report.records);
+            Ok::<(), Infallible>(())
+        })
+        .unwrap();
+
+    // Blocks wider than the row's 256 columns split it as 256 do, so their
+    // traces are measured once.
+    let traces: HashSet<&str> = records.iter().map(|record| record.trace.as_str()).collect();
+    assert_eq!(traces.len(), records.len());
+    assert!(records.len() >= 4, "{records:?}");
+    for record in &records {
+        assert_eq!(record.key, workload.key());
+        assert!(record.replay(&workload, &target()).is_ok(), "{}", record.trace);
+    }
 }
