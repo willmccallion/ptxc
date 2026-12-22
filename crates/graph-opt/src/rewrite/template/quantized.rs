@@ -153,7 +153,7 @@ pub(crate) fn dequantized_params(graph: &Graph, value: ValueId) -> Option<&Quant
 }
 
 /// The grid of the quantization that gives `value`.
-fn quantized_params(graph: &Graph, value: ValueId) -> Option<&QuantParams> {
+pub(crate) fn quantized_params(graph: &Graph, value: ValueId) -> Option<&QuantParams> {
     match graph.node(graph.producer(value)?)?.op() {
         Op::Quantize(attrs) => Some(attrs.params()),
         _ => None,

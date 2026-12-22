@@ -15,6 +15,7 @@ mod layout;
 mod manager;
 mod pad_channels;
 mod partition;
+mod quantize_moves;
 mod sequence_major;
 mod simplify;
 mod unflattened_gemm;

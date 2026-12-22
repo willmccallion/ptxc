@@ -15,7 +15,7 @@ use ptxc_interp::evaluate_op;
 
 use quantized::bias_grid;
 pub(crate) use quantized::{
-    ProductOperand, QuantizedTemplate, accumulator_scale, dequantized_params,
+    ProductOperand, QuantizedTemplate, accumulator_scale, dequantized_params, quantized_params,
 };
 pub(crate) use replacement::Replacement;
 

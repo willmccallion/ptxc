@@ -1,5 +1,7 @@
 //! Folds dequantize, compute, quantize chains into quantized compute ops.
 
+use super::quantize_moves::quantize_moves;
+use crate::rewrite::grids::GridGuard;
 use crate::rewrite::pattern::{Capture, Pattern};
 use crate::rewrite::rule::{Guard, RewriteRule};
 use crate::rewrite::template::{OpTemplate, ProductOperand, QuantizedTemplate, Template};
@@ -65,6 +67,7 @@ pub(crate) fn qdq() -> Vec<RewriteRule> {
         rules.push(dequantized_gemm(names[0], orientations, Bias::Absent));
         rules.push(dequantized_gemm(names[1], orientations, Bias::Present));
     }
+    rules.extend(quantize_moves());
     rules.extend([
         requantized_product(),
         quantized_conv("quantized-biased-conv", ConvBias::Quantized),
@@ -177,19 +180,19 @@ fn quantized_conv(name: &'static str, bias: ConvBias) -> RewriteRule {
     // an FP8 chain stays unfolded.
     let mut guards = vec![
         Guard::SoleReader(CONV),
-        Guard::IntegerElements(X),
-        Guard::IntegerElements(WEIGHTS),
-        Guard::IntegerElements(OUTPUT),
+        Guard::Grid(GridGuard::IntegerElements(X)),
+        Guard::Grid(GridGuard::IntegerElements(WEIGHTS)),
+        Guard::Grid(GridGuard::IntegerElements(OUTPUT)),
     ];
     match bias {
         ConvBias::Quantized => {
             operands.push(dequantized(BIAS, DEQUANTIZED_BIAS));
             quantized.push(Template::Captured(BIAS));
-            guards.push(Guard::BiasOnGrid {
+            guards.push(Guard::Grid(GridGuard::BiasOnGrid {
                 bias: DEQUANTIZED_BIAS,
                 input: DEQUANTIZED_X,
                 weights: DEQUANTIZED_WEIGHTS,
-            });
+            }));
         }
         ConvBias::Float => {
             operands.push(Pattern::Any(BIAS));
@@ -234,7 +237,10 @@ fn fp8_conv(name: &'static str, bias: Bias) -> RewriteRule {
         weights: DEQUANTIZED_WEIGHTS,
     };
     let rhs = Template::Node { op: OpTemplate::Quantized(template), operands: fp8 };
-    let guard = Guard::All(vec![Guard::Fp8Elements(X), Guard::Fp8Elements(WEIGHTS)]);
+    let guard = Guard::All(vec![
+        Guard::Grid(GridGuard::Fp8Elements(X)),
+        Guard::Grid(GridGuard::Fp8Elements(WEIGHTS)),
+    ]);
     RewriteRule { name, lhs, rhs, guard }
 }
 

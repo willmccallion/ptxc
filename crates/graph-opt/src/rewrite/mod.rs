@@ -2,6 +2,7 @@
 
 mod engine;
 mod greedy;
+mod grids;
 mod pattern;
 mod rule;
 mod rules;

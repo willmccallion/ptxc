@@ -1,10 +1,11 @@
 //! `RewriteRule`: a named pattern, template and guard, held as data.
 
+use super::grids::GridGuard;
 use super::pattern::{Bindings, Capture, Pattern};
-use super::template::{Template, accumulator_scale, dequantized_params};
+use super::template::Template;
 use ptxc_core::convert::f64_to_f32;
 use ptxc_core::float::{Bf16, F16};
-use ptxc_core::{Affine, DType, Granularity, QuantParams, TensorData, ZeroPoint};
+use ptxc_core::{DType, TensorData};
 use ptxc_graph::{
     AttentionLayout, F32Attr, Graph, Op, Orientation, Presence, SoftmaxKind, Use, ValueDef, ValueId,
 };
@@ -43,10 +44,6 @@ pub(crate) enum Guard {
     /// number rounded to its element type, as an exporter writes a
     /// formula's constant in the model's type.
     Rounds(Capture, Real),
-    /// The value's elements are integers.
-    IntegerElements(Capture),
-    /// The value's elements are FP8.
-    Fp8Elements(Capture),
     /// The value is a `Gemm` reading `A` and `B` in these orientations
     /// that scales neither its product nor `C`: alpha is 1, and so is beta
     /// if it reads `C`.
@@ -58,16 +55,6 @@ pub(crate) enum Guard {
         /// How it reads `B`.
         b: Orientation,
     },
-    /// The dequantizations giving a convolution's bias, input and weights
-    /// put the bias on the grid `QConv` adds it to the integer sum on.
-    BiasOnGrid {
-        /// The bias's dequantization.
-        bias: Capture,
-        /// The input's dequantization.
-        input: Capture,
-        /// The weights' dequantization.
-        weights: Capture,
-    },
     /// The value is a `Softmax` over its last axis.
     LastAxisSoftmax(Capture),
     /// The value's elements are f16 or bf16, which tensor cores multiply.
@@ -77,6 +64,8 @@ pub(crate) enum Guard {
     /// The value is an `Attention` of 4-D operands with no past or present
     /// key and value, no lengths and no extra output.
     PlainHeadsAttention(Capture),
+    /// A condition on the grids of quantization nodes.
+    Grid(GridGuard),
     /// Every guard holds.
     All(Vec<Self>),
 }
@@ -134,26 +123,8 @@ impl Guard {
                 let ValueDef::Constant(id) = graph.value(constant).def() else { return false };
                 is_rounded(graph.constant(id).data(), *real)
             }),
-            Self::IntegerElements(capture) => value(capture).is_some_and(|integers| {
-                matches!(
-                    graph.value(integers).ty().dtype(),
-                    DType::I8 | DType::U8 | DType::I32 | DType::I64
-                )
-            }),
-            Self::Fp8Elements(capture) => value(capture).is_some_and(|fp8| {
-                matches!(graph.value(fp8).ty().dtype(), DType::F8E4M3Fn | DType::F8E5M2)
-            }),
             Self::UnscaledGemm { gemm, a, b } => {
                 value(gemm).is_some_and(|product| is_unscaled_gemm(graph, product, [*a, *b]))
-            }
-            Self::BiasOnGrid { bias, input, weights } => {
-                let params = |capture: &Capture| dequantized_params(graph, value(capture)?);
-                match (params(bias), params(input), params(weights)) {
-                    (Some(bias), Some(input), Some(weights)) => {
-                        is_bias_on_grid(bias, input, weights)
-                    }
-                    _ => false,
-                }
             }
             Self::LastAxisSoftmax(capture) => {
                 value(capture).is_some_and(|softmax| is_last_axis_softmax(graph, softmax))
@@ -166,6 +137,7 @@ impl Guard {
             Self::PlainHeadsAttention(capture) => {
                 value(capture).is_some_and(|attended| is_plain_heads(graph, attended))
             }
+            Self::Grid(grid) => grid.holds(graph, bindings),
             Self::All(guards) => guards.iter().all(|guard| guard.holds(graph, bindings)),
         }
     }
@@ -264,42 +236,4 @@ fn is_unscaled_gemm(graph: &Graph, value: ValueId, orientations: [Orientation; 2
     let one = F32Attr::new(1.0);
     let reads_c = node.operands().len() == 3;
     [attrs.a, attrs.b] == orientations && attrs.alpha == one && (!reads_c || attrs.beta == one)
-}
-
-/// Whether `bias` has zero point 0 and, for each output channel, the scale
-/// of `input`'s one map times that channel's weight scale: the grid of the
-/// integer sum `QConv` adds it to, as ONNX's `QLinearConv` defines its
-/// bias. Its `i32` type is the type rule's to check.
-fn is_bias_on_grid(bias: &QuantParams, input: &QuantParams, weights: &QuantParams) -> bool {
-    let Granularity::PerTensor(input) = input.granularity() else { return false };
-    let (Some(bias_maps), Some(weight_maps)) = (channel_maps(bias), channel_maps(weights)) else {
-        return false;
-    };
-    let channels = bias_maps.len().max(weight_maps.len());
-    (0..channels).all(|channel| {
-        match (map_of_channel(bias_maps, channel), map_of_channel(weight_maps, channel)) {
-            (Some(bias), Some(weights)) => {
-                bias.zero_point == ZeroPoint::new(0)
-                    && bias.scale == accumulator_scale(*input, weights)
-            }
-            _ => false,
-        }
-    })
-}
-
-/// The maps of a tensor whose first axis is the output channels: one for
-/// all of them, or one per channel.
-fn channel_maps(params: &QuantParams) -> Option<&[Affine]> {
-    match params.granularity() {
-        Granularity::PerTensor(map) => Some(std::slice::from_ref(map)),
-        Granularity::PerAxis { axis, maps } => (axis.index() == 0).then_some(maps.as_slice()),
-    }
-}
-
-/// The map of `channel`, from one map for all channels or one per channel.
-fn map_of_channel(maps: &[Affine], channel: usize) -> Option<Affine> {
-    match maps {
-        [map] => Some(*map),
-        maps => maps.get(channel).copied(),
-    }
 }
