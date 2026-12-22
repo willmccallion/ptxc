@@ -3730,3 +3730,31 @@ the old one.
   models, against bounds set for f32 sums (D121). A mode no comparison can
   use honestly is speculative until a user asks for reduced-precision
   sums; #374 records the measurement for that case.
+
+## D148. 8-bit product weights are stored depth-innermost
+
+- **Context:** ONNX's `MatMulInteger` and quantized `MatMul` read their
+  weights `[K, N]`, the depth strided. `ldmatrix.trans` moves only 16-bit
+  elements (D94), so such 8-bit weights were loaded a byte at a time: 128
+  single-byte shared loads a step in every NN int8 and FP8 product, which
+  is most of quantized BERT-base's time. #337's published run had int8
+  BERT at 0.37 of TensorRT.
+- **Options:**
+  - a fill that transposes 8-bit tiles in registers as it stages them,
+    which D94 left unbuilt;
+  - store constant 8-bit weights `[N, K]` at compile time and read them
+    through a `Transpose`, which fusion folds into the product, as TVM's
+    weight layout transforms and TensorRT's builder pre-arrange weights.
+- **Choice:** a graph pass, `StoreByteWeightsDepthInnermost`, after
+  quantization folding and before layout choice. It rewrites a constant
+  row-major 8-bit weights operand read only as byte products' weights into
+  `Transpose(const [.., N, K])`, the inner transpose of the constant folded.
+  Weights that are inputs, or that anything else reads, keep their layout.
+- **Reason:** the folded transpose leaves the product reading its stored
+  depth innermost, so both operands load through `ldmatrix`, with no new
+  fill and no change to code generation. On the RTX 4060 Ti at 2295 MHz,
+  median of 50: int8 BERT-base 6.924 → 6.065 ms at batch 8 (−12.4%) and
+  25.207 → 21.393 ms at batch 32 (−15.1%); FP8 BERT-base at batch 8
+  7.111 → 5.949 ms (−16.3%). ResNet-50 int8, whose products are
+  convolutions, is unchanged. Weights computed at run time still take the
+  byte-at-a-time path.
