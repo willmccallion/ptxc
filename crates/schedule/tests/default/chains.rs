@@ -9,7 +9,7 @@ use ptxc_loop::{
     print_chain_trace, print_kernel,
 };
 use ptxc_schedule::{
-    ChainRuleError, Point, StaleReason, TuningRecord, TuningRecords, Workload,
+    ChainRuleError, Point, Sketch, StaleReason, TuningRecord, TuningRecords, Workload,
     default_chain_schedule,
 };
 use ptxc_target::{SmVersion, preset};
@@ -177,4 +177,33 @@ fn a_chain_s_record_replays_and_one_that_does_not_is_stale() {
 
     assert_eq!(kernel.launch().block[0].get(), 512);
     assert!(matches!(stale.reason, StaleReason::Replay(_)), "{stale}");
+}
+
+#[test]
+fn a_workload_reads_its_stage_s_inputs_or_its_chain_s_parameters() {
+    let stage = Workload::Stage(centered(16, &[ROWS], false));
+    let chain = Workload::Chain(centring(16));
+
+    let names = |workload: &Workload| -> Vec<String> {
+        workload.inputs().iter().map(|input| input.name.to_string()).collect()
+    };
+
+    assert_eq!(names(&stage), ["x", "mean"]);
+    assert_eq!(names(&chain), ["x"]);
+}
+
+#[test]
+fn a_stage_s_sketches_are_its_default_rule_s_then_each_other_rule_s_once() {
+    let target = preset(SmVersion::SM_89).unwrap();
+    let compute = row_mean(768);
+
+    let rules: Vec<&str> =
+        Workload::Stage(Arc::clone(&compute)).sketches(&target).iter().map(Sketch::rule).collect();
+
+    let default = ptxc_schedule::default_sketch(&compute, &target).rule();
+    let mut every: Vec<&str> =
+        ptxc_schedule::sketches(&compute, &target).iter().map(Sketch::rule).collect();
+    every.retain(|&rule| rule != default);
+    assert_eq!(rules, [vec![default], every].concat());
+    assert!(rules.len() > 1, "{rules:?}");
 }
