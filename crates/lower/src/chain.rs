@@ -97,16 +97,18 @@ impl LoweredGroup {
     pub fn kernels(&self) -> Vec<GroupKernel<'_>> {
         let stages = self.stages();
         let mut kernels = Vec::new();
-        let mut first = 0;
-        while first < stages.len() {
+        let mut next = 0;
+        for (first, stage) in stages.iter().enumerate() {
+            if first < next {
+                continue;
+            }
             let chained = (first + 1..stages.len())
                 .find_map(|last| chain_of(stages, first, last).map(|chain| (last, chain)));
             if let Some((last, chain)) = chained {
                 kernels.push(GroupKernel::Chain(chain));
-                first = last + 1;
+                next = last + 1;
             } else {
-                kernels.push(GroupKernel::Stage(&stages[first]));
-                first += 1;
+                kernels.push(GroupKernel::Stage(stage));
             }
         }
         kernels
