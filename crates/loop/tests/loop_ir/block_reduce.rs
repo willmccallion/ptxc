@@ -42,8 +42,10 @@ fn rows() -> impl Strategy<Value = Rows> {
     prop_oneof![Just(Rows::OverBlocks), Just(Rows::InTurn)]
 }
 
+/// Whole warps, which combine by shuffles, and lane counts that are not,
+/// which keep the shared tree.
 fn lanes() -> impl Strategy<Value = u64> {
-    prop_oneof![Just(64_u64), Just(96), Just(128), Just(256)]
+    prop_oneof![Just(64_u64), Just(96), Just(128), Just(256), Just(48), Just(80)]
 }
 
 #[test]
