@@ -69,11 +69,10 @@ impl Lowerer<'_, '_> {
         lanes: u32,
     ) -> Vec<Stmt> {
         let mut steps = Vec::new();
-        let mut half = lanes / 2;
-        while let Some(offset) = LaneOffset::new(half) {
+        let halvings = (0..lanes.trailing_zeros()).rev();
+        for offset in halvings.filter_map(|shift| LaneOffset::new(1 << shift)) {
             steps.extend(Self::shuffle(partial, theirs, offset));
             steps.extend(self.fold(reduction, partial, theirs));
-            half /= 2;
         }
         steps
     }
