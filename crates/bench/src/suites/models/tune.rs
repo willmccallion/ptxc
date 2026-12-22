@@ -99,7 +99,7 @@ fn tune_case(
     let measurer = GpuMeasurer::new(device.primary_context(), target, Timing::DEFAULT)?;
     let model = LearnedModel::new(*target.limits(), Boosting::DEFAULT);
     let tuning = Tuning { trials: args.trials, round: args.round, seed: 0 };
-    let mut tuner = Tuner::new(tasks(compilation.stages()), (target, measurer), model, tuning);
+    let mut tuner = Tuner::new(tasks(compilation.workloads()), (target, measurer), model, tuning);
     if let Some(stale) = tuner.resume(records).first() {
         return Err(stale.clone().into());
     }

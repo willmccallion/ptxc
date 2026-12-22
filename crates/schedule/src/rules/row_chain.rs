@@ -37,20 +37,30 @@ pub enum ChainRuleError {
 }
 
 /// The schedule `chain` gets with no tuning record, validated for
-/// `target`: a block per row of its root, every other stage computed at the
-/// row and spread across the row's threads.
+/// `target`: `row_chain` with blocks of `BLOCK_THREADS` threads.
 pub fn default_chain_schedule(
     chain: &Arc<ComputeChain>,
+    target: &Target,
+) -> Result<ChainSchedule<Validated>, ChainRuleError> {
+    row_chain(chain, BLOCK_THREADS, target)
+}
+
+/// `chain` scheduled a block per row of its root, `threads` threads along
+/// the row, every other stage computed at the row and spread across the
+/// same threads, validated for `target`.
+pub(crate) fn row_chain(
+    chain: &Arc<ComputeChain>,
+    threads: u64,
     target: &Target,
 ) -> Result<ChainSchedule<Validated>, ChainRuleError> {
     let root_id = chain.root();
     let root = chain.stages()[root_id].compute();
     let rows = row_axes(root, chain.stages()[root_id].inputs().iter().copied());
     let mut schedule = Schedule::new(Arc::clone(root));
-    let row = block_per_row(&mut schedule, &rows)?;
+    let row = block_per_row(&mut schedule, &rows, threads)?;
     let mut scheduled = ChainSchedule::new(Arc::clone(chain), schedule)?;
     for stage in (0..root_id.index()).rev().map(ChainStageId::new) {
-        across_threads(scheduled.compute_at(stage, row)?)?;
+        across_threads(scheduled.compute_at(stage, row)?, threads)?;
     }
     Ok(scheduled.validate(target)?)
 }
@@ -94,11 +104,12 @@ fn collect_rows(
 }
 
 /// The root's `rows` loops fused onto `blockIdx.x`, outside its other
-/// spatial loops fused and split across `BLOCK_THREADS` threads; returns
-/// the rows' loop.
+/// spatial loops fused and split across `threads` threads; returns the
+/// rows' loop.
 fn block_per_row(
     schedule: &mut Schedule<Open>,
     rows: &BTreeSet<IterVarId>,
+    threads: u64,
 ) -> Result<LoopId, ChainRuleError> {
     let tree = schedule.loops();
     let axis_loops: Vec<(IterVarId, LoopId)> = schedule
@@ -118,22 +129,22 @@ fn block_per_row(
     let row = fused(schedule, &row_loops)?.ok_or(ChainRuleError::NoRows)?;
     bind(schedule, row, ThreadAxis::BlockX)?;
     let columns = fused(schedule, &column_loops)?.ok_or(ChainRuleError::NoRows)?;
-    across(schedule, columns)?;
+    across(schedule, columns, threads)?;
     Ok(row)
 }
 
 /// A stage's loops at a row: its reduction fused and split across the
-/// row's threads, or, reducing nothing, its spatial loops so.
-fn across_threads(schedule: &mut Schedule<Open>) -> Result<(), ChainRuleError> {
+/// row's `threads` threads, or, reducing nothing, its spatial loops so.
+fn across_threads(schedule: &mut Schedule<Open>, threads: u64) -> Result<(), ChainRuleError> {
     let (spatial, reduced) = by_kind(schedule);
     let work = if reduced.is_empty() { spatial } else { reduced };
     let Some(work) = fused(schedule, &work)? else { return Ok(()) };
-    across(schedule, work)
+    across(schedule, work, threads)
 }
 
-/// `id` split so `BLOCK_THREADS` threads on `threadIdx.x` take consecutive
+/// `id` split so `threads` threads on `threadIdx.x` take consecutive
 /// iterations.
-fn across(schedule: &mut Schedule<Open>, id: LoopId) -> Result<(), ChainRuleError> {
-    let Some([_, lanes]) = split_by(schedule, id, BLOCK_THREADS)? else { return Ok(()) };
+fn across(schedule: &mut Schedule<Open>, id: LoopId, threads: u64) -> Result<(), ChainRuleError> {
+    let Some([_, lanes]) = split_by(schedule, id, threads)? else { return Ok(()) };
     Ok(bind(schedule, lanes, ThreadAxis::ThreadX)?)
 }

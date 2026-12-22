@@ -4,15 +4,15 @@
 
 use crate::emit::emit;
 use crate::error::CompileError;
-use crate::tuning_db::stage_kernel;
+use crate::tuning_db::recorded_kernel;
 use ptxc_core::IndexVec;
 use ptxc_graph::{Graph, GroupId, Partitioned as PartitionedGraph};
 use ptxc_graph_opt::{GreedyPartitioner, Partitioner, PassManager};
 use ptxc_loop::{ComputeChain, ComputeDef, LoweredKernel};
-use ptxc_lower::{KernelBindings, LoweredGroup, Stage};
+use ptxc_lower::{GroupKernel, KernelBindings, LoweredGroup, Stage};
 use ptxc_onnx::{ImportOptions, import_model};
 use ptxc_program::Program;
-use ptxc_schedule::{StaleRecord, TuningRecords, default_chain_schedule};
+use ptxc_schedule::{StaleRecord, TuningRecords, Workload, default_chain_schedule};
 use ptxc_target::Target;
 use std::sync::Arc;
 
@@ -122,13 +122,29 @@ impl Compilation<Partitioned> {
 }
 
 impl Compilation<Lowered> {
-    /// Every stage's compute definition, in group then stage order: the
-    /// workloads a schedule is chosen for, and a tuner tunes.
-    pub fn stages(&self) -> impl Iterator<Item = &Arc<ComputeDef>> {
-        self.state
-            .groups
-            .iter()
-            .flat_map(|group| group.stages().iter().map(ptxc_lower::Stage::compute))
+    /// What each kernel the program would run computes, in group then
+    /// kernel order: each chain its default schedule takes (D142), and each
+    /// other stage; the workloads a schedule is chosen for, and a tuner
+    /// tunes.
+    pub fn workloads(&self) -> Vec<Workload> {
+        let mut workloads = Vec::new();
+        for group in &self.state.groups {
+            for group_kernel in group.kernels() {
+                let stages = match &group_kernel {
+                    GroupKernel::Stage(stage) => std::slice::from_ref(*stage),
+                    GroupKernel::Chain(chain) => {
+                        if default_chain_schedule(chain.chain(), &self.target).is_ok() {
+                            workloads.push(Workload::Chain(Arc::clone(chain.chain())));
+                            continue;
+                        }
+                        chain.stages()
+                    }
+                };
+                let alone = stages.iter().map(|stage| Workload::Stage(Arc::clone(stage.compute())));
+                workloads.extend(alone);
+            }
+        }
+        workloads
     }
 
     /// Each stage under its default schedule, lowered to a kernel.
@@ -150,15 +166,22 @@ impl Compilation<Lowered> {
         for group in &groups {
             let mut group_kernels = Vec::new();
             for group_kernel in group.kernels() {
+                let (mut chain_stale, mut stage_stale) = (Vec::new(), Vec::new());
                 let fused = |chain: &Arc<ComputeChain>| {
-                    default_chain_schedule(chain, &target).ok().map(|schedule| schedule.lower())
+                    let workload = Workload::Chain(Arc::clone(chain));
+                    recorded_kernel(&workload, (records, &target), &mut chain_stale).or_else(|| {
+                        default_chain_schedule(chain, &target).ok().map(|schedule| schedule.lower())
+                    })
                 };
                 let alone = |stage: &Stage| {
-                    let (kernel, unused) = stage_kernel(stage.compute(), records, &target)?;
-                    stale.extend(unused);
-                    Ok::<_, CompileError>(kernel)
+                    let workload = Workload::Stage(Arc::clone(stage.compute()));
+                    match recorded_kernel(&workload, (records, &target), &mut stage_stale) {
+                        Some(kernel) => Ok(kernel),
+                        None => Ok::<_, CompileError>(workload.default_kernel(&target)?),
+                    }
                 };
                 group_kernels.extend(group_kernel.lowered(fused, alone)?);
+                stale.extend(chain_stale.into_iter().chain(stage_stale));
             }
             let _group: GroupId = kernels.push(group_kernels);
         }

@@ -26,7 +26,7 @@ pub(crate) fn run(args: &TuneArgs) -> anyhow::Result<ExitCode> {
     let symbolic_dims = args.dims.iter().cloned().collect();
     let compilation =
         lowered(&args.model, ImportOptions { symbolic_dims, ..ImportOptions::default() })?;
-    let tasks = tasks(compilation.stages());
+    let tasks = tasks(compilation.workloads());
     ui::stat("Tasks", &tasks.len().to_string());
     let mut progress: Vec<TaskProgress> = tasks.iter().map(TaskProgress::new).collect();
     let earlier = read_log(&args.tuning_db)?;

@@ -9,10 +9,8 @@ use crate::search::{Evolution, EvolutionarySearch, Measured, RandomSearch, Searc
 use crate::task::Task;
 use ptxc_core::Microseconds;
 use ptxc_cost_model::{CostModel, LearnedModel, MeasuredRecord};
-use ptxc_loop::{WorkloadKey, print_trace};
-use ptxc_schedule::{
-    Point, RuleError, Sketch, StaleRecord, TuningRecord, default_sketch, sketches,
-};
+use ptxc_loop::{LoweredKernel, WorkloadKey};
+use ptxc_schedule::{Point, RuleError, Sketch, Sketched, StaleRecord, TuningRecord};
 use ptxc_target::Target;
 use std::collections::HashMap;
 use std::fmt;
@@ -109,9 +107,9 @@ impl<M: Measurer> Tuner<M> {
                 continue;
             };
             match record.replay(&state.task.workload, &self.target) {
-                Ok(schedule) => {
+                Ok(kernel) => {
                     let (workload, latency) = (record.key, record.latency);
-                    trained.push(MeasuredRecord { workload, kernel: schedule.lower(), latency });
+                    trained.push(MeasuredRecord { workload, kernel, latency });
                     state.remember(record.trace.clone(), latency);
                 }
                 Err(error) => stale.push(error),
@@ -175,7 +173,7 @@ impl<M: Measurer> Tuner<M> {
     /// The model's prediction for `point` of `sketch`, or none where it
     /// gives no schedule.
     fn predicted(&self, sketch: &Sketch, point: &Point) -> Option<f64> {
-        let kernel = sketch.schedule(point, &self.target).ok()?.lower();
+        let kernel = sketch.sketched(point, &self.target).ok()?.kernel;
         self.model.predict(&[kernel]).first().map(|latency| latency.get().get())
     }
 
@@ -188,14 +186,11 @@ impl<M: Measurer> Tuner<M> {
         let mut outcome = Outcome::new(state.task.key);
         let mut scheduled = Vec::new();
         for point in points {
-            match sketch.schedule(&point, &self.target) {
-                Ok(schedule) => {
-                    let trace = print_trace(&schedule);
-                    match state.known.get(&trace) {
-                        Some(&latency) => outcome.recalled(point, latency),
-                        None => scheduled.push((point, trace, schedule.lower())),
-                    }
-                }
+            match sketch.sketched(&point, &self.target) {
+                Ok(Sketched { trace, kernel }) => match state.known.get(&trace) {
+                    Some(&latency) => outcome.recalled(point, latency),
+                    None => scheduled.push((point, trace, kernel)),
+                },
                 Err(error) => outcome.failed(point, error.into()),
             }
         }
@@ -236,12 +231,8 @@ impl<M: Measurer> Tuner<M> {
 impl TaskState {
     /// `task` with its sketches, the default rule's first, none measured.
     fn new(task: Task, target: &Target) -> Self {
-        let default = default_sketch(&task.workload, target);
-        let default_rule = default.rule();
-        let others = sketches(&task.workload, target)
-            .into_iter()
-            .filter(|sketch| sketch.rule() != default_rule);
-        let sketches = std::iter::once(default).chain(others).map(|sketch| (sketch, Vec::new()));
+        let sketches =
+            task.workload.sketches(target).into_iter().map(|sketch| (sketch, Vec::new()));
         Self { sketches: sketches.collect(), task, known: HashMap::new(), rounds: 0, best: None }
     }
 
@@ -271,7 +262,7 @@ impl Outcome {
     fn timed(
         &mut self,
         point: Point,
-        (trace, kernel): (String, ptxc_loop::LoweredKernel),
+        (trace, kernel): (String, LoweredKernel),
         (latency, target): (Microseconds, Target),
     ) {
         let task = self.report.task;

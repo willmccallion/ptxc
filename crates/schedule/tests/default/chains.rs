@@ -2,13 +2,16 @@
 //! stages it reads computed at the row across the row's threads.
 
 use crate::shape;
-use ptxc_core::{DType, Dim, Idx, IndexVec, Layout};
+use ptxc_core::{DType, Dim, ElementCount, Idx, IndexVec, Layout, Microseconds};
 use ptxc_loop::{
     BinaryOp, ChainInput, ChainParamId, ChainScheduleError, ChainStageId, ComputeBuilder,
     ComputeChain, ComputeDef, ComputeName, ReduceOp, TensorExpr, TensorName, TensorParam, VarName,
     print_chain_trace, print_kernel,
 };
-use ptxc_schedule::{ChainRuleError, default_chain_schedule};
+use ptxc_schedule::{
+    ChainRuleError, Point, StaleReason, TuningRecord, TuningRecords, Workload,
+    default_chain_schedule,
+};
 use ptxc_target::{SmVersion, preset};
 use ptxc_testkit::golden;
 use std::sync::Arc;
@@ -132,4 +135,46 @@ fn a_reducing_root_is_refused_by_validation() {
     let refused = default_chain_schedule(&chain(16, stages), &target).unwrap_err();
 
     assert_eq!(refused, ChainRuleError::Chain(ChainScheduleError::RootReduces));
+}
+
+#[test]
+fn a_chain_s_one_sketch_takes_its_block_s_threads_from_the_point() {
+    let target = preset(SmVersion::SM_89).unwrap();
+    let chain = centring(768);
+    let workload = Workload::Chain(Arc::clone(&chain));
+
+    let sketches = workload.sketches(&target);
+    let [sketch] = &sketches[..] else { panic!("{sketches:?}") };
+    let default = sketch.sketched(&sketch.default_point(&target), &target).unwrap();
+    let narrow = sketch.sketched(&Point::new(vec![128]), &target).unwrap();
+
+    assert_eq!(sketch.rule(), "row_chain");
+    let schedule = default_chain_schedule(&chain, &target).unwrap();
+    assert_eq!(default.trace, print_chain_trace(&schedule));
+    assert_eq!(narrow.kernel.launch().block[0].get(), 128);
+    assert_eq!(workload.longest_reduction(), ElementCount::new(768));
+}
+
+#[test]
+fn a_chain_s_record_replays_and_one_that_does_not_is_stale() {
+    let target = preset(SmVersion::SM_89).unwrap();
+    let workload = Workload::Chain(centring(768));
+    let sketch = workload.sketches(&target).swap_remove(0);
+    let trace = sketch.sketched(&Point::new(vec![512]), &target).unwrap().trace;
+    let record = |trace: &str| TuningRecord {
+        key: workload.key(),
+        target: SmVersion::SM_89,
+        trace: trace.to_owned(),
+        latency: Microseconds::new(1.0),
+    };
+    let mut tuned = TuningRecords::new();
+    tuned.insert(record(&trace));
+    let mut broken = TuningRecords::new();
+    broken.insert(record("root\n  unroll %nowhere\n"));
+
+    let kernel = tuned.kernel(&workload, &target).unwrap().unwrap();
+    let stale = broken.kernel(&workload, &target).unwrap().unwrap_err();
+
+    assert_eq!(kernel.launch().block[0].get(), 512);
+    assert!(matches!(stale.reason, StaleReason::Replay(_)), "{stale}");
 }

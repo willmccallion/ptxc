@@ -4,12 +4,15 @@
 
 use crate::{add, graph};
 use ptxc_compiler::{Compilation, TuningRecords};
-use ptxc_core::Microseconds;
-use ptxc_graph::Graph;
+use ptxc_core::{Axis, DType, Dim, Microseconds, Shape};
+use ptxc_graph::{
+    F32Attr, Graph, GraphBuilder, LayerNormAttrs, LayerNormKind, Layout, NormOutputs, Op,
+    StashType, TensorType, ValueName,
+};
 use ptxc_loop::WorkloadKey;
 use ptxc_loop::{ComputeDef, Primitive, Schedule, SplitFactor, ThreadAxis, print_trace};
 use ptxc_program::Program;
-use ptxc_schedule::{StaleReason, TuningRecord};
+use ptxc_schedule::{StaleReason, TuningRecord, Workload};
 use ptxc_target::{SmVersion, preset};
 use std::sync::Arc;
 
@@ -23,13 +26,14 @@ fn lowered() -> Compilation<ptxc_compiler::Lowered> {
 /// A record for the one stage `lowered` makes, of the trace `trace` gives
 /// for its stage.
 fn records_of(trace: impl FnOnce(&Arc<ComputeDef>) -> String) -> TuningRecords {
-    let lowered = lowered();
-    let stage = lowered.stages().next().unwrap();
+    let Some(Workload::Stage(stage)) = lowered().workloads().into_iter().next() else {
+        panic!("one stage")
+    };
     let mut records = TuningRecords::new();
     records.insert(TuningRecord {
-        key: WorkloadKey::of(stage),
+        key: WorkloadKey::of(&stage),
         target: SmVersion::SM_89,
-        trace: trace(stage),
+        trace: trace(&stage),
         latency: Microseconds::new(1.0),
     });
     records
@@ -94,7 +98,9 @@ fn a_fused_stage_names_each_input_apart_so_a_trace_can_name_it() {
         .lower()
         .unwrap();
 
-    for stage in lowered.stages() {
+    for workload in lowered.workloads() {
+        let Workload::Stage(stage) = workload else { continue };
+        let stage = &stage;
         let mut names: Vec<&str> = stage.inputs().iter().map(|input| input.name.as_str()).collect();
         let count = names.len();
         names.sort_unstable();
@@ -106,4 +112,53 @@ fn a_fused_stage_names_each_input_apart_so_a_trace_can_name_it() {
             ptxc_loop::parse_trace(Arc::clone(stage), &trace).unwrap().validate(&target).is_ok()
         );
     }
+}
+
+/// A layer norm of 4 rows of 64, lowered for `sm_89`: one chain.
+fn layer_norm() -> Compilation<ptxc_compiler::Lowered> {
+    let mut builder = GraphBuilder::new();
+    let shape = Shape::new(vec![Dim::new(4), Dim::new(64)]).unwrap();
+    let rows = builder.add_input(TensorType::new(DType::F32, shape, Layout::RowMajor));
+    let scale = builder.add_input(crate::f32s(64));
+    let attrs = LayerNormAttrs {
+        kind: LayerNormKind::Layer(NormOutputs::Normalized),
+        axis: Axis::new(1),
+        epsilon: F32Attr::new(1e-5),
+        stash: StashType::F32,
+    };
+    let outputs = builder.add_node(Op::LayerNorm(attrs), vec![rows, scale]).unwrap();
+    for (value, name) in [(rows, "x"), (scale, "scale"), (outputs[0], "y")] {
+        builder.set_name(value, ValueName::new(name.into()));
+    }
+    let target = preset(SmVersion::SM_89).unwrap();
+    let graph = builder.finish(outputs).unwrap();
+    Compilation::from_graph(graph, target).optimize().unwrap().partition().unwrap().lower().unwrap()
+}
+
+#[test]
+fn a_chain_is_tuned_as_one_workload_and_takes_its_record() {
+    let target = preset(SmVersion::SM_89).unwrap();
+    let workloads = layer_norm().workloads();
+    let chains: Vec<&Workload> =
+        workloads.iter().filter(|workload| matches!(workload, Workload::Chain(_))).collect();
+    let [chain] = chains[..] else { panic!("{workloads:?}") };
+    let sketch = chain.sketches(&target).swap_remove(0);
+    let trace = sketch.sketched(&ptxc_schedule::Point::new(vec![32]), &target).unwrap().trace;
+    let mut records = TuningRecords::new();
+    records.insert(TuningRecord {
+        key: chain.key(),
+        target: SmVersion::SM_89,
+        trace,
+        latency: Microseconds::new(1.0),
+    });
+
+    let tuned = layer_norm().schedule_with(&records).unwrap();
+    let default = layer_norm().schedule().unwrap();
+
+    assert_eq!(tuned.stale_records(), &[]);
+    let blocks = |program: &Program| -> Vec<u32> {
+        program.kernels().iter().map(|kernel| kernel.launch.block[0].get()).collect()
+    };
+    assert!(blocks(&tuned.emit().unwrap()).contains(&32));
+    assert!(blocks(&default.emit().unwrap()).contains(&64));
 }

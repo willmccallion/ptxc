@@ -280,19 +280,20 @@ fn every_point_of_flash_attention_computes_the_thread_per_row_result_or_is_rejec
     let inputs = AttentionInputs::new(extents, None).half_tensors(extents);
     let sketches = ptxc_schedule::sketches(&compute, &target);
     let [flash, per_row] = &sketches[..] else { panic!("{sketches:?}") };
-    let halves = |schedule: &ptxc_loop::Schedule<ptxc_loop::Validated>| -> Vec<f32> {
-        let outputs = ptxc_loop::run(&schedule.lower(), &inputs).unwrap();
+    let halves = |kernel: &ptxc_loop::LoweredKernel| -> Vec<f32> {
+        let outputs = ptxc_loop::run(kernel, &inputs).unwrap();
         let ptxc_core::TensorData::F16(values) = outputs[0].data() else { panic!() };
         values.iter().map(|value| value.to_f32()).collect()
     };
-    let expected = halves(&per_row.schedule(&per_row.default_point(&target), &target).unwrap());
+    let expected =
+        halves(&per_row.sketched(&per_row.default_point(&target), &target).unwrap().kernel);
     let mut ran = 0;
     for warps in [1, 2, 4] {
         for key_tile in [16, 32, 64] {
             for stages in [1, 2] {
                 let point = ptxc_schedule::Point::new(vec![warps, key_tile, stages]);
-                let Ok(schedule) = flash.schedule(&point, &target) else { continue };
-                let actual = halves(&schedule);
+                let Ok(sketched) = flash.sketched(&point, &target) else { continue };
+                let actual = halves(&sketched.kernel);
                 let close = actual.iter().zip(&expected).all(|(a, e)| (a - e).abs() <= 4e-3);
                 assert!(close, "{point}");
                 ran += 1;

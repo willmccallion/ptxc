@@ -4,17 +4,16 @@
 use ptxc_codegen::CodegenError;
 use ptxc_core::{BytesError, Microseconds, SizeError};
 use ptxc_cuda::CudaError;
-use ptxc_loop::{ComputeDef, LoweredKernel};
-use ptxc_schedule::RuleError;
+use ptxc_loop::LoweredKernel;
+use ptxc_schedule::{RuleError, Workload};
 use ptxc_testkit::compare::OutputsMismatch;
-use std::sync::Arc;
 use thiserror::Error;
 
 /// A kernel proposed for a workload.
 #[derive(Clone, Debug)]
 pub struct Candidate {
     /// The workload: the definition the kernel must compute.
-    pub workload: Arc<ComputeDef>,
+    pub workload: Workload,
     /// The kernel, under a schedule the search chose.
     pub kernel: LoweredKernel,
 }
