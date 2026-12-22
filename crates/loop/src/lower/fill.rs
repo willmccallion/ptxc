@@ -9,7 +9,7 @@ use super::cache::{Tile, tile_size};
 use super::context::Lowerer;
 use crate::compute::{Scalar, TensorParamId, VarName};
 use crate::expr::{ExprId, Interval, VarId};
-use crate::schedule::{LoopAnnotation, ThreadAxis};
+use crate::schedule::{LoopAnnotation, LoopId, ThreadAxis};
 use crate::stmt::{BufferId, Condition, ForKind, KernelVar, Stmt, ValueExpr};
 use ptxc_core::{Dim, Idx};
 
@@ -34,24 +34,37 @@ pub(super) struct Run {
 }
 
 impl Lowerer<'_, '_> {
-    /// `body` after a barrier, the filling of `tiles`, a wait for their
-    /// asynchronous copies, and another barrier. The first barrier keeps
-    /// the fill from overwriting elements the previous iteration's body may
-    /// still be reading.
-    pub(super) fn fill_before(&mut self, tiles: &[Tile], body: Stmt) -> Stmt {
+    /// `body` after a barrier, the filling of `tiles` for the iteration of
+    /// `var`'s loop, where it needs them, a wait for their asynchronous
+    /// copies, and another barrier. The first barrier keeps the fill from
+    /// overwriting elements the previous iteration's body may still be
+    /// reading.
+    pub(super) fn fill_before(&mut self, tiles: &[Tile], var: VarId, body: Stmt) -> Stmt {
         if tiles.is_empty() {
             return body;
         }
         let runs: Vec<Run> = tiles.iter().map(|tile| self.run(tile)).collect();
-        let mut steps = vec![Stmt::Barrier];
-        for (tile, &run) in tiles.iter().zip(&runs) {
-            steps.push(self.fill(tile, run, None));
-        }
+        let fills =
+            tiles.iter().zip(&runs).map(|(tile, &run)| self.fill(tile, run, None)).collect();
+        let here = self.kernel.exprs.var(var);
+        let mut steps = vec![Stmt::Barrier, self.when_needed(var, here, Stmt::Seq(fills))];
         if runs.iter().any(|run| run.copy == RunCopy::Async) {
             steps.extend([Stmt::AsyncCommit, Stmt::AsyncWait { pending: 0 }]);
         }
         steps.extend([Stmt::Barrier, body]);
         Stmt::Seq(steps)
+    }
+
+    /// `fills`, the copies of the iteration of `var`'s loop where `var` is
+    /// `at`, only where that iteration needs its tiles, as its loop's fill
+    /// guard says, if it has one.
+    pub(super) fn when_needed(&mut self, var: VarId, at: ExprId, fills: Stmt) -> Stmt {
+        let Some(&guard) = self.fill_guards.get(&LoopId::new(var.index())) else { return fills };
+        let [index, bound] = [guard.index, guard.bound].map(|id| {
+            let substituted = self.kernel.exprs.substitute(id, var, at);
+            self.simplify(substituted)
+        });
+        Stmt::If { condition: Condition { index, bound }, then: Box::new(fills), otherwise: None }
     }
 
     /// The block's threads copying `tile` from its input in runs of `run`,

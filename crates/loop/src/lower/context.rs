@@ -42,6 +42,10 @@ pub(super) struct Lowerer<'s, 'k> {
     /// The chain's stages computed at each loop, which each iteration runs
     /// before its body.
     pub(super) stages_at: HashMap<LoopId, Vec<Stmt>>,
+    /// For a loop whose iterations do not all read the tiles staged at it,
+    /// the condition over its variable under which one does: the others'
+    /// fills are skipped.
+    pub(super) fill_guards: HashMap<LoopId, Condition>,
 }
 
 /// What one stage of a kernel reads and writes: the buffer of each of its
@@ -110,6 +114,7 @@ impl<'s, 'k> Lowerer<'s, 'k> {
             locals: Vec::new(),
             lane,
             stages_at: HashMap::new(),
+            fill_guards: HashMap::new(),
         }
     }
 
@@ -400,7 +405,7 @@ impl<'s, 'k> Lowerer<'s, 'k> {
                     self.pipelined((var, extent), stages, &tiles, body)
                 }
                 _ => {
-                    let body = self.fill_before(&tiles, body);
+                    let body = self.fill_before(&tiles, var, body);
                     Stmt::For { var, extent, kind, body: Box::new(body) }
                 }
             };
