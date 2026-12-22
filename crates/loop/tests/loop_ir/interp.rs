@@ -47,7 +47,7 @@ pub(crate) fn int_reduction(extents: [u64; 3]) -> Arc<ComputeDef> {
     Arc::new(compute.finish().unwrap())
 }
 
-fn argmax(rows: u64, columns: u64, tie: TieBreak) -> Arc<ComputeDef> {
+pub(crate) fn argmax(rows: u64, columns: u64, tie: TieBreak) -> Arc<ComputeDef> {
     let mut compute = ComputeBuilder::new(ComputeName::new("argmax"));
     let x = compute.input(TensorName::new("x"), DType::F32, shape(&[rows, columns]));
     let (_, row) = compute.spatial(VarName::new("row"), Dim::new(rows));

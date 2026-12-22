@@ -1,0 +1,42 @@
+kernel int_sum(%x: i32[1200] read, %out: i32[6] write)
+  grid(2, 1, 1) block(64, 1, 1) smem 8
+  %i = blockIdx.x
+  %k.1 = threadIdx.x
+  alloc %warp_partials: i32[2] shared {
+    for %j in 3 {
+      alloc %partial: i32[1] local {
+        alloc %theirs: i32[1] local {
+          %partial[0] = 0:i32
+          for %k.0 in 4 {
+            if %k.1 + %k.0 * 64 < 200 {
+              %partial[0] = add(%partial[0], %x[%i * 600 + %j * 200 + %k.1 + %k.0 * 64])
+            }
+          }
+          %theirs[0] <- shuffle_down %partial[0] by 16
+          %partial[0] = add(%partial[0], %theirs[0])
+          %theirs[0] <- shuffle_down %partial[0] by 8
+          %partial[0] = add(%partial[0], %theirs[0])
+          %theirs[0] <- shuffle_down %partial[0] by 4
+          %partial[0] = add(%partial[0], %theirs[0])
+          %theirs[0] <- shuffle_down %partial[0] by 2
+          %partial[0] = add(%partial[0], %theirs[0])
+          %theirs[0] <- shuffle_down %partial[0] by 1
+          %partial[0] = add(%partial[0], %theirs[0])
+          if floormod(%k.1, 32) < 1 {
+            %warp_partials[floordiv(%k.1, 32)] = %partial[0]
+          }
+          barrier
+          %partial[0] = 0:i32
+          if floormod(%k.1, 32) < 2 {
+            %partial[0] = %warp_partials[floormod(%k.1, 32)]
+          }
+          %theirs[0] <- shuffle_down %partial[0] by 1
+          %partial[0] = add(%partial[0], %theirs[0])
+          if %k.1 < 1 {
+            %out[%i * 3 + %j] = %partial[0]
+          }
+          barrier
+        }
+      }
+    }
+  }
