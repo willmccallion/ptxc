@@ -177,20 +177,27 @@ impl<M: Measurer> Tuner<M> {
         self.model.predict(&[kernel]).first().map(|latency| latency.get().get())
     }
 
-    /// Measures `points` of task `at`'s sketch whose turn it is, but those
-    /// whose trace was measured before, trains the model on the results
-    /// and reports them.
+    /// Measures `points` of task `at`'s sketch whose turn it is, each
+    /// trace once: a point whose trace was measured before, or is measured
+    /// in this round for another point, takes that measurement. Trains the
+    /// model on the results and reports them.
     fn measured(&mut self, at: usize, points: Vec<Point>) -> RoundReport {
         let state = &self.tasks[at];
         let sketch = state.turn().0.clone();
         let mut outcome = Outcome::new(state.task.key);
-        let mut scheduled = Vec::new();
+        let mut scheduled: Vec<(Point, String, LoweredKernel)> = Vec::new();
+        let mut twins: Vec<(Point, usize)> = Vec::new();
         for point in points {
             match sketch.sketched(&point, &self.target) {
-                Ok(Sketched { trace, kernel }) => match state.known.get(&trace) {
-                    Some(&latency) => outcome.recalled(point, latency),
-                    None => scheduled.push((point, trace, kernel)),
-                },
+                Ok(Sketched { trace, kernel }) => {
+                    if let Some(&latency) = state.known.get(&trace) {
+                        outcome.recalled(point, latency);
+                    } else if let Some(first) = scheduled.iter().position(|(_, t, _)| *t == trace) {
+                        twins.push((point, first));
+                    } else {
+                        scheduled.push((point, trace, kernel));
+                    }
+                }
                 Err(error) => outcome.failed(point, error.into()),
             }
         }
@@ -203,6 +210,10 @@ impl<M: Measurer> Tuner<M> {
             })
             .collect();
         let latencies = self.measurer.measure(&candidates);
+        for (point, first) in twins {
+            let latency = latencies.get(first).and_then(|measured| measured.as_ref().ok());
+            outcome.measured.push(Measured { point, latency: latency.copied() });
+        }
         for ((point, trace, kernel), latency) in scheduled.into_iter().zip(latencies) {
             match latency {
                 Ok(latency) => outcome.timed(point, (trace, kernel), (latency, self.target)),
