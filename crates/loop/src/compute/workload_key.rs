@@ -1,9 +1,11 @@
 //! `WorkloadKey`: a compute definition's identity apart from its name, by
 //! which tuning records and measured records find their workload.
 
-use crate::compute::ComputeDef;
+use crate::compute::{ChainInput, ComputeChain, ComputeDef};
 use crate::text::print_compute;
+use ptxc_core::Idx;
 use std::fmt;
+use std::fmt::Write;
 use std::num::ParseIntError;
 use std::str::FromStr;
 
@@ -23,11 +25,32 @@ pub struct WorkloadKey(u64);
 impl WorkloadKey {
     /// The key of `compute`.
     pub fn of(compute: &ComputeDef) -> Self {
-        let text = print_compute(compute);
-        let named = format!("compute {}(", compute.name());
-        let unnamed = text.replacen(&named, "compute (", 1);
-        Self(fnv1a(unnamed.as_bytes()))
+        Self(fnv1a(unnamed(compute).as_bytes()))
     }
+
+    /// The key of `chain`: each stage's definition without its name and
+    /// where each of its inputs comes from, so the same chain in two
+    /// models shares a key and a lone stage's never collides with it.
+    pub fn of_chain(chain: &ComputeChain) -> Self {
+        let mut text = String::from("chain\n");
+        for stage in chain.stages() {
+            text.push_str(&unnamed(stage.compute()));
+            for &input in stage.inputs() {
+                let _infallible = match input {
+                    ChainInput::Param(param) => writeln!(text, "reads param {}", param.index()),
+                    ChainInput::Stage(read) => writeln!(text, "reads stage {}", read.index()),
+                };
+            }
+        }
+        Self(fnv1a(text.as_bytes()))
+    }
+}
+
+/// `compute`'s text without its name.
+fn unnamed(compute: &ComputeDef) -> String {
+    let text = print_compute(compute);
+    let named = format!("compute {}(", compute.name());
+    text.replacen(&named, "compute (", 1)
 }
 
 impl fmt::Display for WorkloadKey {

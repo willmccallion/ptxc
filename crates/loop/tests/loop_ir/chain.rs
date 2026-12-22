@@ -6,6 +6,7 @@ use ptxc_core::{DType, Dim, IndexVec, Layout};
 use ptxc_loop::{
     BinaryOp, ChainError, ChainInput, ChainParamId, ChainStageId, ComputeBuilder, ComputeChain,
     ComputeDef, ComputeName, ReduceOp, TensorExpr, TensorName, TensorParam, TensorParamId, VarName,
+    WorkloadKey,
 };
 use std::sync::Arc;
 
@@ -116,4 +117,23 @@ fn every_stage_but_the_root_is_read_and_every_input_is_given() {
         ChainError::Arity { stage: 1, given: 1, expected: 2 }
     );
     assert_eq!(ComputeChain::new(params(ROWS), Vec::new()).unwrap_err(), ChainError::Empty);
+}
+
+/// The mean, then the centred rows reading it, over `rows` rows.
+fn centring(rows: u64) -> ComputeChain {
+    ComputeChain::new(
+        params(rows),
+        vec![(row_mean(rows), vec![x()]), (centered(rows), vec![x(), mean()])],
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_chain_s_key_is_its_stages_and_their_wiring_and_no_stage_s_alone() {
+    let key = WorkloadKey::of_chain(&centring(ROWS));
+
+    assert_eq!(key, WorkloadKey::of_chain(&centring(ROWS)));
+    assert_ne!(key, WorkloadKey::of_chain(&centring(ROWS + 1)));
+    assert_ne!(key, WorkloadKey::of(&centered(ROWS)));
+    assert_ne!(key, WorkloadKey::of(&row_mean(ROWS)));
 }
