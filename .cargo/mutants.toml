@@ -27,6 +27,10 @@ exclude_re = [
     # them.
     "commands/profile\\.rs:[0-9]+:[0-9]+: replace run -> anyhow::Result<ExitCode> with Ok",
     "commands/profile\\.rs:[0-9]+:[0-9]+: replace report with \\(\\)",
+    # `ptxc rank` reads GPU 0's rates for its roofline, which tests never
+    # touch outside the GPU test that runs it; its ranking is tested on its
+    # own.
+    "commands/rank\\.rs:[0-9]+:[0-9]+: replace run -> anyhow::Result<ExitCode> with Ok",
     # Debug output is for diagnostics; no behaviour depends on it.
     "replace <impl (fmt::)?Debug for .*>::fmt -> (fmt::)?Result with Ok\\(Default::default\\(\\)\\)",
     # Leaking a stream, event, module, captured or executable graph, or the
