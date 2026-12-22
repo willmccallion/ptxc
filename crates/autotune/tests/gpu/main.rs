@@ -13,6 +13,7 @@ use ptxc_loop::{
 };
 use ptxc_schedule::{Point, Workload, default_sketch};
 use ptxc_target::{SmVersion, Target, preset};
+use ptxc_testkit::chains::centring;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
@@ -73,4 +74,17 @@ fn a_candidate_computing_something_else_is_rejected_before_it_is_timed() {
     let measured = measurer().measure(&[Candidate { workload: Workload::Stage(workload), kernel }]);
 
     assert!(matches!(measured.as_slice(), [Err(MeasureError::Wrong(_))]), "{measured:?}");
+}
+
+#[test]
+fn a_chain_s_candidate_is_checked_against_its_default_and_timed() {
+    // Blocks of 128 threads where the default has 256.
+    let workload = Workload::Chain(centring([64, 768]));
+    let sketch = workload.sketches(&target()).swap_remove(0);
+    let kernel = sketch.sketched(&Point::new(vec![128]), &target()).unwrap().kernel;
+
+    let measured = measurer().measure(&[Candidate { workload, kernel }]);
+
+    let [Ok(latency)] = measured.as_slice() else { panic!("{measured:?}") };
+    assert!(latency.get() > 0.0 && latency.get().is_finite(), "{latency:?}");
 }
