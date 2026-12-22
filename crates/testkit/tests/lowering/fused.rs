@@ -7,6 +7,7 @@ use ptxc_core::{
     Affine, Axis, DType, Dim, ElementCount, Evaluate, Granularity, HostTensor, QuantDType,
     QuantParams, Scale, Shape, ZeroPoint,
 };
+use ptxc_graph::text::parse;
 use ptxc_graph::{
     Activation, BinaryOp, ConvAttrs, DequantizeAttrs, Dilation, Graph, GraphBuilder, Groups,
     KeepDims, Layout, NodeId, Op, Padding, Partitioned, QuantizeAttrs, ReduceAttrs, ReduceOp,
@@ -200,6 +201,30 @@ fn the_tables_of_each_node_keep_their_own_values() {
     let out = one(&mut builder, Op::Dequantize(attrs), &[quantized]);
 
     let stages = fused_stages(builder.finish(vec![out]).unwrap(), &[values(&[4, 3], 12)], 1);
+
+    assert_eq!(stages, 1);
+}
+
+#[test]
+fn attention_reads_q_k_and_v_in_place_from_their_fused_product() {
+    // Q, K and V are the thirds of each row of one product's output, each
+    // reshaped to two heads of 8; the group reads them where it wrote them.
+    let graph = parse(
+        "\
+graph(%qkv: f32[2, 8, 48]) {
+  %1, %2, %3 = split<axis=2, sizes=[16, 16, 16]> %qkv : f32[2, 8, 16], f32[2, 8, 16], f32[2, 8, 16]
+  %4 = reshape<shape=[2, 8, 2, 8]> %1 : f32[2, 8, 2, 8]
+  %5 = reshape<shape=[2, 8, 2, 8]> %2 : f32[2, 8, 2, 8]
+  %6 = reshape<shape=[2, 8, 2, 8]> %3 : f32[2, 8, 2, 8]
+  %7 = attention<layout=sequence_major, mask=none, causality=causal, past=absent, present=absent, nonpad_lengths=absent, scale=0.5, precision=f32> %4, %5, %6 : f32[2, 8, 2, 8]
+  return %7
+}
+",
+        &[],
+    )
+    .unwrap();
+
+    let stages = fused_stages(graph, &[values(&[2, 8, 48], 7)], 8);
 
     assert_eq!(stages, 1);
 }

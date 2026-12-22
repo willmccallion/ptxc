@@ -3664,3 +3664,23 @@ the old one.
 - **Reason:** one barrier and one slot per warp where the tree takes
   eight barriers and a slot per thread; sums and arg-reductions combine
   as the tree's steps would, positions included.
+
+## D144. Attention reads its operands through slices, splits and reshapes
+
+- **Context:** GPT-2 computes Q, K and V in one product and splits its
+  output along the features, each piece reshaped to its heads. The split
+  ran as 36 copy kernels, 1.18 ms of 37.0 at batch 8 and 512 tokens in
+  f16 (#342), only for attention to read the copies.
+- **Options:** a strided view, which buffers do not have; or, as
+  transposes inline into products' reads (D94), the data movement inlined
+  into attention's.
+- **Choice:** `Reshape`, `Slice` and `Split` take a movement role in
+  fusion (D82): attention takes them into its reads, and a movement op the
+  movement op it reads, so a split piece joins its reshape and both join
+  attention. Every other consumer keeps them apart, as before. A reshape
+  that splits axes lowers to each input axis read at its output axes'
+  row-major position, so attention's operand indices stay affine and its
+  tiles copy the head's 16-byte runs where the product wrote them.
+- **Reason:** GPT-2 at batch 8 and 512 tokens drops from 36.73 to
+  35.62 ms, its 36 split kernels gone and attention within 0.3%; its
+  perplexity holds (-0.002%).

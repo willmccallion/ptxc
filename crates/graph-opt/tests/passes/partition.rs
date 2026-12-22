@@ -195,3 +195,38 @@ graph(%a: i8[2, 4, 8], %b: i8[8, 2, 6]) {
 
     assert_eq!(groups(text), [vec![0], vec![1]]);
 }
+
+/// GPT-2's attention block: the fused QKV product's output split into Q, K
+/// and V along its features, each reshaped to its heads, `{between}`
+/// inserted after the split's first piece.
+fn qkv_attention(between: &str) -> String {
+    format!(
+        "\
+graph(%x: f16[2, 8, 16], %w: f16[16, 48]) {{
+  %0 = matmul %x, %w : f16[2, 8, 48]
+  %1, %2, %3 = split<axis=2, sizes=[16, 16, 16]> %0 : f16[2, 8, 16], f16[2, 8, 16], f16[2, 8, 16]
+  {between}
+  %4 = reshape<shape=[2, 8, 2, 8]> %1 : f16[2, 8, 2, 8]
+  %5 = reshape<shape=[2, 8, 2, 8]> %2 : f16[2, 8, 2, 8]
+  %6 = reshape<shape=[2, 8, 2, 8]> %3 : f16[2, 8, 2, 8]
+  %7 = attention<layout=sequence_major, mask=none, causality=causal, past=absent, present=absent, nonpad_lengths=absent, scale=0.5, precision=f32> %4, %5, %6 : f16[2, 8, 2, 8]
+  return %7{returned}
+}}
+",
+        returned = if between.is_empty() { "" } else { ", %8" },
+    )
+}
+
+#[test]
+fn attention_reads_q_k_and_v_through_the_split_and_reshapes_of_their_product() {
+    assert_eq!(groups(&qkv_attention("")), [vec![0], vec![1, 2, 3, 4, 5]]);
+}
+
+#[test]
+fn a_split_piece_read_elsewhere_keeps_the_split_apart() {
+    let read_elsewhere = qkv_attention("%8 = neg %1 : f16[2, 8, 16]");
+
+    let found = groups(&read_elsewhere);
+
+    assert!(found.iter().any(|group| group == &[1]), "{found:?}");
+}

@@ -5,6 +5,7 @@
 
 mod arena;
 mod emit;
+mod qkv;
 mod tuning;
 mod view;
 
