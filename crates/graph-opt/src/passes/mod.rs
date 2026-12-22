@@ -1,5 +1,6 @@
 //! Graph passes.
 
+mod byte_weights;
 mod canonicalize;
 mod causal_attention;
 mod const_fold;
@@ -11,6 +12,7 @@ mod layout;
 mod pad_channels;
 mod simplify;
 
+pub use byte_weights::StoreByteWeightsDepthInnermost;
 pub use canonicalize::Canonicalize;
 pub use causal_attention::CausalAttention;
 pub use const_fold::ConstFold;

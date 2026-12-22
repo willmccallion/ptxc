@@ -552,16 +552,17 @@ fn a_convolution_read_beside_its_quantization_stays_unfolded() {
 
 #[test]
 fn the_standard_passes_fold_quantization_before_constant_folding_dequantizes_the_weights() {
-    for (text, folded_op) in [
-        (product(U8_INPUT, I8_WEIGHTS, &quantized("%4")), "qmatmul"),
-        (Conv::on_grids(Bias::Dequantized(BIAS_ON_GRID)).text(), "qconv"),
-        (Conv::on_grids(Bias::Float).text(), "qconv"),
+    // The product's weights are then stored depth-innermost (D148).
+    for (text, folded_ops) in [
+        (product(U8_INPUT, I8_WEIGHTS, &quantized("%4")), &["transpose", "qmatmul"][..]),
+        (Conv::on_grids(Bias::Dequantized(BIAS_ON_GRID)).text(), &["qconv"]),
+        (Conv::on_grids(Bias::Float).text(), &["qconv"]),
     ] {
         let mut folded = graph(&text);
 
         let _reports = PassManager::standard().run(&mut folded).unwrap();
 
         let ops: Vec<&str> = folded.nodes().map(|(_, node)| node.op().mnemonic()).collect();
-        assert_eq!(ops, [folded_op]);
+        assert_eq!(ops, folded_ops);
     }
 }

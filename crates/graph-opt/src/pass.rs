@@ -3,7 +3,7 @@
 
 use crate::passes::{
     Canonicalize, CausalAttention, ChooseLayouts, ConstFold, Cse, Dce, FoldQdq, FuseAttention,
-    PadConvChannels, Simplify,
+    PadConvChannels, Simplify, StoreByteWeightsDepthInnermost,
 };
 use ptxc_core::SizeError;
 use ptxc_graph::{CycleError, Graph, RewriteError, VerifyError};
@@ -106,6 +106,7 @@ impl PassManager {
             Box::new(Cse),
             Box::new(Dce),
             Box::new(PadConvChannels),
+            Box::new(StoreByteWeightsDepthInnermost),
             Box::new(ChooseLayouts),
         ])
     }
