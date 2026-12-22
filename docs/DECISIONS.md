@@ -3710,3 +3710,23 @@ the old one.
   GPT-2 at 512 tokens and from 0.66 to 0.49 ms on BERT-base, past #334's
   2x; GPT-2's perplexity holds (-0.001%) and BERT-base's outputs stay
   within tolerance.
+
+## D146. f16 products keep accumulating in f32
+
+- **Context:** Ada GeForce parts run tensor-core products of f16 into an
+  f32 sum at half the rate of an f16 sum. Measured on the RTX 4060 Ti at a
+  locked 2295 MHz, `mma.m16n8k16` reaches 39.9 TFLOPS accumulating in f32
+  and 79.9 TFLOPS in f16, exactly 2x. ptxc's f16 products reach about 70%
+  of the f32 rate, and they are most of BERT-base's and GPT-2's time.
+- **Options:** accumulate f16 products in f16, by default or as an opt-in
+  mode; or keep D43's f32 accumulation.
+- **Choice:** keep f32. An f16 mode would reach the target's instructions,
+  code generation's packed accumulator fragments, the interpreter's and
+  verifier's `mma`, and lowering's sums, and it is not built.
+- **Reason:** every baseline the results compare against accumulates f16
+  products in f32 (D88), so an f16 sum would buy speed by changing what is
+  computed, and ONNX Runtime and the GPU libraries accumulate so too (D43).
+  An f16 sum's error grows with the reduction, 768 to 3072 long in these
+  models, against bounds set for f32 sums (D121). A mode no comparison can
+  use honestly is speculative until a user asks for reduced-precision
+  sums; #374 records the measurement for that case.
