@@ -1,0 +1,47 @@
+root
+  split %r [2]
+  bind %r.1 threadIdx.y
+  bind %r.0 blockIdx.x
+  split %c [32]
+  bind %c.1 threadIdx.x
+  unroll %c.0
+stage 0 at %r.0
+  bind %r threadIdx.y
+  split %c [32]
+  bind %c.1 threadIdx.x
+  unroll %c.0
+
+kernel centered(%x: f32[512] read, %y: f32[512] write)
+  grid(4, 1, 1) block(32, 2, 1) smem 8
+  %r.0 = blockIdx.x
+  %r.1 = threadIdx.y
+  %c.1 = threadIdx.x
+  %mean_r = threadIdx.y
+  %mean_c.1 = threadIdx.x
+  alloc %mean_region: f32[2] shared {
+    alloc %acc: f32[1] local {
+      alloc %theirs: f32[1] local {
+        %acc[0] = 0.0:f32
+        for %mean_c.0 in 2 unroll {
+          %acc[0] = add(%acc[0], %x[%r.0 * 128 + %mean_r * 64 + %mean_c.0 * 32 + %mean_c.1])
+        }
+        %theirs[0] <- shuffle_down %acc[0] by 16
+        %acc[0] = add(%acc[0], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[0] by 8
+        %acc[0] = add(%acc[0], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[0] by 4
+        %acc[0] = add(%acc[0], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[0] by 2
+        %acc[0] = add(%acc[0], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[0] by 1
+        %acc[0] = add(%acc[0], %theirs[0])
+        if %mean_c.1 < 1 {
+          %mean_region[%mean_r] = %acc[0]
+        }
+      }
+    }
+    barrier
+    for %c.0 in 2 unroll {
+      %y[%r.1 * 64 + %r.0 * 128 + %c.1 + %c.0 * 32] = sub(%x[%r.1 * 64 + %r.0 * 128 + %c.1 + %c.0 * 32], %mean_region[%r.1])
+    }
+  }

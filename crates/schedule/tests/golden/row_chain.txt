@@ -1,24 +1,26 @@
 root
   bind %r blockIdx.x
-  split %c [256]
+  split %c [128]
   bind %c.1 threadIdx.x
+  unroll %c.0
 stage 0 at %r
-  split %c [256]
+  split %c [128]
   bind %c.1 threadIdx.x
+  unroll %c.0
 
 kernel centered(%x: f32[6144] read, %y: f32[6144] write)
-  grid(8, 1, 1) block(256, 1, 1) smem 36
+  grid(8, 1, 1) block(128, 1, 1) smem 20
   %r = blockIdx.x
   %c.1 = threadIdx.x
   %mean_c.1 = threadIdx.x
   alloc %mean_region: f32[1] shared {
-    alloc %warp_partials: f32[8] shared {
+    alloc %warp_partials: f32[4] shared {
       for %mean_r in 1 {
         alloc %partial: f32[1] local {
           alloc %theirs: f32[1] local {
             %partial[0] = 0.0:f32
-            for %mean_c.0 in 3 {
-              %partial[0] = add(%partial[0], %x[%r * 768 + %mean_r * 768 + %mean_c.0 * 256 + %mean_c.1])
+            for %mean_c.0 in 6 unroll {
+              %partial[0] = add(%partial[0], %x[%r * 768 + %mean_r * 768 + %mean_c.0 * 128 + %mean_c.1])
             }
             %theirs[0] <- shuffle_down %partial[0] by 16
             %partial[0] = add(%partial[0], %theirs[0])
@@ -35,11 +37,9 @@ kernel centered(%x: f32[6144] read, %y: f32[6144] write)
             }
             barrier
             %partial[0] = 0.0:f32
-            if floormod(%mean_c.1, 32) < 8 {
+            if floormod(%mean_c.1, 32) < 4 {
               %partial[0] = %warp_partials[floormod(%mean_c.1, 32)]
             }
-            %theirs[0] <- shuffle_down %partial[0] by 4
-            %partial[0] = add(%partial[0], %theirs[0])
             %theirs[0] <- shuffle_down %partial[0] by 2
             %partial[0] = add(%partial[0], %theirs[0])
             %theirs[0] <- shuffle_down %partial[0] by 1
@@ -53,7 +53,7 @@ kernel centered(%x: f32[6144] read, %y: f32[6144] write)
       }
     }
     barrier
-    for %c.0 in 3 {
-      %y[%r * 768 + %c.1 + %c.0 * 256] = sub(%x[%r * 768 + %c.1 + %c.0 * 256], %mean_region[0])
+    for %c.0 in 6 unroll {
+      %y[%r * 768 + %c.1 + %c.0 * 128] = sub(%x[%r * 768 + %c.1 + %c.0 * 128], %mean_region[0])
     }
   }

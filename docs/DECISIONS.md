@@ -3758,3 +3758,48 @@ the old one.
   7.111 → 5.949 ms (−16.3%). ResNet-50 int8, whose products are
   convolutions, is unchanged. Weights computed at run time still take the
   byte-at-a-time path.
+
+## D149. A chain's rows are a warp or more each, several a block
+
+- **Context:** D142's default gives each row of a chain's root a block of
+  256 threads. int8 BERT-base's softmax rows are 128 long. Each row's
+  block then ran three dependent passes, each pass waiting on its global
+  loads one column at a time, with block reductions between them.
+  At batch 8 its 12 softmax chains took 0.86 ms of 6.47, 71.7 µs each,
+  for 3.2 MB: about 44 GB/s. Keeping the elementwise prefix the passes
+  share out of each pass removed only 22% of that, so the cost was the
+  kernel's shape, not recomputation.
+- **Options:** keep a block per row and tune its threads; give each row
+  a warp, as ONNX Runtime's and Apex's softmax and layer norm kernels
+  do, with several rows to a block; or stage each row in shared memory
+  once and run the passes over it.
+- **Choice:** a chain's rows are tiled by two knobs:
+  - The row's threads on `threadIdx.x`, by default the fewest whole
+    warps that leave each lane eight columns or fewer. Each lane's loop
+    over those columns is unrolled, so their loads issue together.
+  - The rows a block takes on `threadIdx.y`, split from the innermost row
+    axis so a block's rows stay an affine range of one axis. The default
+    is two where a row is one warp and two divide that axis, else one.
+    `compute_at` refuses a block whose rows would run past the axis, so a
+    point that does not divide it is rejected.
+  - Each statistic stage binds its rows to the same `threadIdx.y` and
+    reduces across its row's lanes: by shuffles alone where a row is one
+    warp, with one barrier before the root reads it.
+  - The chain sketch's knobs are `threads` and `rows_per_block`.
+- **Supersedes:** D142's default block of 256 threads per row and its
+  one-knob chain sketch.
+- **Reason:** a warp per row leaves a row's reductions to shuffles. Two
+  rows a block fill an Ada SM's 1536 threads, which blocks of one warp
+  cannot, since an SM holds at most 24 blocks. A sweep of int8 BERT-base
+  at batch 8 found 32 threads × 2 rows fastest for its softmax, and 128 ×
+  1 for its 768-wide layer norms. Staging rows once would remove the
+  remaining recomputation, but it measured as the smaller cost.
+  Profile totals on the RTX 4060 Ti at 2295 MHz, the sum of each
+  kernel's median, main then this, two interleaved runs agreeing within
+  0.1%:
+  - BERT-base int8 b8: 6.474 → 5.788 ms (−10.6%);
+  - BERT-base FP8 b8: 6.423 → 5.827 ms (−9.3%);
+  - BERT-base f32 b8: 21.359 → 20.808 ms (−2.6%);
+  - BERT-base f16 b8: 6.706 → 6.621 ms (−1.3%);
+  - GPT-2 f16 b8 s512: 33.652 → 33.342 ms (−0.9%);
+  - ResNet-50 int8 and f16 b8: unchanged.

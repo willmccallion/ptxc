@@ -78,10 +78,11 @@ fn a_candidate_computing_something_else_is_rejected_before_it_is_timed() {
 
 #[test]
 fn a_chain_s_candidate_is_checked_against_its_default_and_timed() {
-    // Blocks of 128 threads where the default has 256.
+    // A warp a row and two rows a block, where the default gives each row
+    // a block of 128 threads.
     let workload = Workload::Chain(centring([64, 768]));
     let sketch = workload.sketches(&target()).swap_remove(0);
-    let kernel = sketch.sketched(&Point::new(vec![128]), &target()).unwrap().kernel;
+    let kernel = sketch.sketched(&Point::new(vec![32, 2]), &target()).unwrap().kernel;
 
     let measured = measurer().measure(&[Candidate { workload, kernel }]);
 

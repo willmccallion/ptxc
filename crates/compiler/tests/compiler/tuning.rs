@@ -143,7 +143,7 @@ fn a_chain_is_tuned_as_one_workload_and_takes_its_record() {
         workloads.iter().filter(|workload| matches!(workload, Workload::Chain(_))).collect();
     let [chain] = chains[..] else { panic!("{workloads:?}") };
     let sketch = chain.sketches(&target).swap_remove(0);
-    let trace = sketch.sketched(&ptxc_schedule::Point::new(vec![32]), &target).unwrap().trace;
+    let trace = sketch.sketched(&ptxc_schedule::Point::new(vec![64, 1]), &target).unwrap().trace;
     let mut records = TuningRecords::new();
     records.insert(TuningRecord {
         key: chain.key(),
@@ -159,6 +159,6 @@ fn a_chain_is_tuned_as_one_workload_and_takes_its_record() {
     let blocks = |program: &Program| -> Vec<u32> {
         program.kernels().iter().map(|kernel| kernel.launch.block[0].get()).collect()
     };
-    assert!(blocks(&tuned.emit().unwrap()).contains(&32));
-    assert!(blocks(&default.emit().unwrap()).contains(&64));
+    assert!(blocks(&tuned.emit().unwrap()).contains(&64));
+    assert!(blocks(&default.emit().unwrap()).contains(&32));
 }
