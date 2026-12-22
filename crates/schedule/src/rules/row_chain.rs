@@ -111,9 +111,6 @@ fn block_per_row(
         axis_loops.iter().partition(|(axis, _)| rows.contains(axis));
     let row_loops: Vec<LoopId> = row_loops.iter().map(|&(_, found)| found).collect();
     let column_loops: Vec<LoopId> = column_loops.iter().map(|&(_, found)| found).collect();
-    if row_loops.is_empty() || column_loops.is_empty() {
-        return Err(ChainRuleError::NoRows);
-    }
     let order = [&row_loops[..], &column_loops[..]].concat();
     if order != schedule.loops().nest() {
         schedule.apply(Primitive::Reorder { order })?;
