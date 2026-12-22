@@ -1,8 +1,10 @@
-//! The default schedule of a chain: a block per row of its root, the
-//! stages it reads computed at the row across the row's threads.
+//! The default schedule of a chain: a block per few rows of its root, the
+//! stages it reads computed at the block's rows across each row's threads.
 
 use crate::shape;
-use ptxc_core::{DType, Dim, ElementCount, Idx, IndexVec, Layout, Microseconds};
+use ptxc_core::{
+    DType, Dim, ElementCount, HostTensor, Idx, IndexVec, Layout, Microseconds, TensorData,
+};
 use ptxc_loop::{
     BinaryOp, ChainInput, ChainParamId, ChainScheduleError, ChainStageId, ComputeBuilder,
     ComputeChain, ComputeDef, ComputeName, ReduceOp, TensorExpr, TensorName, TensorParam, VarName,
@@ -88,14 +90,70 @@ fn a_row_statistic_is_summed_by_the_block_of_the_row_that_reads_it() {
 }
 
 #[test]
-fn a_row_shorter_than_a_block_takes_a_thread_per_column() {
+fn a_row_one_warp_covers_shares_its_block_with_the_next_row() {
     let target = preset(SmVersion::SM_89).unwrap();
 
     let schedule = default_chain_schedule(&centring(64), &target).unwrap();
 
+    let text = [print_chain_trace(&schedule), print_kernel(&schedule.lower())].join("\n");
+    golden::check("row_chain_two_rows.txt", &text).unwrap();
     let launch = schedule.lower().launch();
-    assert_eq!(launch.block[0].get(), 64);
+    assert_eq!([launch.block[0].get(), launch.block[1].get()], [32, 2]);
+    assert_eq!(launch.grid[0].get(), u32::try_from(ROWS / 2).unwrap());
+}
+
+#[test]
+fn rows_a_block_cannot_take_two_at_a_time_take_a_block_each() {
+    let target = preset(SmVersion::SM_89).unwrap();
+
+    let schedule = default_chain_schedule(&ptxc_testkit::chains::centring([7, 64]), &target);
+
+    let launch = schedule.unwrap().lower().launch();
+    assert_eq!([launch.block[0].get(), launch.block[1].get()], [32, 1]);
+    assert_eq!(launch.grid[0].get(), 7);
+}
+
+#[test]
+fn a_long_row_takes_whole_warps_enough_for_eight_columns_a_lane() {
+    let target = preset(SmVersion::SM_89).unwrap();
+
+    let schedule = default_chain_schedule(&centring(768), &target).unwrap();
+
+    let launch = schedule.lower().launch();
+    assert_eq!([launch.block[0].get(), launch.block[1].get()], [128, 1]);
     assert_eq!(launch.grid[0].get(), u32::try_from(ROWS).unwrap());
+}
+
+/// Each row of `[rows, columns]` small integers less its sum, exact in f32.
+fn centred_rows([rows, columns]: [u64; 2]) -> (HostTensor, Vec<f32>) {
+    let width = usize::try_from(columns).unwrap();
+    let x: Vec<f32> =
+        (0..rows * columns).map(|at| f32::from(u8::try_from(at % 13).unwrap())).collect();
+    let sums: Vec<f32> = x.chunks(width).map(|row| row.iter().sum()).collect();
+    let centred = x.iter().enumerate().map(|(at, value)| value - sums[at / width]).collect();
+    (HostTensor::new(shape(&[rows, columns]), x.into()).unwrap(), centred)
+}
+
+#[test]
+fn every_point_of_a_chain_takes_each_row_s_sum_from_it_or_is_rejected() {
+    let target = preset(SmVersion::SM_89).unwrap();
+    let workload = Workload::Chain(ptxc_testkit::chains::centring([7, 40]));
+    let sketch = workload.sketches(&target).swap_remove(0);
+    let (input, expected) = centred_rows([7, 40]);
+    let mut ran = Vec::new();
+    for threads in [32, 64, 128, 256, 512, 1024] {
+        for rows_per_block in [1, 2, 4, 8] {
+            let point = Point::new(vec![threads, rows_per_block]);
+            let Ok(sketched) = sketch.sketched(&point, &target) else { continue };
+            let outputs = ptxc_loop::run(&sketched.kernel, std::slice::from_ref(&input)).unwrap();
+            let TensorData::F32(actual) = outputs[0].data() else { panic!("{outputs:?}") };
+            assert_eq!(actual[..], expected[..], "{point}");
+            ran.push(rows_per_block);
+        }
+    }
+    // Two and four rows a block would read past the seventh row; eight
+    // takes all seven.
+    assert_eq!(ran, [1, 8].repeat(6));
 }
 
 #[test]
@@ -146,7 +204,7 @@ fn a_chain_s_one_sketch_takes_its_block_s_threads_from_the_point() {
     let sketches = workload.sketches(&target);
     let [sketch] = &sketches[..] else { panic!("{sketches:?}") };
     let default = sketch.sketched(&sketch.default_point(&target), &target).unwrap();
-    let narrow = sketch.sketched(&Point::new(vec![128]), &target).unwrap();
+    let narrow = sketch.sketched(&Point::new(vec![128, 1]), &target).unwrap();
 
     assert_eq!(sketch.rule(), "row_chain");
     let schedule = default_chain_schedule(&chain, &target).unwrap();
@@ -160,7 +218,7 @@ fn a_chain_s_record_replays_and_one_that_does_not_is_stale() {
     let target = preset(SmVersion::SM_89).unwrap();
     let workload = Workload::Chain(centring(768));
     let sketch = workload.sketches(&target).swap_remove(0);
-    let trace = sketch.sketched(&Point::new(vec![512]), &target).unwrap().trace;
+    let trace = sketch.sketched(&Point::new(vec![512, 1]), &target).unwrap().trace;
     let record = |trace: &str| TuningRecord {
         key: workload.key(),
         target: SmVersion::SM_89,

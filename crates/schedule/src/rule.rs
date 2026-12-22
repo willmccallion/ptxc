@@ -2,8 +2,7 @@
 //! sketches it produces, as Ansor's sketch rules do: a rule's schedule with
 //! its choices left open as knobs, which the search fills in.
 
-use crate::rules::row_chain::{ChainRuleError, row_chain};
-use crate::rules::{BLOCK_THREADS, THREADS};
+use crate::rules::row_chain::{ChainRuleError, chain_at_point, chain_space, default_chain_point};
 use crate::space::{Point, SearchSpace};
 use ptxc_loop::{
     ComputeChain, ComputeDef, LoweredKernel, Open, Schedule, ScheduleError, Validated,
@@ -90,12 +89,12 @@ pub struct Sketch {
 enum SketchKind {
     /// One stage, by a rule.
     Stage { rule: &'static dyn ScheduleRule, compute: Arc<ComputeDef> },
-    /// A chain, a block per row of its root (D142).
+    /// A chain, its root's rows tiled across warps and blocks (D142, D149).
     Chain(Arc<ComputeChain>),
 }
 
 /// The row rule's name, as records and reports show it.
-const ROW_CHAIN: &str = "row_chain";
+pub(crate) const ROW_CHAIN: &str = "row_chain";
 
 /// A point's schedule as a record holds it, and the kernel it lowers to.
 #[derive(Clone, Debug)]
@@ -112,7 +111,8 @@ impl Sketch {
         Self { kind: SketchKind::Stage { rule, compute } }
     }
 
-    /// The sketch of `chain`: its threads per block the one knob.
+    /// The sketch of `chain`: its rows' threads and its blocks' rows the
+    /// knobs.
     pub(crate) const fn chain(chain: Arc<ComputeChain>) -> Self {
         Self { kind: SketchKind::Chain(chain) }
     }
@@ -129,7 +129,7 @@ impl Sketch {
     pub fn space(&self) -> SearchSpace {
         match &self.kind {
             SketchKind::Stage { rule, .. } => rule.space(),
-            SketchKind::Chain(_) => SearchSpace::new(vec![THREADS]),
+            SketchKind::Chain(_) => chain_space(),
         }
     }
 
@@ -137,7 +137,7 @@ impl Sketch {
     pub fn default_point(&self, target: &Target) -> Point {
         match &self.kind {
             SketchKind::Stage { rule, compute } => rule.default_point(compute, target),
-            SketchKind::Chain(_) => Point::new(vec![BLOCK_THREADS]),
+            SketchKind::Chain(chain) => default_chain_point(chain, target),
         }
     }
 
@@ -150,8 +150,7 @@ impl Sketch {
                 Ok(Sketched { trace: print_trace(&schedule), kernel: schedule.lower() })
             }
             SketchKind::Chain(chain) => {
-                let [threads] = values(ROW_CHAIN, &self.space(), point)?;
-                let schedule = row_chain(chain, threads, target)?;
+                let schedule = chain_at_point(chain, point, target)?;
                 Ok(Sketched { trace: print_chain_trace(&schedule), kernel: schedule.lower() })
             }
         }
