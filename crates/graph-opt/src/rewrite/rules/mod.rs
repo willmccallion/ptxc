@@ -5,6 +5,7 @@ mod attention;
 mod canonical;
 mod gelu;
 mod qdq;
+mod quantize_moves;
 mod sequence_major;
 mod unflattened_gemm;
 

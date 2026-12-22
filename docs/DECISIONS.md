@@ -3803,3 +3803,35 @@ the old one.
   - BERT-base f16 b8: 6.706 → 6.621 ms (−1.3%);
   - GPT-2 f16 b8 s512: 33.652 → 33.342 ms (−0.9%);
   - ResNet-50 int8 and f16 b8: unchanged.
+
+## D150. Quantizations move before data movement and cancel on their own grid
+
+- **Context:** a QDQ export quantizes attention's operands after the
+  reshape and transpose that split them into heads, and dequantizes its
+  output before the transpose and reshape that join them, then quantizes
+  it again onto the same grid. In int8 BERT-base, each projection's
+  product wrote f32, and 36 kernels transposed and quantized it, 0.50 ms
+  of 5.79 at batch 8. The output path ran as a dequantizing transpose and
+  a quantization, another 0.26 ms.
+- **Options:** fuse each of these chains into the attention kernel to
+  come; or move quantizations across data movement, as TensorRT's Q/DQ
+  propagation does, so they meet the compute they fold into.
+- **Choice:** three `FoldQdq` rules:
+  - a per-tensor quantization of a reshape or transpose that only it reads
+    is that reshape or transpose of the quantization;
+  - a quantization of a dequantization to f32 onto the same grid is the
+    dequantization's input. `(x - z) * s` in f32, divided by `s`, lies
+    within 2^-21 of `x - z`, so it rounds back exactly, while every
+    scale is at least 10^-30 and at most 10^30, keeping the values normal
+    and finite. A dequantization to f16 rounds first, so it stays.
+  - The guards on grids move to their own `GridGuard`.
+- **Reason:** both rewrites are exact. The projections then quantize in
+  their epilogue, writing a quarter of the bytes, and the head transposes,
+  now of 8-bit values that keep each head's depth innermost, fold into
+  the attention products' reads (D94). The output path is one 8-bit
+  transpose. On the RTX 4060 Ti at 2295 MHz, the sum of kernel medians,
+  main then this, two interleaved runs:
+  - BERT-base int8 b8: 5.771 → 5.189 ms (−10.1%), 205 → 157 kernels;
+  - BERT-base int8 b1: 1.604 → 1.473 ms (−8.2%);
+  - BERT-base FP8 b8: 5.817 → 5.348 ms (−8.1%);
+  - ResNet-50 int8 and FP8 b8: unchanged.
