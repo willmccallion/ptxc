@@ -4,11 +4,11 @@ use ptxc_core::{Axis, DType, Dim, Shape};
 use ptxc_graph::{
     AxisPadding, DiagonalOffset, GraphBuilder, Op, PadAttrs, PadMode, Padding, RepeatCount,
     SliceAttrs, SliceAxis, SliceStep, SplitAttrs, TileAttrs, TransposeAttrs, TriangularPart,
-    TriluAttrs,
+    TriluAttrs, UnaryOp,
 };
 use ptxc_graph::{Layout, Partitioned};
 use ptxc_loop::print_compute;
-use ptxc_lower::lower;
+use ptxc_lower::{LoweredGroup, lower};
 use ptxc_testkit::golden;
 
 fn tile(repeats: &[u64]) -> TileAttrs {
@@ -115,4 +115,33 @@ fn padding_clamps_folds_or_reflects_its_reads() {
     ];
 
     golden::check("shape/pad_trilu.txt", &definitions.join("\n")).unwrap();
+}
+
+/// The one stage a reshape of `from` to `to` and a negation of it lower to
+/// as one group: the reshape inlined into the negation's read.
+fn negated_reshape(from: &[u64], to: &[u64]) -> String {
+    let mut builder = GraphBuilder::new();
+    let x = builder.add_input(tensor_type(DType::F32, from));
+    let shape = Shape::new(to.iter().copied().map(Dim::new).collect()).unwrap();
+    let reshaped = add_one(&mut builder, Op::Reshape(shape), &[x]);
+    let out = add_one(&mut builder, Op::Unary(UnaryOp::Neg), &[reshaped]);
+    let graph = builder.finish(vec![out]).unwrap();
+    let nodes = graph.topological_order().unwrap();
+    let partitioned = Partitioned::from_groups(graph, &[nodes]).unwrap();
+    let groups = lower(&partitioned).unwrap();
+    groups
+        .iter()
+        .flat_map(LoweredGroup::stages)
+        .map(|stage| print_compute(stage.compute()))
+        .collect()
+}
+
+#[test]
+fn a_reshape_splitting_axes_reads_each_at_its_parts_row_major_position() {
+    let split = negated_reshape(&[2, 8, 16], &[2, 8, 2, 8]);
+    let merged = negated_reshape(&[2, 8, 2, 8], &[2, 8, 16]);
+
+    assert!(split.contains("%i2 * 8 + %i3"), "{split}");
+    assert!(!split.contains("floordiv"), "{split}");
+    assert!(merged.contains("floordiv"), "{merged}");
 }
