@@ -1,9 +1,11 @@
 //! `TuningRecord`: the best trace found for a workload on a target, and the JSON-lines file the tuner appends records to and the
 //! compiler reads, as Ansor's records log is.
 
+use crate::workload::Workload;
 use ptxc_core::Microseconds;
 use ptxc_loop::{
-    ComputeDef, Schedule, ScheduleError, TraceError, Validated, WorkloadKey, parse_trace,
+    ChainScheduleError, LoweredKernel, ScheduleError, TraceError, WorkloadKey, parse_chain_trace,
+    parse_trace,
 };
 use ptxc_target::{SmVersion, Target};
 use serde::Deserialize;
@@ -79,17 +81,22 @@ impl TuningRecord {
             .collect()
     }
 
-    /// The schedule the record's trace replays to on `compute`, its
-    /// workload, validated for `target`; or why it does not apply.
+    /// The kernel of the schedule the record's trace replays to on
+    /// `workload`, validated for `target`; or why it does not apply.
     pub fn replay(
         &self,
-        compute: &Arc<ComputeDef>,
+        workload: &Workload,
         target: &Target,
-    ) -> Result<Schedule<Validated>, StaleRecord> {
-        parse_trace(Arc::clone(compute), &self.trace)
-            .map_err(StaleReason::from)
-            .and_then(|schedule| schedule.validate(target).map_err(StaleReason::from))
-            .map_err(|reason| StaleRecord { key: self.key, reason })
+    ) -> Result<LoweredKernel, StaleRecord> {
+        let kernel = match workload {
+            Workload::Stage(compute) => parse_trace(Arc::clone(compute), &self.trace)
+                .map_err(StaleReason::from)
+                .and_then(|schedule| Ok(schedule.validate(target)?.lower())),
+            Workload::Chain(chain) => parse_chain_trace(Arc::clone(chain), &self.trace)
+                .map_err(StaleReason::from)
+                .and_then(|schedule| Ok(schedule.validate(target)?.lower())),
+        };
+        kernel.map_err(|reason| StaleRecord { key: self.key, reason })
     }
 }
 
@@ -125,6 +132,9 @@ pub enum StaleReason {
     /// The trace replays to a schedule the target does not run.
     #[error(transparent)]
     Invalid(#[from] ScheduleError),
+    /// The trace replays to a chain's schedule the target does not run.
+    #[error(transparent)]
+    InvalidChain(#[from] ChainScheduleError),
 }
 
 impl TuningRecords {
@@ -158,16 +168,16 @@ impl TuningRecords {
         self.best.get(&(key, target))
     }
 
-    /// The schedule `compute`'s fastest record on `target` replays to, if
+    /// The kernel `workload`'s fastest record on `target` replays to, if
     /// it has one: `None` without one, and why where its trace does not
-    /// replay on `compute` or validate for `target`.
-    pub fn schedule(
+    /// replay on `workload` or validate for `target`.
+    pub fn kernel(
         &self,
-        compute: &Arc<ComputeDef>,
+        workload: &Workload,
         target: &Target,
-    ) -> Option<Result<Schedule<Validated>, StaleRecord>> {
-        let record = self.best(WorkloadKey::of(compute), target.sm())?;
-        Some(record.replay(compute, target))
+    ) -> Option<Result<LoweredKernel, StaleRecord>> {
+        let record = self.best(workload.key(), target.sm())?;
+        Some(record.replay(workload, target))
     }
 }
 

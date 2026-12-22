@@ -7,6 +7,7 @@ use ptxc_autotune::{Candidate, MeasureError, Measurer, ModelOnly};
 use ptxc_core::{DType, Dim, Microseconds, Shape};
 use ptxc_cost_model::{CostModel, DeviceRates, PredictedLatency, Roofline};
 use ptxc_loop::{ComputeBuilder, ComputeDef, ComputeName, TensorExpr, TensorName, VarName};
+use ptxc_schedule::Workload;
 use ptxc_target::{SmVersion, preset};
 use std::sync::Arc;
 
@@ -37,7 +38,7 @@ fn a_model_only_measurer_reports_the_model_s_predictions_in_order() {
             let workload = copy(length);
             let kernel =
                 ptxc_schedule::default_schedule(Arc::clone(&workload), &target).unwrap().lower();
-            Candidate { workload, kernel }
+            Candidate { workload: Workload::Stage(workload), kernel }
         })
         .into();
     let expected: Vec<f64> = model
@@ -70,7 +71,8 @@ fn a_kernel_predicted_to_take_forever_fails_as_its_launch_would() {
     let workload = copy(64);
     let kernel = ptxc_schedule::default_schedule(Arc::clone(&workload), &target).unwrap().lower();
 
-    let measured = ModelOnly::new(Forever).measure(&[Candidate { workload, kernel }]);
+    let candidate = Candidate { workload: Workload::Stage(workload), kernel };
+    let measured = ModelOnly::new(Forever).measure(&[candidate]);
 
     assert!(matches!(measured.as_slice(), [Err(MeasureError::DoesNotFit)]), "{measured:?}");
 }

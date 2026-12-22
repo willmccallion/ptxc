@@ -34,7 +34,7 @@ fn blocks_of_warps_over_the_batch_and_columns_each_take_a_column_a_warp() {
         .find(|sketch| sketch.rule() == "warp_gemv")
         .unwrap();
 
-    let kernel = sketch.schedule(&Point::new(vec![8]), &target()).unwrap().lower();
+    let kernel = sketch.sketched(&Point::new(vec![8]), &target()).unwrap().kernel;
 
     let launch = kernel.launch();
     assert_eq!(launch.block.map(ThreadsPerBlock::get), [32, 8, 1]);

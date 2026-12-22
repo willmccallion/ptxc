@@ -3636,6 +3636,10 @@ the old one.
     schedule gives each row of its root a block of 256 threads, every
     other stage computed at the row across them. A chain that schedule
     does not take runs as its stages, as before.
+  - A chain is tuned as one workload: its key hashes each stage's
+    definition without its name and the stage or parameter each input
+    reads, its one sketch is the row rule with the block's threads as its
+    knob, and its records hold its chain trace.
 - **Supersedes:** D40's "M3's `compute_at` places stages in one kernel",
   which it builds, and D44's deferral of fusing the statistics stages.
 - **Reason:** `compute_at` is the general form the M3 plan named, and it

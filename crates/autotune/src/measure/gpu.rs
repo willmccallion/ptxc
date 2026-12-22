@@ -5,16 +5,15 @@
 use super::inputs::generated;
 use super::measurer::{Candidate, MeasureError, Measurer};
 use ptxc_codegen::generate;
-use ptxc_core::{ByteSize, DType, ElementCount, HostTensor, Microseconds, SizeError, TensorData};
+use ptxc_core::{ByteSize, DType, HostTensor, Microseconds, SizeError, TensorData};
 use ptxc_cuda::{BlockDim, Context, CudaError, DeviceBuffer, Function, GridDim, Stream};
-use ptxc_loop::{Access, ComputeDef, IterKind, LoweredKernel, WorkloadKey};
-use ptxc_schedule::default_schedule;
+use ptxc_loop::{Access, LoweredKernel, WorkloadKey};
+use ptxc_schedule::Workload;
 use ptxc_target::{BlockCount, Target, ThreadsPerBlock};
 use ptxc_testkit::compare::{Tolerance, compare_outputs};
 use std::collections::HashMap;
 use std::fmt;
 use std::num::NonZeroU32;
-use std::sync::Arc;
 
 /// How often a candidate is launched before it is timed, and how often it
 /// is timed, its median taken.
@@ -56,7 +55,7 @@ impl GpuMeasurer {
     /// `candidate`'s median latency, once its outputs match its workload's
     /// reference.
     fn measure_one(&mut self, candidate: &Candidate) -> Result<Microseconds, MeasureError> {
-        let key = WorkloadKey::of(&candidate.workload);
+        let key = candidate.workload.key();
         if !self.references.contains_key(&key) {
             let reference = self.reference(&candidate.workload)?;
             let _new = self.references.insert(key, reference);
@@ -64,7 +63,7 @@ impl GpuMeasurer {
         let loaded = self.load(&candidate.kernel)?;
         let reference = &self.references[&key];
         let outputs = self.outputs(&loaded, &reference.inputs)?;
-        let reduced = reduction_length(&candidate.workload);
+        let reduced = candidate.workload.longest_reduction();
         compare_outputs(&outputs, &reference.outputs, |dtype| {
             Tolerance::for_dtype(dtype).for_reduction(reduced)
         })?;
@@ -73,11 +72,11 @@ impl GpuMeasurer {
 
     /// `workload`'s inputs, on the device, and its default schedule's
     /// outputs from them.
-    fn reference(&self, workload: &Arc<ComputeDef>) -> Result<Reference, MeasureError> {
-        let kernel = default_schedule(Arc::clone(workload), &self.target)?.lower();
+    fn reference(&self, workload: &Workload) -> Result<Reference, MeasureError> {
+        let kernel = workload.default_kernel(&self.target)?;
         let inputs = workload
             .inputs()
-            .iter()
+            .into_iter()
             .map(|input| {
                 let count = host_length(input.shape.element_count().get())?;
                 self.upload(&generated(input.dtype, count))
@@ -227,20 +226,14 @@ fn host_length(count: u64) -> Result<usize, MeasureError> {
     usize::try_from(count).map_err(|_| MeasureError::TooLarge)
 }
 
-/// The values `workload` sums into each output: the product of its
-/// reduction axes' extents, or 1.
-fn reduction_length(workload: &ComputeDef) -> ElementCount {
-    let reduced = workload.iter_vars().iter().filter(|axis| axis.kind == IterKind::Reduce);
-    ElementCount::new(reduced.map(|axis| axis.extent.get()).product())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{median, output_sizes, reduction_length};
+    use super::{median, output_sizes};
     use ptxc_core::{ByteSize, DType, Dim, ElementCount, Shape};
     use ptxc_loop::{
         ComputeBuilder, ComputeDef, ComputeName, ReduceOp, TensorExpr, TensorName, VarName,
     };
+    use ptxc_schedule::Workload;
     use ptxc_target::{SmVersion, preset};
     use std::sync::Arc;
 
@@ -265,7 +258,9 @@ mod tests {
 
     #[test]
     fn a_workload_sums_the_extents_of_its_reduction_axes() {
-        assert_eq!(reduction_length(&row_sums()), ElementCount::new(16));
+        let workload = Workload::Stage(row_sums());
+
+        assert_eq!(workload.longest_reduction(), ElementCount::new(16));
     }
 
     #[test]

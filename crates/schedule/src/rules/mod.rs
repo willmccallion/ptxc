@@ -25,11 +25,11 @@ use std::sync::Arc;
 
 /// The threads a default block has: a multiple of the warp size that
 /// leaves room for several blocks on an SM.
-const BLOCK_THREADS: u64 = 256;
+pub(crate) const BLOCK_THREADS: u64 = 256;
 
 /// The threads a block of the elementwise and reduction rules may have:
 /// whole warps, up to a block's limit.
-const THREADS: Knob = Knob { name: "threads", values: &[32, 64, 128, 256, 512, 1024] };
+pub(crate) const THREADS: Knob = Knob { name: "threads", values: &[32, 64, 128, 256, 512, 1024] };
 
 /// The blocks a grid of large tiles needs to keep a GPU busy: about one per
 /// SM of a mid-range Ada part, hand-picked from the sweep until tuning

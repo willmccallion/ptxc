@@ -6,7 +6,7 @@ use crate::matmul::{Layout, PLAIN, product};
 use crate::{argmax, stage, sum};
 use proptest::prelude::*;
 use ptxc_core::{DType, HostTensor};
-use ptxc_loop::{ComputeDef, Schedule, print_trace, run};
+use ptxc_loop::{ComputeDef, LoweredKernel, Schedule, print_trace, run};
 use ptxc_schedule::{Point, RuleError, default_schedule, default_sketch, sketches};
 use ptxc_target::{SmVersion, Target, preset};
 use ptxc_testkit::tensorized::exact_inputs;
@@ -35,11 +35,11 @@ fn every_default_schedule_is_its_default_sketch_at_its_default_point() {
         let sketch = default_sketch(&compute, &target);
         let point = sketch.default_point(&target);
 
-        let schedule = sketch.schedule(&point, &target).unwrap();
+        let sketched = sketch.sketched(&point, &target).unwrap();
 
         assert!(sketch.space().contains(&point), "{} {point}", sketch.rule());
         let default = default_schedule(Arc::clone(&compute), &target).unwrap();
-        assert_eq!(print_trace(&schedule), print_trace(&default));
+        assert_eq!(sketched.trace, print_trace(&default));
     }
 }
 
@@ -65,7 +65,7 @@ fn a_point_outside_a_sketch_s_space_is_rejected() {
     let outside = [Point::new(vec![3, 16, 4, 4, 32, 3]), Point::new(vec![16, 16])];
 
     for point in outside {
-        let rejected = sketch.schedule(&point, &target);
+        let rejected = sketch.sketched(&point, &target);
 
         let Err(error @ RuleError::OutsideSpace { .. }) = rejected else { panic!("{point}") };
         assert!(error.to_string().contains(&point.to_string()), "{error}");
@@ -73,8 +73,8 @@ fn a_point_outside_a_sketch_s_space_is_rejected() {
 }
 
 /// The bits of the outputs `schedule`'s kernel computes from `inputs`.
-fn bits(schedule: &Schedule<ptxc_loop::Validated>, inputs: &[HostTensor]) -> Vec<Vec<u8>> {
-    let outputs = run(&schedule.lower(), inputs).unwrap();
+fn bits(kernel: &LoweredKernel, inputs: &[HostTensor]) -> Vec<Vec<u8>> {
+    let outputs = run(kernel, inputs).unwrap();
     outputs.iter().map(|output| output.data().to_le_bytes()).collect()
 }
 
@@ -102,11 +102,11 @@ proptest! {
         let compute = product(DType::F32, extents, Layout { b_transposed, ..PLAIN });
         let inputs = exact_inputs(&compute);
         let serial = Schedule::new(Arc::clone(&compute)).validate(&target).unwrap();
-        let expected = bits(&serial, &inputs);
+        let expected = bits(&serial.lower(), &inputs);
         for sketch in sketches(&compute, &target) {
             let point = point_of(&sketch.space(), &picks);
-            match sketch.schedule(&point, &target) {
-                Ok(schedule) => prop_assert_eq!(bits(&schedule, &inputs), expected.clone()),
+            match sketch.sketched(&point, &target) {
+                Ok(sketched) => prop_assert_eq!(bits(&sketched.kernel, &inputs), expected.clone()),
                 Err(RuleError::Schedule(_)) => {}
                 Err(other) => prop_assert!(false, "{} {point}: {other}", sketch.rule()),
             }

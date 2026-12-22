@@ -5,7 +5,7 @@
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code: a panic is a test failure")]
 
 use prost::Message;
-use ptxc_compiler::{Compilation, TuningRecord, WorkloadKey};
+use ptxc_compiler::{Compilation, TuningRecord};
 use ptxc_onnx_proto::tensor_proto::DataType;
 use ptxc_onnx_proto::tensor_shape_proto::{Dimension, dimension};
 use ptxc_onnx_proto::type_proto::{Tensor, Value};
@@ -180,9 +180,9 @@ fn compile_warns_of_a_record_that_no_longer_applies_and_compiles_anyway() {
     let options = ptxc_onnx::ImportOptions::default();
     let imported = Compilation::import(&mlp().encode_to_vec(), &options, target).unwrap();
     let lowered = imported.optimize().unwrap().partition().unwrap().lower().unwrap();
-    let stage = lowered.stages().next().unwrap();
+    let workload = lowered.workloads().swap_remove(0);
     let record = TuningRecord {
-        key: WorkloadKey::of(stage),
+        key: workload.key(),
         target: ptxc_target::SmVersion::SM_89,
         trace: "unroll %nowhere\n".to_owned(),
         latency: ptxc_core::Microseconds::new(1.0),

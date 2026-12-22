@@ -953,6 +953,9 @@ kernel.launch()
   stage computed at the row, its reduction across the same threads, as
   MetaSchedule's cross-thread reduction rule does (D142). A chain the
   rule does not schedule runs as its stages.
+- A `Workload` is what one kernel computes, a stage or a chain: the unit
+  `Compilation::workloads` lists, the tuner tunes, a record is keyed by
+  and replays to a kernel for.
 
 ## How information flows
 

@@ -19,7 +19,7 @@ pub(crate) fn run(args: &RankArgs) -> anyhow::Result<ExitCode> {
     let compilation =
         lowered(&args.model, ImportOptions { symbolic_dims, ..ImportOptions::default() })?;
     let target = *compilation.target();
-    let tasks = tasks(compilation.stages());
+    let tasks = tasks(compilation.workloads());
     let records = read_log(&args.tuning_db)?;
     let specs = Driver::load()?.device(DeviceOrdinal::new(0))?.specs()?;
     let rates = device_rates(specs, target.throughput());

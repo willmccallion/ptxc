@@ -64,9 +64,9 @@ fn replayed(
     for record in records.iter().filter(|record| record.target == target.sm()) {
         let Some(task) = tasks.iter().find(|task| task.key == record.key) else { continue };
         match record.replay(&task.workload, target) {
-            Ok(schedule) => measured.push(MeasuredRecord {
+            Ok(kernel) => measured.push(MeasuredRecord {
                 workload: record.key,
-                kernel: schedule.lower(),
+                kernel,
                 latency: record.latency,
             }),
             Err(error) => stale.push(error),

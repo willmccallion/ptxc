@@ -6,9 +6,11 @@ use crate::shape;
 use ptxc_core::{DType, Dim, Microseconds};
 use ptxc_loop::{
     ComputeBuilder, ComputeDef, ComputeName, ScheduleError, TensorExpr, TensorName, VarName,
-    WorkloadKey, print_trace,
+    WorkloadKey, print_kernel, print_trace,
 };
-use ptxc_schedule::{RecordError, StaleReason, TuningRecord, TuningRecords, default_schedule};
+use ptxc_schedule::{
+    RecordError, StaleReason, TuningRecord, TuningRecords, Workload, default_schedule,
+};
 use ptxc_target::{SmVersion, preset};
 use std::sync::Arc;
 
@@ -90,14 +92,16 @@ fn a_workload_with_a_record_replays_its_trace_and_one_without_has_none() {
     records.insert(record(WorkloadKey::of(&compute), &trace, 2.0));
     records.insert(record(WorkloadKey::of(&other), "unroll %nowhere", 2.0));
 
-    let replayed = records.schedule(&compute, &target).unwrap().unwrap();
-    let stale = records.schedule(&other, &target).unwrap();
-    let missing = records.schedule(&product(DType::F32, [1, 8, 8, 8], PLAIN), &target);
+    let stage = |compute: &Arc<ComputeDef>| Workload::Stage(Arc::clone(compute));
+    let replayed = records.kernel(&stage(&compute), &target).unwrap().unwrap();
+    let stale = records.kernel(&stage(&other), &target).unwrap();
+    let missing = records.kernel(&stage(&product(DType::F32, [1, 8, 8, 8], PLAIN)), &target);
 
-    assert_eq!(print_trace(&replayed), trace);
+    let default = default_schedule(Arc::clone(&compute), &target).unwrap().lower();
+    assert_eq!(print_kernel(&replayed), print_kernel(&default));
     let line = |reason| match reason {
         StaleReason::Replay(error) => Some(error.line),
-        StaleReason::Invalid(_) => None,
+        StaleReason::Invalid(_) | StaleReason::InvalidChain(_) => None,
     };
     assert_eq!(stale.err().and_then(|stale| line(stale.reason)), Some(1));
     assert!(missing.is_none());
@@ -112,7 +116,8 @@ fn a_record_whose_schedule_the_target_cannot_run_is_stale() {
     let trace = "split %i [2048]\nbind %i.1 threadIdx.x\n";
     records.insert(record(WorkloadKey::of(&compute), trace, 1.0));
 
-    let stale = records.schedule(&compute, &target).unwrap().err().unwrap();
+    let stale =
+        records.kernel(&Workload::Stage(Arc::clone(&compute)), &target).unwrap().err().unwrap();
 
     assert!(matches!(stale.reason, StaleReason::Invalid(ScheduleError::AxisTooLarge { .. })));
 }

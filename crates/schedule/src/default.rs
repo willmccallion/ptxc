@@ -9,7 +9,7 @@
 //! combine through shared memory if it reduces more. Each is a rule at
 //! its default point; the rules that apply are a workload's sketches.
 
-use crate::rule::{RuleError, ScheduleRule, Sketch};
+use crate::rule::{RuleError, ScheduleRule, Sketch, stage_schedule};
 use crate::rules::flash::{self, FlashAttention};
 use crate::rules::products::{CudaCoreProduct, TensorCoreProduct};
 use crate::rules::softmax::is_softmax_sum;
@@ -39,7 +39,7 @@ pub fn default_schedule(
 ) -> Result<Schedule<Validated>, RuleError> {
     let rule = default_rule(&compute, target);
     let point = rule.default_point(&compute, target);
-    Sketch::new(rule, compute).schedule(&point, target)
+    stage_schedule(rule, compute, &point, target)
 }
 
 /// The sketches of `compute` on `target`: each rule that schedules it.

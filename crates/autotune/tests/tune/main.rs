@@ -10,7 +10,7 @@ use ptxc_loop::{
     BinaryOp, ComputeBuilder, ComputeDef, ComputeName, ReduceOp, TensorExpr, TensorName, VarName,
     WorkloadKey, print_trace,
 };
-use ptxc_schedule::{TuningRecord, TuningRecords, default_schedule};
+use ptxc_schedule::{TuningRecord, TuningRecords, Workload, default_schedule};
 use ptxc_target::{SmVersion, Target, preset};
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
@@ -63,11 +63,16 @@ fn double(length: u64) -> Arc<ComputeDef> {
     Arc::new(compute.finish().unwrap())
 }
 
+/// Each of `stages` as a workload of its own.
+fn workloads(stages: &[Arc<ComputeDef>]) -> Vec<Workload> {
+    stages.iter().map(|stage| Workload::Stage(Arc::clone(stage))).collect()
+}
+
 /// A tuner of `stages` on the roofline's predictions.
 fn tuner(stages: &[Arc<ComputeDef>], tuning: Tuning) -> Tuner<ModelOnly<Roofline>> {
     let measurer = ModelOnly::new(Roofline::new(RATES, *target().limits()));
     let model = LearnedModel::new(*target().limits(), Boosting::DEFAULT);
-    Tuner::new(tasks(stages), (target(), measurer), model, tuning)
+    Tuner::new(tasks(workloads(stages)), (target(), measurer), model, tuning)
 }
 
 /// Every round's report of a run of `stages`.
@@ -87,7 +92,7 @@ fn tasks_are_distinct_workloads_weighted_by_their_stages() {
     let stages = [product([64, 64, 64]), double(256), product([64, 64, 64])];
 
     let found: Vec<(WorkloadKey, u32)> =
-        tasks(&stages).iter().map(|task: &Task| (task.key, task.occurrences)).collect();
+        tasks(workloads(&stages)).iter().map(|task: &Task| (task.key, task.occurrences)).collect();
 
     assert_eq!(found, [(WorkloadKey::of(&stages[0]), 2), (WorkloadKey::of(&stages[1]), 1)]);
 }
@@ -136,7 +141,8 @@ fn every_record_replays_and_a_task_s_best_never_rises() {
         records.insert(record);
     }
     for stage in &stages {
-        assert!(matches!(records.schedule(stage, &target()), Some(Ok(_))));
+        let workload = Workload::Stage(Arc::clone(stage));
+        assert!(matches!(records.kernel(&workload, &target()), Some(Ok(_))));
     }
 }
 
@@ -208,8 +214,12 @@ fn the_roofline_ranks_its_own_measurements_perfectly_and_the_learned_model_well(
         .flat_map(|report| report.records)
         .collect();
 
-    let (ranking, stale) =
-        ranking(&tasks(&stages), &records, (target(), RATES), NonZeroUsize::new(3).unwrap());
+    let (ranking, stale) = ranking(
+        &tasks(workloads(&stages)),
+        &records,
+        (target(), RATES),
+        NonZeroUsize::new(3).unwrap(),
+    );
 
     assert!(stale.is_empty(), "{stale:?}");
     assert_eq!(ranking.trained + ranking.held_out, records.len());

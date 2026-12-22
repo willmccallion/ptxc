@@ -40,9 +40,9 @@ fn kernels(rows: u64, columns: u64) -> (WorkloadKey, Vec<LoweredKernel>) {
                 let at = usize::try_from(n * stride).unwrap() % knob.values.len();
                 knob.values[at]
             });
-            sketch.schedule(&Point::new(values.collect()), &target()).ok()
+            sketch.sketched(&Point::new(values.collect()), &target()).ok()
         })
-        .map(|schedule| schedule.lower())
+        .map(|sketched| sketched.kernel)
         .collect();
     (WorkloadKey::of(&workload), kernels)
 }
