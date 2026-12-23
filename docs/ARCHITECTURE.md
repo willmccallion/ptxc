@@ -1054,7 +1054,7 @@ implementations.
 | `MemoryPlanner` | compiler | greedy (by size, by area), linear scan |
 | `SearchStrategy` | autotune | random, evolutionary |
 | `Measurer` | autotune | GPU, model-only |
-| `Calibrator` | quantize | min-max, percentile, entropy |
+| `Calibrator` | quantize | min-max, percentile, entropy, least error |
 
 New architectures add a preset and mma table rows in `ptxc-target`, and new
 selection cases in `ptxc-codegen` where the ISA differs. Nothing else names an

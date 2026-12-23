@@ -1,8 +1,12 @@
 //! A histogram of an activation's magnitudes over a range fixed in
-//! advance, the statistic percentile and entropy calibration read.
+//! advance, the statistic percentile, entropy and least-error calibration
+//! read.
 
 use crate::threshold::Threshold;
 use ptxc_core::convert::{count_to_f64, truncate};
+
+/// The largest level of a symmetric int8 grid.
+const LARGEST_LEVEL: f64 = 127.0;
 
 /// How many bins a histogram has.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -53,5 +57,41 @@ impl Histogram {
     /// The lower edge of `bin`, or the range for the end of the last bin.
     pub(crate) fn edge(&self, bin: usize) -> Threshold {
         self.range.times(count_to_f64(bin) / count_to_f64(self.counts.len()))
+    }
+
+    /// The squared error of quantizing every magnitude counted to the
+    /// symmetric int8 grid of `threshold`, each taken at its bin's centre:
+    /// the rounding of those on the grid and the clipping of those past it.
+    pub(crate) fn squared_error(&self, threshold: Threshold) -> f64 {
+        let width = f64::from(self.range.get()) / count_to_f64(self.counts.len());
+        let step = f64::from(threshold.int8_scale().get());
+        self.counts
+            .iter()
+            .enumerate()
+            .map(|(bin, &count)| {
+                let centre = (count_to_f64(bin) + 0.5) * width;
+                let level = (centre / step).round_ties_even().min(LARGEST_LEVEL);
+                count_to_f64(count) * level.mul_add(-step, centre).powi(2)
+            })
+            .sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BinCount, Histogram};
+    use crate::threshold::Threshold;
+
+    #[test]
+    fn squared_error_rounds_and_clips_each_bin_s_centre() {
+        // Two bins over [0, 254], centred on 63.5 and 190.5; the grid of 127
+        // has steps of one.
+        let threshold = |magnitude| Threshold::new(magnitude).unwrap();
+        let mut histogram = Histogram::new(threshold(254.0), BinCount::new(2));
+
+        histogram.observe(&[10.0, -200.0, 150.0]);
+
+        // 63.5 rounds to 64, and both 190.5s clip to 127: 0.5² + 2 · 63.5².
+        assert_eq!(histogram.squared_error(threshold(127.0)), 8064.75);
     }
 }

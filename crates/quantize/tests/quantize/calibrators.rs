@@ -1,4 +1,4 @@
-use ptxc_quantize::{Calibrator, Entropy, MinMax, Percentile, Threshold};
+use ptxc_quantize::{Calibrator, Entropy, LeastError, MinMax, Percentile, Threshold};
 
 #[test]
 fn a_threshold_scales_its_magnitude_over_127_steps() {
@@ -100,10 +100,9 @@ fn percentile_over_a_zero_range_or_no_values_is_zero() {
     assert_eq!(Percentile::new(Threshold::new(5.0).unwrap()).threshold(), Threshold::new(0.0));
 }
 
-/// The entropy threshold of a histogram over `[0, 2048]`, a bin per unit,
-/// holding `count(bin)` magnitudes in each bin.
-fn entropy_of(count: impl Fn(u16) -> f64) -> Option<Threshold> {
-    let mut calibrator = Entropy::new(Threshold::new(2048.0).unwrap());
+/// What `calibrator`, of range 2048 and so of a bin per unit, picks for a
+/// histogram holding `count(bin)` magnitudes in each bin.
+fn threshold_of(mut calibrator: impl Calibrator, count: impl Fn(u16) -> f64) -> Option<Threshold> {
     for bin in 0..2048_u16 {
         let copies = ptxc_core::convert::truncate(count(bin));
         let centre = f32::from(bin) + 0.5;
@@ -112,17 +111,48 @@ fn entropy_of(count: impl Fn(u16) -> f64) -> Option<Threshold> {
     calibrator.threshold()
 }
 
-// The expected thresholds are ModelOpt's `_compute_amax_entropy` on the
-// same histograms, run with NumPy and SciPy.
+fn entropy_of(count: impl Fn(u16) -> f64) -> Option<Threshold> {
+    threshold_of(Entropy::new(Threshold::new(2048.0).unwrap()), count)
+}
+
+fn least_error_of(count: impl Fn(u16) -> f64) -> Option<Threshold> {
+    threshold_of(LeastError::new(Threshold::new(2048.0).unwrap()), count)
+}
+
+/// Counts falling by a factor of e every 50 bins, the last in bin 380.
+fn decay(bin: u16) -> f64 {
+    (1000.0 * (-f64::from(bin) / 50.0).exp()).round()
+}
+
+/// `decay` with five outliers in bin 2000.
+fn decay_with_outliers(bin: u16) -> f64 {
+    if bin == 2000 { 5.0 } else { decay(bin) }
+}
+
+// The expected entropy clips are ModelOpt's `_compute_amax_entropy` on the
+// same histograms, and the least-error ones an exhaustive search over the
+// bins' edges, run with NumPy and SciPy.
 
 #[test]
-fn entropy_clips_a_decaying_histogram_where_little_mass_is_lost() {
-    let threshold = entropy_of(|bin| {
-        let decay = (1000.0 * (-f64::from(bin) / 50.0).exp()).round();
-        if bin == 2000 { decay + 5.0 } else { decay }
-    });
+fn entropy_clips_a_decaying_histogram_where_its_counts_end() {
+    assert_eq!(entropy_of(decay), Threshold::new(382.0));
+}
 
-    assert_eq!(threshold, Threshold::new(381.0));
+#[test]
+fn least_error_clips_the_sparse_end_of_a_decaying_histogram() {
+    assert_eq!(least_error_of(decay), Threshold::new(367.0));
+}
+
+#[test]
+fn least_error_clips_outliers_only_as_far_as_narrower_steps_repay() {
+    assert_eq!(least_error_of(decay_with_outliers), Threshold::new(1891.0));
+}
+
+#[test]
+fn least_error_that_saw_nothing_keeps_the_range() {
+    let calibrator = LeastError::new(Threshold::new(5.0).unwrap());
+
+    assert_eq!(calibrator.threshold(), Threshold::new(5.0));
 }
 
 #[test]
