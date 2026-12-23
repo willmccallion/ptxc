@@ -22,6 +22,8 @@ exclude_re = [
     # command itself is their check, and its scoring is tested on its own.
     "check_model/(mod|imagenet|outputs|perplexity)\\.rs:[0-9]+:[0-9]+: replace (run|check|score_part) -> anyhow::Result<.*> with Ok",
     "check_model/(imagenet|perplexity)\\.rs:[0-9]+:[0-9]+: replace progress with \\(\\)",
+    # At equality the raise's ratio is one, so `<=` leaves the scale as is.
+    "quantize/src/bias\\.rs:[0-9]+:[0-9]+: replace < with <= in raise_for_bias",
     # `ptxc profile` times a model on the GPU, which tests never touch; its
     # ranking and shares are tested on their own, and `report` only prints
     # them.

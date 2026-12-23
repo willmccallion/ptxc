@@ -14,6 +14,7 @@ members = [
     "crates/cost-model",
     "crates/program",
     "crates/compiler",
+    "crates/quantize",
     "crates/cuda",
     "crates/runtime",
     "crates/autotune",
@@ -70,6 +71,7 @@ ptxc-codegen = { path = "crates/codegen" }
 ptxc-cost-model = { path = "crates/cost-model" }
 ptxc-program = { path = "crates/program" }
 ptxc-compiler = { path = "crates/compiler" }
+ptxc-quantize = { path = "crates/quantize" }
 ptxc-cuda = { path = "crates/cuda" }
 ptxc-runtime = { path = "crates/runtime" }
 ptxc-autotune = { path = "crates/autotune" }

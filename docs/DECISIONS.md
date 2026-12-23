@@ -3917,3 +3917,47 @@ the old one.
   4.05 → 4.62 ms, f16 b8 6.25 → 7.55), its grids of 48 blocks too few.
 - **Supersedes:** D74's large tile for outputs it fills and D135's
   condition for the small one.
+
+## D153. ptxc quantizes a float model into a QDQ file of the source model
+
+- **Context:** M8 has ptxc calibrate float models itself (#70), where
+  D120 and D124 take quantized models from ONNX Runtime's quantizer. The
+  result must be checked against that quantizer's on the same data.
+- **Options:**
+  - a calibration table, per-tensor ranges keyed by value name, applied at
+    compile time, as TensorRT's implicit quantization reads one: no file
+    other runtimes run, and a table can drift from its model;
+  - ptxc's graph exported as a QDQ model: shapes fixed at import and
+    ptxc's ops, not the model's, and an exporter for every op;
+  - the source `ModelProto` with QDQ pairs and int8 weights inserted, as
+    ONNX Runtime's `quantize_static` writes its file.
+- **Choice:** `ptxc-quantize` edits the source model as ONNX Runtime's
+  QDQ quantizer does with D124's options:
+  - the two multiplied inputs and the output of each `Conv`, `MatMul`
+    and `Gemm` are quantized, convolutions of a graph input left in
+    float, biases in float;
+  - every reader of a quantized tensor reads its dequantized values, and
+    a quantized graph output keeps its name, its producer renamed;
+  - activations are observed on the GPU: their values, found by their
+    ONNX names, which import keeps, become extra graph outputs of the
+    imported model, run over the calibration batches;
+  - a `Calibrator` turns an activation's values into the threshold of
+    its symmetric int8 grid; min-max takes the largest magnitude, and
+    the scale is the threshold over 127, in f64 and stored in f32;
+  - weights are quantized per output channel on their own largest
+    magnitudes, along ONNX Runtime's axes (a convolution's first, a
+    `MatMul`'s second, a `Gemm`'s by `transB`), rounded by the
+    interpreter's `QuantizeLinear`;
+  - a channel's weight scale is raised where its bias, summed on the
+    grid of the input's scale times the weights' (D124), would overflow
+    int32, as ONNX Runtime raises it: BatchNorm folding leaves ResNet-50
+    channels whose weights are near 1e-14.
+- **Result:** on D120's calibration data, ptxc's int8 ResNet-50 and
+  BERT-base have ONNX Runtime's initializers, names and node counts:
+  every int8 weight equal, the scales within 2e-6 of its, the GPU's
+  maxima rounding against the CPU's.
+- **Reason:** QDQ files are what explicit quantization reads, in TensorRT
+  and ONNX Runtime alike; written from the source model, the file keeps
+  its symbolic dimensions, ops and metadata, so ptxc's calibration can be
+  run, and timed, by every runtime, and compared with ONNX Runtime's on
+  the same compiler.

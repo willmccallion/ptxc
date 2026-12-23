@@ -991,6 +991,7 @@ graph-opt     lower ◄── loop         │
                        │             │
                        └──► autotune ◄── cost-model, runtime
                                │
+           quantize ◄── graph, interp, onnx, onnx-proto
            cli ◄── compiler, runtime, autotune, interp, testkit
            bench ◄── compiler, runtime, cuda, autotune   (+ cuBLAS via dlopen)
            testkit ◄── graph, graph-opt, interp, onnx, onnx-proto, lower, schedule
@@ -1002,8 +1003,9 @@ Rules, checked by `cargo xtask check-deps` from `cargo metadata`:
 1. The graph is acyclic (Cargo already enforces this).
 2. **GPU-free core:** no crate among `core`, `target`, `onnx-proto`, `onnx`,
    `graph`, `interp`, `graph-opt`, `loop`, `lower`, `schedule`, `codegen`,
-   `cost-model`, `program`, `compiler` or `testkit` depends, transitively,
-   on `cuda`, `runtime`, `autotune` or `bench`, from its tests either.
+   `cost-model`, `program`, `compiler`, `quantize` or `testkit` depends,
+   transitively, on `cuda`, `runtime`, `autotune` or `bench`, from its
+   tests either.
 3. Only `bench` mentions cuBLAS. Nothing depends on `bench`.
 4. Only `cuda`, and `bench`'s cuBLAS bindings in
    `crates/bench/src/cublas/sys/`, allow `unsafe_code` (D55).
@@ -1026,6 +1028,7 @@ Rules, checked by `cargo xtask check-deps` from `cargo metadata`:
 | `ptxc-cost-model` | `CostModel` trait, Ansor-style features, roofline and learned models. |
 | `ptxc-program` | The IR-free compiled model and its versioned on-disk format. |
 | `ptxc-compiler` | `Compilation<S>` pipeline driver, memory planning, tuning-database lookup, `Program` emission. |
+| `ptxc-quantize` | Post-training quantization: the `Calibrator`s, per-channel weight quantization, and the QDQ model written from the source `ModelProto`, as ONNX Runtime's `quantize_static`. |
 | `ptxc-cuda` | dlopen-based driver API bindings with a small RAII API, CUDA graph capture as a typestate. |
 | `ptxc-runtime` | Loads and executes a `Program`, eagerly or as a CUDA graph. Builds `Target` from the device. |
 | `ptxc-autotune` | Tasks, sketches, `SearchStrategy`, `Measurer`, task scheduling, records database. |
@@ -1051,7 +1054,7 @@ implementations.
 | `MemoryPlanner` | compiler | greedy (by size, by area), linear scan |
 | `SearchStrategy` | autotune | random, evolutionary |
 | `Measurer` | autotune | GPU, model-only |
-| `Calibrator` (M8) | graph-opt | min-max, percentile, entropy |
+| `Calibrator` | quantize | min-max, percentile, entropy |
 
 New architectures add a preset and mma table rows in `ptxc-target`, and new
 selection cases in `ptxc-codegen` where the ISA differs. Nothing else names an
