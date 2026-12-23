@@ -224,9 +224,8 @@ int8 and FP8 (D130).
 README compares its tokens a second with TensorRT-LLM, vLLM and llama.cpp.
 
 1. **Baselines first.** TensorRT-LLM, vLLM and llama.cpp measured on the
-   RTX 4060 Ti, prompt and generation apart, before any of ptxc's code. The
-   exit's targets are estimates until then, and are revised once, in
-   DECISIONS.md, from these numbers.
+   RTX 4060 Ti, prompt and generation apart, before any of ptxc's code
+   (D158).
 2. **The model's ops.** RMS normalisation, rotary embeddings, grouped-query
    attention and SiLU, each imported, interpreted and fused; the logits
    equal PyTorch's within tolerance on whole sequences.
@@ -247,11 +246,12 @@ README compares its tokens a second with TensorRT-LLM, vLLM and llama.cpp.
 
 **Exit,** on a published series, one conversation at a time:
 
-- generation: at least 0.95x TensorRT-LLM's tokens a second in half
-  precision;
-- prompts: at least 0.8x TensorRT-LLM's, with 0.95x the stretch;
+- writing: at least 0.95x the tokens a second of the fastest of the three
+  engines, in bf16, after prompts of 128, 512 and 2048 tokens each; the
+  stretch is to pass them all (D158);
+- reading: at least 0.8x the fastest engine's speed on each prompt;
 - both phases reported against all three engines, wins and losses;
-- perplexity on WikiText-2 within 0.5% of PyTorch's in half precision, and
+- perplexity on WikiText-2 within 0.5% of PyTorch's in bf16, and
   the int8 and int4 models' loss published beside it;
 - greedy generation gives PyTorch's tokens on a fixed set of prompts, or
   each difference is explained by a near-tie in the logits.

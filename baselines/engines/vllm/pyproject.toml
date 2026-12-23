@@ -1,0 +1,10 @@
+[project]
+name = "ptxc-engine-vllm"
+version = "0.1.0"
+description = "vLLM's environment for the text-generation baselines, apart from ptxc-baselines as each engine pins its own PyTorch (D158)."
+requires-python = ">=3.12,<3.13"
+# sentencepiece is for llama.cpp's converter, which runs in this environment.
+dependencies = ["vllm==0.35.0", "sentencepiece==0.2.1"]
+
+[tool.uv]
+package = false

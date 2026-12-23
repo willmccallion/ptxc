@@ -264,6 +264,18 @@ a model of sequences has its length in its id, as
   and at level 5, the timed engines' (D125). A serialized engine already
   holds machine code.
 
+### Text generation (M9)
+
+- **Engines:** TensorRT-LLM, vLLM and llama.cpp, on Qwen3-0.6B in bf16, one
+  conversation at a time (D158).
+- **Reading:** the time of a request for one token, after prompts of 128,
+  512 and 2048 fixed token ids, no two alike.
+- **Writing:** the further time of a request for 257 tokens, over 256. Ten
+  requests of each kind follow a warmup of two; a writing request already
+  averages 256 tokens, so the methodology's 100 samples are not taken.
+- vLLM and TensorRT-LLM are timed around their `generate` call, llama.cpp
+  by `llama-bench`. Caches of earlier prompts are off.
+
 ## Layout and commands
 
 ```
@@ -283,6 +295,7 @@ ptxc-bench models --tuning-db bench/results/scratch/tuning.jsonl --out bench/res
 CUDA_CACHE_DISABLE=1 ptxc-bench build --out bench/results/scratch/
 uv run --project baselines ptxc-baselines bench-build --out bench/results/scratch/
 uv run --project baselines ptxc-baselines bench-models --out bench/results/scratch/
+nix develop .#generation -c uv run --project baselines ptxc-baselines bench-generation --out bench/results/scratch/
 uv run --project baselines ptxc-baselines tune-metaschedule --trials 1000 --out bench/results/scratch/
 uv run --project baselines ptxc-baselines render --results bench/results/<run>/ --readme README.md
 ```
