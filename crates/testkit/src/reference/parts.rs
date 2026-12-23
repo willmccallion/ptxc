@@ -49,11 +49,7 @@ impl ImageParts {
 
     /// The true classes of the images in `part`, one of [`Self::parts`].
     pub fn labels(&self, part: &Path) -> Result<HostTensor, ReferenceError> {
-        let missing = || {
-            let path = part.join("label_0.pb");
-            ReferenceError::Missing(DataError::NotFetched { path, fetch: self.command() })
-        };
-        tensors(part, "label")?.into_iter().next().ok_or_else(missing)
+        part_labels(part, &self.command())
     }
 
     /// Import options binding the target models' `batch` to a part's size.
@@ -61,6 +57,15 @@ impl ImageParts {
         let symbolic_dims = [("batch".to_owned(), Dim::new(self.batch.get()))].into();
         ImportOptions { symbolic_dims, ..ImportOptions::default() }
     }
+}
+
+/// The true classes in `part`'s `label_0.pb`, which `command` writes.
+pub(super) fn part_labels(part: &Path, command: &str) -> Result<HostTensor, ReferenceError> {
+    let missing = || {
+        let path = part.join("label_0.pb");
+        ReferenceError::Missing(DataError::NotFetched { path, fetch: command.to_owned() })
+    };
+    tensors(part, "label")?.into_iter().next().ok_or_else(missing)
 }
 
 /// The first `count` parts' directories of the set `name`, `part-<k>/` in

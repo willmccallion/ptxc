@@ -274,6 +274,8 @@ D123):
   compared in whole images.
 - **BERT-base:** its outputs on 256 fixed sequences, within the per-dtype
   tolerance of PyTorch's.
+- **BERT-base on SST-2:** its accuracy on SST-2's 872 validation
+  sentences against PyTorch's, within 0.2 points (D156).
 - **GPT-2:** its perplexity on WikiText-2's test split, in 280 windows of
   1024 tokens in parts of 4, within 0.5% of PyTorch's on the same windows.
   Each next token's log-probability is taken in f64 from ptxc's logits as
@@ -291,6 +293,17 @@ uv run --project baselines ptxc-baselines random --model bert-base --batch 256 -
 uv run --project baselines ptxc-baselines reference --tool torch --model bert-base-f16 --inputs bert-base-batch256-sequence128-seed0
 cargo run --release -p ptxc-cli -- check-model resnet50 --dtype f16
 cargo run --release -p ptxc-cli -- check-model bert-base --dtype f16
+```
+
+The fine-tuned SST-2 BERT-base (D156) is scored on SST-2's validation
+sentences, from the pinned GLUE download:
+
+```
+cargo xtask fetch sst2                                                 # data/datasets/sst2-{validation,train}/
+uv run --project baselines ptxc-baselines export --model bert-sst2     # also --dtype f16
+uv run --project baselines ptxc-baselines sst2 --split validation --batch 8
+uv run --project baselines ptxc-baselines reference --tool torch --model bert-sst2 --inputs sst2-validation-872-batch8
+cargo run --release -p ptxc-cli -- check-model bert-sst2 --dtype f32
 ```
 
 GPT-2's windows come from the pinned WikiText-2 download:

@@ -8,6 +8,7 @@ mod likelihood;
 mod outputs;
 mod perplexity;
 mod score;
+mod sentiment;
 mod tally;
 
 use crate::args::{CheckModelArgs, ModelPrecision, TargetModel};
@@ -34,6 +35,7 @@ pub(crate) fn run(args: &CheckModelArgs) -> anyhow::Result<ExitCode> {
     let passed = match args.model {
         TargetModel::Resnet50 => imagenet::check(precision)?,
         TargetModel::BertBase => outputs::check(precision)?,
+        TargetModel::BertSst2 => sentiment::check(precision)?,
         TargetModel::Gpt2 => perplexity::check(precision)?,
     };
     ui::stat("Result", if passed { "PASS" } else { "FAIL" });
