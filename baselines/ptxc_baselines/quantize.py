@@ -14,6 +14,7 @@ from onnxruntime.quantization import (
     CalibrationMethod,
     QuantFormat,
     QuantType,
+    create_calibrator,
     quantize_static,
 )
 from onnxruntime.quantization.shape_inference import quant_pre_process
@@ -48,7 +49,16 @@ QUANTIZABLE = ("resnet50", "bert-base")
 
 #: ONNX Runtime's calibration methods for int8, by name; min-max is D124's
 #: recipe, the others are M8's comparisons for ptxc's own (D153).
-METHODS = {"min-max": CalibrationMethod.MinMax, "percentile": CalibrationMethod.Percentile}
+METHODS = {
+    "min-max": CalibrationMethod.MinMax,
+    "percentile": CalibrationMethod.Percentile,
+    "entropy": CalibrationMethod.Entropy,
+}
+
+#: The bins ORT's entropy calibrator is given in place of `quantize_static`'s
+#: 128 and 128, which leave one candidate, the whole range (D155): 2048 bins
+#: and 128 levels a sign, as TensorRT's entropy calibration bins magnitudes.
+ENTROPY_OPTIONS = {"num_bins": 4096, "num_quantized_bins": 256}
 
 #: The method D124's int8 models are calibrated by.
 DEFAULT_METHOD = "min-max"
@@ -144,6 +154,10 @@ def quantize_int8(
     out.parent.mkdir(parents=True, exist_ok=True)
     prepared = prepare(source, out)
     try:
+        options = dict(TENSORRT_OPTIONS)
+        if method == CalibrationMethod.Entropy:
+            options["TensorQuantOverrides"] = entropy_ranges(prepared, out, batches)
+            method = CalibrationMethod.MinMax
         quantize_static(
             str(prepared),
             str(out),
@@ -155,10 +169,33 @@ def quantize_int8(
             op_types_to_quantize=list(fp8.PRODUCTS),
             nodes_to_exclude=input_convolutions(prepared),
             calibrate_method=method,
-            extra_options=TENSORRT_OPTIONS,
+            extra_options=options,
         )
     finally:
         prepared.unlink(missing_ok=True)
+
+
+def entropy_ranges(model: Path, out: Path, batches: list[list[np.ndarray]]) -> dict:
+    """Each product activation's range by ORT's entropy calibrator with
+    `ENTROPY_OPTIONS`, as the overrides `quantize_static` reads, which take
+    the place of its own calibration's."""
+    augmented = out.with_name(f"{out.stem}-augmented.onnx")
+    try:
+        calibrator = create_calibrator(
+            model,
+            list(fp8.PRODUCTS),
+            augmented_model_path=augmented,
+            calibrate_method=CalibrationMethod.Entropy,
+            extra_options=ENTROPY_OPTIONS,
+        )
+        calibrator.collect_data(calibration_reader(model, batches))
+        ranges = calibrator.compute_data()
+    finally:
+        augmented.unlink(missing_ok=True)
+    return {
+        name: [{"rmin": np.float32(data.range_value[0]), "rmax": np.float32(data.range_value[1])}]
+        for name, data in ranges.items()
+    }
 
 
 def input_convolutions(model: Path) -> list[str]:
