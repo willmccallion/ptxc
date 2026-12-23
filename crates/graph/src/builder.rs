@@ -3,7 +3,7 @@
 use crate::graph::{Graph, NodeError};
 use crate::ops::Op;
 use crate::tensor_type::{Layout, TensorType};
-use crate::value::{GraphOutputIndex, Use, ValueId, ValueName};
+use crate::value::{GraphOutputIndex, ValueId, ValueName};
 use ptxc_core::HostTensor;
 
 /// Builds a graph in definition order, applying each op's type rule as its
@@ -53,13 +53,7 @@ impl GraphBuilder {
     /// as its value is.
     pub fn finish(mut self, outputs: Vec<ValueId>) -> Result<Graph, NodeError> {
         for value in outputs {
-            if !self.graph.is_live(value) {
-                return Err(NodeError::NotLive(value));
-            }
-            let index: GraphOutputIndex = self.graph.outputs.push(value);
-            let _: GraphOutputIndex =
-                self.graph.output_names.push(self.graph.values[value].name.clone());
-            self.graph.uses[value].push(Use::GraphOutput(index));
+            let _: GraphOutputIndex = self.graph.push_output(value)?;
         }
         Ok(self.graph)
     }

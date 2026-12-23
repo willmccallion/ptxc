@@ -3,8 +3,8 @@ use ptxc_core::HostTensor;
 use ptxc_core::Idx;
 use ptxc_graph::text::{parse, print};
 use ptxc_graph::{
-    BinaryOp, Graph, GraphBuilder, GraphOutputIndex, RewriteError, UnaryOp, Use, ValueId,
-    ValueName, VerifyError,
+    BinaryOp, Graph, GraphBuilder, GraphOutputIndex, NodeError, RewriteError, UnaryOp, Use,
+    ValueId, ValueName, VerifyError,
 };
 
 /// `out = abs(neg(x))`, returning the graph, `x`, the neg output and `out`.
@@ -203,4 +203,37 @@ fn an_output_can_only_be_named_with_a_name() {
     let error = parse(text, &[]).unwrap_err();
 
     assert!(error.to_string().contains("a name such as `%y`"), "{error}");
+}
+
+#[test]
+fn an_added_output_reads_an_inner_value_under_its_name() {
+    let mut builder = GraphBuilder::new();
+    let x = builder.add_input(f32_type(&[4]));
+    let negated = add_one(&mut builder, unary(UnaryOp::Neg), &[x]);
+    builder.set_name(negated, ValueName::new("negated".to_owned()));
+    let out = add_one(&mut builder, unary(UnaryOp::Abs), &[negated]);
+    let mut graph = builder.finish(vec![out]).unwrap();
+
+    let index = graph.rewriter().add_output(negated).unwrap();
+
+    assert_eq!(index, GraphOutputIndex::new(1));
+    assert_eq!(graph.outputs().iter().copied().collect::<Vec<_>>(), [out, negated]);
+    assert_eq!(graph.output_name(index).map(ValueName::as_str), Some("negated"));
+    assert!(graph.uses(negated).contains(&Use::GraphOutput(index)));
+    assert_eq!(graph.verify(), Ok(()));
+}
+
+#[test]
+fn an_erased_value_cannot_become_an_output() {
+    let (mut graph, x, negated, out) = chain();
+    let mut rewriter = graph.rewriter();
+    rewriter.replace_all_uses(negated, x).unwrap();
+    rewriter.replace_all_uses(out, x).unwrap();
+    let neg = rewriter.graph().producer(negated).unwrap();
+    rewriter.erase_node(neg).unwrap();
+
+    let error = graph.rewriter().add_output(negated).unwrap_err();
+
+    assert_eq!(error, NodeError::NotLive(negated));
+    assert_eq!(graph.outputs().len(), 1);
 }
