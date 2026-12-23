@@ -2,8 +2,8 @@
 
 Each milestone ends with a demo that can be run and exit criteria that are
 measured, not asserted. README numbers change only at milestones, from
-committed code. The first release, v0.1.0, followed M6, and v0.2.0
-followed M7; M8 and everything under Later come after it.
+committed code. v0.1.0 followed M6, v0.2.0 M7 and v0.3.0 M8; v0.4.0 will
+follow M9.
 
 The percentage targets for M3 to M6 are goals to calibrate against once M2
 gives us real measurements. They will be revised in DECISIONS.md, with the
@@ -217,6 +217,71 @@ int8 and FP8 (D130).
 - **Exit:** the int8 accuracy of ResNet-50 and of BERT-base on SST-2,
   calibrated by ptxc, is at most 0.5 points below that of ONNX Runtime's
   quantizer, averaged over five calibration sets (D157).
+
+## M9: Text generation
+
+**Demo:** `ptxc chat` streams Qwen3-0.6B's replies in the terminal, and the
+README compares its tokens a second with TensorRT-LLM, vLLM and llama.cpp.
+
+1. **Baselines first.** TensorRT-LLM, vLLM and llama.cpp measured on the
+   RTX 4060 Ti, prompt and generation apart, before any of ptxc's code. The
+   exit's targets are estimates until then, and are revised once, in
+   DECISIONS.md, from these numbers.
+2. **The model's ops.** RMS normalisation, rotary embeddings, grouped-query
+   attention and SiLU, each imported, interpreted and fused; the logits
+   equal PyTorch's within tolerance on whole sequences.
+3. **A cache that outlives a run.** A program may own state that one run
+   writes and the next reads in place: a new kind of buffer, planned,
+   verified and checked for aliasing as the arena's are.
+4. **Two programs, one cache.** A prompt program reads a fixed chunk of
+   tokens and a generation program one, both of static shapes (D3), with
+   the tokens held so far a run-time input that limits attention's keys.
+   Dynamic shapes stay out of it.
+5. **Generation at memory speed.** Products of one row that read weights at
+   the memory's bandwidth, and one CUDA graph a token.
+6. **Prompts at compute speed.** Each kernel profiled against
+   TensorRT-LLM's time on the same chunk, the largest gap first.
+7. **int8, then int4 weights,** calibrated by ptxc, SmoothQuant included if
+   M8's calibrators lose accuracy without it.
+8. **`ptxc chat`:** the tokenizer, sampling and streaming.
+
+**Exit,** on a published series, one conversation at a time:
+
+- generation: at least 0.95x TensorRT-LLM's tokens a second in half
+  precision;
+- prompts: at least 0.8x TensorRT-LLM's, with 0.95x the stretch;
+- both phases reported against all three engines, wins and losses;
+- perplexity on WikiText-2 within 0.5% of PyTorch's in half precision, and
+  the int8 and int4 models' loss published beside it;
+- greedy generation gives PyTorch's tokens on a fixed set of prompts, or
+  each difference is explained by a near-tie in the logits.
+
+Serving many conversations at once is not part of it.
+
+## What v1.0.0 means
+
+v1.0.0 is not a milestone's reward. It is tagged when someone else could
+rely on ptxc, and when what remains is small or optional. Every line below
+holds first:
+
+- **General:** at least ten popular ONNX models that ptxc was never
+  developed against, chosen before they are tried, compile unmodified and
+  match ONNX Runtime. A model it cannot run fails with the reason.
+- **More than one GPU:** two architectures besides sm_89 pass the whole
+  test suite on real hardware.
+- **Fast without excuses:** at least 0.8x TensorRT in every type of the
+  published suite, and no single case below 0.5x.
+- **Generates text:** M9's exit holds.
+- **Trusted:** no wrong result found by fuzzing, the conformance suites or
+  a user for three months of releases.
+- **Stable:** the command line, the program format and the library's API
+  are documented, with a written promise of what may change and when.
+- **Usable:** installed and run on a machine with an NVIDIA driver from the
+  guide alone, by someone who has not seen the repository.
+- **Finished:** no open issue is a wrong result, a crash or a missing part
+  of something ptxc claims to do.
+
+Until then each milestone is a 0.x release, and M9's is v0.4.0.
 
 ## Later
 
