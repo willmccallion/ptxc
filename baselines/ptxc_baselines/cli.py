@@ -17,6 +17,7 @@ from . import (
     quantize,
     reference,
     render_tables,
+    sst2,
     torch_reference,
     wikitext,
 )
@@ -67,6 +68,14 @@ def parse(argv: list[str]) -> argparse.Namespace:
         "wikitext", help="make GPT-2's perplexity set from WikiText-2's test split, in parts"
     )
     text.add_argument("--batch", type=int, default=4, help="the windows in each part")
+    sentiment = commands.add_parser(
+        "sst2", help="make an input set of SST-2's sentences for the fine-tuned BERT, in parts"
+    )
+    sentiment.add_argument("--split", required=True, choices=["validation", "train"])
+    sentiment.add_argument(
+        "--count", type=int, help="evenly spaced sentences to take; all of them by default"
+    )
+    sentiment.add_argument("--batch", type=int, default=8, help="the sentences in each part")
     random = commands.add_parser("random", help="make a seeded random input set for a target model")
     random.add_argument("--model", required=True, choices=sorted(models.MODELS))
     random.add_argument("--batch", type=int, default=1)
@@ -194,6 +203,26 @@ def run_imagenet_val(args: argparse.Namespace) -> Path:
     return paths.IMAGENET_VAL
 
 
+#: Each SST-2 split's parquet file.
+SST2_SPLITS = {"validation": paths.SST2_VALIDATION, "train": paths.SST2_TRAIN}
+
+
+def run_sst2(args: argparse.Namespace) -> Path:
+    parquet = SST2_SPLITS[args.split]
+    if not parquet.is_file():
+        sys.exit(f"{parquet} does not exist: run `cargo xtask fetch sst2`")
+    texts, labels = sst2.sentences(parquet)
+    count = len(texts) if args.count is None else args.count
+    try:
+        chosen = sst2.evenly_spaced(count, len(texts))
+        out = paths.INPUTS / f"sst2-{args.split}-{count}-batch{args.batch}"
+        texts, labels = [texts[i] for i in chosen], [labels[i] for i in chosen]
+        sst2.write_parts(out, args.split, texts, sst2.tokenized(texts), labels, args.batch)
+    except ValueError as error:
+        sys.exit(str(error))
+    return out
+
+
 def run_wikitext(args: argparse.Namespace) -> Path:
     if not paths.WIKITEXT_2.is_file():
         sys.exit(f"{paths.WIKITEXT_2} does not exist: run `cargo xtask fetch wikitext2`")
@@ -297,6 +326,7 @@ COMMANDS = {
     "quantize": run_quantize,
     "images": run_images,
     "imagenet-val": run_imagenet_val,
+    "sst2": run_sst2,
     "wikitext": run_wikitext,
     "random": run_random,
     "reference": run_reference,

@@ -19,7 +19,7 @@ from onnxruntime.quantization import (
 )
 from onnxruntime.quantization.shape_inference import quant_pre_process
 
-from . import fp8, inputs, paths
+from . import fp8, inputs, paths, sst2
 
 #: The images ResNet-50 is calibrated on: evenly spaced ImageNetV2 images,
 #: none of the ImageNet validation images its top-1 is measured on (D25).
@@ -45,7 +45,7 @@ TENSORRT_OPTIONS = {"ActivationSymmetric": True, "QuantizeBias": False}
 KINDS = ("int8", "fp8")
 
 #: The target models with a calibration recipe.
-QUANTIZABLE = ("resnet50", "bert-base")
+QUANTIZABLE = ("resnet50", "bert-base", "bert-sst2")
 
 #: ONNX Runtime's calibration methods for int8, by name; min-max is D124's
 #: recipe, the others are M8's comparisons for ptxc's own (D153).
@@ -89,6 +89,14 @@ def calibration_batches(model: str) -> list[list[np.ndarray]]:
         return [
             [tensor[start : start + CALIBRATION_BATCH] for tensor in tensors]
             for start in batch_starts(CALIBRATION_SEQUENCES)
+        ]
+    if model == "bert-sst2":
+        texts, _ = sst2.sentences(paths.SST2_TRAIN)
+        chosen = sst2.evenly_spaced(sst2.CALIBRATION_SENTENCES, len(texts))
+        tensors = sst2.tokenized([texts[i] for i in chosen])
+        return [
+            [tensor[start : start + CALIBRATION_BATCH] for tensor in tensors]
+            for start in batch_starts(sst2.CALIBRATION_SENTENCES)
         ]
     raise ValueError(f"no calibration recipe for {model!r}")
 
