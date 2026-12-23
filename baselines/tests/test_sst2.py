@@ -44,3 +44,12 @@ def test_parts_hold_a_batch_of_sentences_with_their_labels(tmp_path):
 def test_a_batch_that_does_not_divide_the_sentences_is_refused(tmp_path):
     with pytest.raises(ValueError, match="does not divide"):
         sst2.write_parts(tmp_path, "train", ["a", "b", "c"], [], [0, 1, 0], batch=2)
+
+
+def test_calibration_set_0_is_the_evenly_spaced_choice_and_sets_are_disjoint():
+    sets = [sst2.calibration_choice(64, 67_349, k) for k in range(5)]
+
+    assert sets[0] == sst2.evenly_spaced(64, 67_349)
+    assert all(len(chosen) == 64 for chosen in sets)
+    assert len({index for chosen in sets for index in chosen}) == 5 * 64
+    assert sst2.calibration_choice(872, 872, 0) == list(range(872))

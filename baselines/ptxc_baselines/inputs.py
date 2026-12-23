@@ -17,6 +17,25 @@ DESCRIPTION = "input_set.json"
 NUMPY_DTYPES = {"f32": np.float32, "f16": np.float16}
 
 
+#: The disjoint calibration sets M8's exit averages over (D157). Set 0 is
+#: D120's data: every fifth of five times as many evenly spaced picks,
+#: starting with the first, are the picks of the original count.
+CALIBRATION_SETS = 5
+
+
+def calibration_set(spread: list, index: int) -> list:
+    """Set `index` of `CALIBRATION_SETS` interleaved ones from `spread`,
+    `CALIBRATION_SETS` times as many evenly spaced picks as a set holds."""
+    if not 0 <= index < CALIBRATION_SETS:
+        raise ValueError(f"calibration set {index} is not one of {CALIBRATION_SETS}")
+    return spread[index::CALIBRATION_SETS]
+
+
+def set_suffixed(name: str, index: int) -> str:
+    """`name` for calibration set `index`: as it is for set 0, D120's."""
+    return name if index == 0 else f"{name}-set{index}"
+
+
 def input_file(directory: Path, index: int) -> Path:
     return directory / f"input_{index}.pb"
 

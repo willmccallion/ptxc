@@ -22,6 +22,11 @@ from . import (
     wikitext,
 )
 
+#: The help of the option choosing one of M8's interleaved calibration sets.
+CALIBRATION_SET_HELP = (
+    "which interleaved calibration set of --count each to take (D157); 0, D120's, by default"
+)
+
 #: Each image source: its directory, the set name's prefix, and how to get it.
 IMAGE_SOURCES = {
     "imagenetv2": (paths.IMAGENET_V2, "imagenetv2", "run `cargo xtask fetch imagenetv2`"),
@@ -51,6 +56,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
         choices=sorted(quantize.METHODS),
         help="ONNX Runtime's int8 calibration; others write <model>-int8-<method>/",
     )
+    quantized.add_argument("--calibration-set", type=int, default=0, help=CALIBRATION_SET_HELP)
     images = commands.add_parser(
         "images", help="make an input set of preprocessed images for ResNet-50"
     )
@@ -60,6 +66,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
     images.add_argument(
         "--batch", type=int, help="make the set in parts of this many images, each a set of its own"
     )
+    images.add_argument("--calibration-set", type=int, default=0, help=CALIBRATION_SET_HELP)
     val = commands.add_parser(
         "imagenet-val", help="extract D25's validation images from the Hugging Face shards"
     )
@@ -76,6 +83,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
         "--count", type=int, help="evenly spaced sentences to take; all of them by default"
     )
     sentiment.add_argument("--batch", type=int, default=8, help="the sentences in each part")
+    sentiment.add_argument("--calibration-set", type=int, default=0, help=CALIBRATION_SET_HELP)
     random = commands.add_parser("random", help="make a seeded random input set for a target model")
     random.add_argument("--model", required=True, choices=sorted(models.MODELS))
     random.add_argument("--batch", type=int, default=1)
@@ -142,15 +150,22 @@ def run_export(args: argparse.Namespace) -> Path:
 def run_quantize(args: argparse.Namespace) -> Path:
     if not paths.model_path(args.model).exists():
         sys.exit(f"export {args.model} first: `ptxc-baselines export --model {args.model}`")
-    if args.dtype == "fp8" and args.method != quantize.DEFAULT_METHOD:
-        sys.exit("--method applies to int8; FP8 models are scaled by their maxima (D122)")
-    return quantize.quantize(args.model, args.dtype, args.method)
+    if args.dtype == "fp8" and (args.method != quantize.DEFAULT_METHOD or args.calibration_set):
+        sys.exit("--method and --calibration-set apply to int8 (D122)")
+    try:
+        return quantize.quantize(args.model, args.dtype, args.method, args.calibration_set)
+    except ValueError as error:
+        sys.exit(str(error))
 
 
-def select_images(source: str, directory: Path, count: int) -> list[str]:
-    """ImageNetV2's evenly spaced images (D35), or the first of D25's list."""
+def select_images(source: str, directory: Path, count: int, calibration: int) -> list[str]:
+    """ImageNetV2's evenly spaced images (D35), in calibration set
+    `calibration`, or the first of D25's list."""
     if source == "imagenetv2":
-        return inputs.imagenet_v2_names(directory, count)
+        spread = inputs.imagenet_v2_names(directory, count * inputs.CALIBRATION_SETS)
+        return inputs.calibration_set(spread, calibration)
+    if calibration != 0:
+        raise ValueError("--calibration-set picks among ImageNetV2's images")
     return paths.IMAGENET_LIST.read_text().split()[:count]
 
 
@@ -182,14 +197,18 @@ def run_images(args: argparse.Namespace) -> Path:
     directory, prefix, fetch = IMAGE_SOURCES[args.source]
     if not directory.is_dir():
         sys.exit(f"{directory} does not exist: {fetch}")
-    names = select_images(args.source, directory, args.count)
+    try:
+        names = select_images(args.source, directory, args.count, args.calibration_set)
+    except ValueError as error:
+        sys.exit(str(error))
     if args.batch is None:
-        out = paths.INPUTS / models.dtype_suffixed(f"{prefix}-{args.count}", args.dtype)
+        name = inputs.set_suffixed(f"{prefix}-{args.count}", args.calibration_set)
+        out = paths.INPUTS / models.dtype_suffixed(name, args.dtype)
         write_images(out, args, names)
         return out
     if args.batch <= 0 or args.count % args.batch:
         sys.exit(f"--batch {args.batch} does not divide --count {args.count} into whole parts")
-    name = f"{prefix}-{args.count}-batch{args.batch}"
+    name = inputs.set_suffixed(f"{prefix}-{args.count}-batch{args.batch}", args.calibration_set)
     out = paths.INPUTS / models.dtype_suffixed(name, args.dtype)
     for part, start in enumerate(range(0, args.count, args.batch)):
         write_images(out / f"part-{part:03}", args, names[start : start + args.batch])
@@ -214,8 +233,9 @@ def run_sst2(args: argparse.Namespace) -> Path:
     texts, labels = sst2.sentences(parquet)
     count = len(texts) if args.count is None else args.count
     try:
-        chosen = sst2.evenly_spaced(count, len(texts))
-        out = paths.INPUTS / f"sst2-{args.split}-{count}-batch{args.batch}"
+        chosen = sst2.calibration_choice(count, len(texts), args.calibration_set)
+        name = f"sst2-{args.split}-{count}-batch{args.batch}"
+        out = paths.INPUTS / inputs.set_suffixed(name, args.calibration_set)
         texts, labels = [texts[i] for i in chosen], [labels[i] for i in chosen]
         sst2.write_parts(out, args.split, texts, sst2.tokenized(texts), labels, args.batch)
     except ValueError as error:
