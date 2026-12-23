@@ -5,7 +5,7 @@
 use crate::context::{NodeContext, integers};
 use crate::error::{ImportError, ImportErrorKind};
 use crate::lowered::Lowered;
-use crate::tensor::{import_tensor, shape_from_dims};
+use crate::tensor::{shape_from_dims, tensor_from_proto};
 use ptxc_core::{DType, Dim, HostTensor, Shape, TensorData};
 
 pub(super) fn lower(
@@ -35,7 +35,7 @@ fn constant(context: &mut NodeContext<'_>) -> Result<HostTensor, ImportError> {
     let attrs = &mut context.attrs;
     let mut found = Vec::new();
     if let Some(tensor) = attrs.tensor("value")? {
-        found.push(import_tensor(tensor, None)?);
+        found.push(tensor_from_proto(tensor, None)?);
     }
     if let Some(value) = attrs.float("value_float")? {
         found.push(tensor(Shape::scalar(), vec![value].into())?);
@@ -104,7 +104,7 @@ fn size(context: &NodeContext<'_>) -> Result<HostTensor, ImportError> {
 fn constant_of_shape(context: &mut NodeContext<'_>) -> Result<HostTensor, ImportError> {
     let shape = shape_from_dims(&context.ints(0)?)?;
     let fill = match context.attrs.tensor("value")? {
-        Some(value) => import_tensor(value, None)?,
+        Some(value) => tensor_from_proto(value, None)?,
         None => tensor(vector_shape(1)?, vec![0.0_f32].into())?,
     };
     let count = usize::try_from(shape.element_count().get())
