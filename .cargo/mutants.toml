@@ -20,8 +20,8 @@ exclude_re = [
     # `ptxc check-model`'s runs need the GPU and the models, images and
     # references baselines makes (D89), which tests never download; the
     # command itself is their check, and its scoring is tested on its own.
-    "check_model/(mod|imagenet|outputs|perplexity)\\.rs:[0-9]+:[0-9]+: replace (run|check|score_part) -> anyhow::Result<.*> with Ok",
-    "check_model/(imagenet|perplexity)\\.rs:[0-9]+:[0-9]+: replace progress with \\(\\)",
+    "check_model/(mod|imagenet|sentiment|classification|outputs|perplexity)\\.rs:[0-9]+:[0-9]+: replace (run|check|score_part) -> anyhow::Result<.*> with Ok",
+    "check_model/(classification|perplexity)\\.rs:[0-9]+:[0-9]+: replace progress with \\(\\)",
     # `ptxc quantize` observes activations on the GPU; its gpu-feature tests
     # (crates/cli/tests/model/quantize.rs) catch these, and CI has no GPU.
     "quantize/calibrate\\.rs:[0-9]+:[0-9]+: replace (calibrate|pass) -> anyhow::Result<",
