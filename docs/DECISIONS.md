@@ -3889,3 +3889,31 @@ the old one.
   - BERT-base b8: int8 5.214 → 4.052 (−22%), FP8 5.360 → 4.853 (−9%),
     f16 6.623 → 6.258 (−6%);
   - GPT-2 f16: b1 s128 1.910 → 1.795 (−6%), b8 s512 33.346 → 33.233.
+
+## D152. Every tensorized product defaults to the 64 by 64 tile
+
+- **Context:** D74 and D135 gave a product the 128 by 128 tensor-core
+  tile where its output was ragged against 64 by 64 tiles and filled 32
+  large ones, and the 64 by 64 tile otherwise. ResNet-50's convolutions
+  have 25088, 6272, 1568 and 392 rows at batch 8, none whole tiles of 128,
+  so most took the large tile: 104 blocks of 128 by 128 for the 1568 by
+  1024 ones, two waves on 34 SMs of two blocks each. With the output
+  staged (D151) the large tile's longer warp tiles no longer pay for its
+  fewer blocks.
+- **Options:** keep the rule and tune it; or give every product the 64
+  by 64 tile and leave the large one to tuning, whose space holds it.
+- **Choice:** the 64 by 64 tile, four warps of 2 by 4 `mma` tiles staged
+  two steps deep over four stages, for every product.
+- **Reason:** forcing it everywhere, the sum of kernel medians on the
+  RTX 4060 Ti at 2295 MHz, with the output staged:
+  - ResNet-50 int8: b1 0.863 → 0.862 ms, b8 3.040 → 2.855 (−6.1%), b32
+    10.079 → 9.960 (−1.2%);
+  - ResNet-50 f16: b8 3.156 → 3.063 (−2.9%), b32 12.232 → 12.097
+    (−1.1%);
+  - GPT-2 f16 b8 s512: 33.085 → 33.051;
+  - BERT-base int8, f16 and FP8, and the MLP, whose products already
+    took it, unchanged.
+  Forcing the large tile instead made every BERT case slower (int8 b8
+  4.05 → 4.62 ms, f16 b8 6.25 → 7.55), its grids of 48 blocks too few.
+- **Supersedes:** D74's large tile for outputs it fills and D135's
+  condition for the small one.
