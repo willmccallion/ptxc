@@ -19,6 +19,7 @@ mod region;
 mod reindex;
 mod softmax;
 mod source;
+mod substitute;
 mod tensorize;
 mod warp_reduce;
 
