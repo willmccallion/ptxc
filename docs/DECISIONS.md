@@ -3984,3 +3984,31 @@ the old one.
   ResNet-50 and BERT-base equal its files, every weight exactly and the
   activation scales within 2e-6, while their scales sit a median 34%
   below min-max's.
+
+## D155. Entropy calibration follows TensorRT's, as NVIDIA's ModelOpt computes it
+
+- **Context:** M8's third calibrator (#70). ONNX Runtime's
+  `quantize_static` gives its entropy calibrator 128 bins and 128
+  levels; the search then has one candidate, the whole range, so it
+  calibrates as min-max does, and `quantize_static` exposes neither
+  number.
+- **Options:** ONNX Runtime's entropy search, on signed histograms with
+  symmetric windows; or TensorRT's, as NVIDIA's ModelOpt implements it
+  (`_compute_amax_entropy`), on histograms of magnitudes.
+- **Choice:** TensorRT's. 2048 bins of magnitudes over the range a
+  min-max pass fixes (D154), the first bin given the second's count; for
+  each clip of 128 to 2048 bins, the clipped histogram with the tail
+  folded into its last bin, against the same squeezed into 128 levels and
+  spread back over its nonzero bins, by KL divergence; the threshold is
+  the upper edge of the clip of least divergence, the larger where two
+  tie. Unit tests pin thresholds ModelOpt's function gives on the same
+  histograms.
+  - For comparison, `ptxc-baselines quantize --method entropy` runs ONNX
+    Runtime's `EntropyCalibrater` with 4096 signed bins and 256 levels,
+    TensorRT's resolution for each sign, and hands its ranges to
+    `quantize_static` as `TensorQuantOverrides`.
+- **Reason:** entropy calibration is TensorRT's method, and ModelOpt is
+  NVIDIA's reference for it. On D120's data ptxc's thresholds sit a
+  median 37% (ResNet-50) and 14% (BERT-base) below min-max's, and 28% and
+  3% from ONNX Runtime's signed search's; M8's exit compares their
+  accuracy.

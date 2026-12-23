@@ -4,6 +4,7 @@
 
 mod bias;
 mod calibrator;
+mod entropy;
 mod error;
 mod histogram;
 mod min_max;
@@ -14,6 +15,7 @@ mod threshold;
 mod weights;
 
 pub use calibrator::Calibrator;
+pub use entropy::Entropy;
 pub use error::QuantizeError;
 pub use min_max::MinMax;
 pub use percentile::Percentile;
