@@ -5,8 +5,8 @@ use ptxc_onnx::tensor_to_bytes;
 use ptxc_testkit::compare::{Tolerance, compare};
 use ptxc_testkit::data::{DataError, Export, Precision, workspace_root};
 use ptxc_testkit::reference::{
-    ImageParts, ImageSource, InputSet, ReferenceError, Seed, TextWindows, Tool, WINDOW,
-    input_set_id, inputs, reference, reference_under,
+    ImageParts, ImageSource, InputSet, ReferenceError, SENTENCE, Seed, SentenceParts, TextWindows,
+    Tool, WINDOW, input_set_id, inputs, reference, reference_under,
 };
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
@@ -357,4 +357,43 @@ fn a_missing_window_part_names_the_command_that_makes_the_set() {
 
     assert!(path.ends_with("wikitext-2-test-window1024-batch7/part-000"), "{}", path.display());
     assert_eq!(fetch, unmade.command());
+}
+
+/// SST-2's validation sentences in parts of 8.
+const SST2_PARTS: SentenceParts = SentenceParts { batch: NonZeroU64::new(8).unwrap() };
+
+#[test]
+fn sentence_sets_are_named_made_and_imported_as_the_baselines_cli_writes_them() {
+    let options = SST2_PARTS.import_options();
+
+    assert_eq!(SST2_PARTS.name(), "sst2-validation-872-batch8");
+    assert_eq!(
+        SST2_PARTS.command(),
+        "uv run --project baselines ptxc-baselines sst2 --split validation --batch 8"
+    );
+    assert_eq!(options.symbolic_dims.get("batch"), Some(&Dim::new(8)));
+    assert_eq!(options.symbolic_dims.get("sequence"), Some(&SENTENCE));
+}
+
+#[test]
+fn a_missing_sentence_part_names_the_command_that_makes_the_set() {
+    // 109 parts of 8 make 872; a set of parts of 109 is never made.
+    let unmade = SentenceParts { batch: NonZeroU64::new(109).unwrap() };
+
+    let Err(DataError::NotFetched { path, fetch }) = unmade.parts() else { panic!() };
+
+    assert!(path.ends_with("sst2-validation-872-batch109/part-000"), "{}", path.display());
+    assert_eq!(fetch, unmade.command());
+}
+
+#[test]
+fn a_sentence_part_s_labels_are_read_from_its_label_file() {
+    let part = tempfile::tempdir().unwrap();
+    let labels = HostTensor::vector(vec![1_i64, 0, 0, 1].into());
+    std::fs::write(part.path().join("label_0.pb"), tensor_to_bytes(&labels, "labels").unwrap())
+        .unwrap();
+
+    let read = SST2_PARTS.labels(part.path()).unwrap();
+
+    assert_eq!(compare(&read, &labels, Tolerance::Exact), Ok(()));
 }

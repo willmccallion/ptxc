@@ -11,9 +11,11 @@ use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 mod parts;
+mod sentences;
 mod windows;
 
 pub use parts::ImageParts;
+pub use sentences::{SENTENCE, SentenceParts};
 pub use windows::{TextWindows, WINDOW};
 
 /// The seed of a random input set's generator.

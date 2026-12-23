@@ -4012,3 +4012,27 @@ the old one.
   median 37% (ResNet-50) and 14% (BERT-base) below min-max's, and 28% and
   3% from ONNX Runtime's signed search's; M8's exit compares their
   accuracy.
+
+## D156. BERT's int8 accuracy is SST-2's, from a fine-tuned BERT-base
+
+- **Context:** M8's exit puts ptxc's calibration within 0.5 points of
+  ONNX Runtime's on BERT's int8 accuracy (#70), but the BERT-base the
+  suites run is the encoder alone, with no task to be accurate at; D121
+  measures its quantized models only by how far they stray from f32.
+- **Options:** keep D121's distance and call it the exit's points; or a
+  BERT-base fine-tuned on a task with a validation set and its accuracy.
+- **Choice:** `textattack/bert-base-uncased-SST-2`, BERT-base fine-tuned
+  on GLUE's SST-2 sentiment task, pinned at its revision, scored on
+  SST-2's 872 validation sentences.
+  - `cargo xtask fetch sst2` downloads GLUE's validation and training
+    splits, pinned and checked.
+  - `ptxc-baselines sst2` tokenizes the sentences with the model's
+    tokenizer, padded to 128 tokens, in parts of eight with their labels;
+    calibration reads 64 evenly spaced training sentences.
+  - `ptxc check-model bert-sst2` scores ptxc against PyTorch, within 0.2
+    points: one sentence of 872 is 0.115.
+- **Reason:** accuracy on held-out sentences is the measure the exit's
+  points mean, and SST-2's model is BERT-base itself with a two-class
+  head, so it exercises the encoder the suites time. The model scores
+  92.43% (806 of 872), its card's figure, in PyTorch and in ptxc in f32
+  and f16, which pick the same class for every sentence.

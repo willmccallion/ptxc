@@ -142,6 +142,9 @@ pub(crate) enum TargetModel {
     Resnet50,
     /// BERT-base: its outputs on 256 fixed sequences.
     BertBase,
+    /// BERT-base fine-tuned on SST-2: its accuracy on SST-2's 872
+    /// validation sentences.
+    BertSst2,
     /// GPT-2: its perplexity on WikiText-2's test split.
     Gpt2,
 }
