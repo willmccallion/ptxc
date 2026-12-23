@@ -144,13 +144,38 @@ fn external_data_past_the_end_of_the_file_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("short.bin"), [0_u8; 4]).unwrap();
 
-    let error =
-        import_external(external("short.bin", Some("0"), Some("8")), dir.path()).unwrap_err();
+    for (offset, length) in [("0", Some("8")), ("2", Some("4")), ("5", None), ("5", Some("0"))] {
+        let error =
+            import_external(external("short.bin", Some(offset), length), dir.path()).unwrap_err();
 
-    assert!(
-        matches!(error.kind(), ImportErrorKind::Invalid { field: "external data", .. }),
-        "{error}"
-    );
+        assert!(
+            matches!(error.kind(), ImportErrorKind::Invalid { field: "external data", .. }),
+            "{offset} {length:?}: {error}"
+        );
+    }
+}
+
+#[test]
+fn external_data_without_a_length_is_the_rest_of_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes: Vec<u8> = [9.0_f32, 1.0, 2.0].iter().flat_map(|v| v.to_le_bytes()).collect();
+    std::fs::write(dir.path().join("weights.bin"), bytes).unwrap();
+
+    assert!(import_external(external("weights.bin", Some("4"), None), dir.path()).is_ok());
+}
+
+#[test]
+fn external_data_is_read_without_the_rest_of_its_file() {
+    // A sparse file larger than any machine's memory: a model past
+    // protobuf's 2 GB keeps every weight in one such file.
+    let dir = tempfile::tempdir().unwrap();
+    let file = std::fs::File::create(dir.path().join("weights.bin")).unwrap();
+    file.set_len(1 << 42).unwrap();
+    let end = ((1_u64 << 42) - 8).to_string();
+
+    let imported = import_external(external("weights.bin", Some(&end), Some("8")), dir.path());
+
+    assert!(imported.is_ok(), "{:?}", imported.err());
 }
 
 #[test]
