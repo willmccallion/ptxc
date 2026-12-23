@@ -46,15 +46,26 @@ KINDS = ("int8", "fp8")
 #: The target models with a calibration recipe.
 QUANTIZABLE = ("resnet50", "bert-base")
 
+#: ONNX Runtime's calibration methods for int8, by name; min-max is D124's
+#: recipe, the others are M8's comparisons for ptxc's own (D153).
+METHODS = {"min-max": CalibrationMethod.MinMax, "percentile": CalibrationMethod.Percentile}
 
-def quantized_name(model: str, kind: str) -> str:
-    """The quantized model's name, such as `resnet50-int8`."""
-    return f"{model}-{kind}"
+#: The method D124's int8 models are calibrated by.
+DEFAULT_METHOD = "min-max"
+
+
+def quantized_name(model: str, kind: str, method: str = DEFAULT_METHOD) -> str:
+    """The quantized model's name, such as `resnet50-int8`, or
+    `resnet50-int8-percentile` for an int8 model calibrated otherwise."""
+    name = f"{model}-{kind}"
+    return name if method == DEFAULT_METHOD else f"{name}-{method}"
 
 
 def is_quantized(name: str) -> bool:
     """Whether `name` names a quantized model this module makes."""
-    return any(name == quantized_name(model, kind) for model in QUANTIZABLE for kind in KINDS)
+    names = {quantized_name(model, kind) for model in QUANTIZABLE for kind in KINDS}
+    names |= {quantized_name(model, "int8", method) for model in QUANTIZABLE for method in METHODS}
+    return name in names
 
 
 def calibration_batches(model: str) -> list[list[np.ndarray]]:
@@ -83,15 +94,17 @@ def feeds(model_path: Path, batches: list[list[np.ndarray]]) -> Iterator[dict[st
         yield dict(zip(names, batch, strict=True))
 
 
-def quantize(model: str, kind: str) -> Path:
-    """Quantizes the exported f32 `model` statically to `kind`, writing it
-    beside the exports, and returns its path."""
-    out = paths.model_path(quantized_name(model, kind))
+def quantize(model: str, kind: str, method: str = DEFAULT_METHOD) -> Path:
+    """Quantizes the exported f32 `model` statically to `kind`, int8 by
+    `method`, writing it beside the exports, and returns its path."""
+    if kind == "fp8" and method != DEFAULT_METHOD:
+        raise ValueError("FP8 models are scaled by their maxima (D122)")
+    out = paths.model_path(quantized_name(model, kind, method))
     source, batches = paths.model_path(model), calibration_batches(model)
     if kind == "fp8":
         quantize_fp8(source, out, batches)
     else:
-        quantize_int8(source, out, batches)
+        quantize_int8(source, out, batches, METHODS[method])
     return out
 
 
@@ -118,11 +131,16 @@ def prepare(source: Path, out: Path) -> Path:
     return prepared
 
 
-def quantize_int8(source: Path, out: Path, batches: list[list[np.ndarray]]) -> None:
+def quantize_int8(
+    source: Path,
+    out: Path,
+    batches: list[list[np.ndarray]],
+    method: CalibrationMethod = CalibrationMethod.MinMax,
+) -> None:
     """Quantizes the ONNX file `source` to `out` in int8 with ONNX Runtime's
     static quantizer (D124): the products' inputs, but for convolutions of
     a graph input, weights per output channel, activations symmetric and
-    calibrated by their absolute maxima on `batches`, biases in float."""
+    calibrated by `method` on `batches`, biases in float."""
     out.parent.mkdir(parents=True, exist_ok=True)
     prepared = prepare(source, out)
     try:
@@ -136,7 +154,7 @@ def quantize_int8(source: Path, out: Path, batches: list[list[np.ndarray]]) -> N
             per_channel=True,
             op_types_to_quantize=list(fp8.PRODUCTS),
             nodes_to_exclude=input_convolutions(prepared),
-            calibrate_method=CalibrationMethod.MinMax,
+            calibrate_method=method,
             extra_options=TENSORRT_OPTIONS,
         )
     finally:

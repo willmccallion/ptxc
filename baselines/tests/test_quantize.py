@@ -119,6 +119,40 @@ def test_quantized_names_are_the_model_suffixed_with_the_type():
     assert not quantize.is_quantized("gpt2-int8")
 
 
+def test_int8_calibrated_otherwise_than_min_max_is_suffixed_with_the_method():
+    assert quantize.quantized_name("resnet50", "int8", "percentile") == "resnet50-int8-percentile"
+    assert quantize.is_quantized("bert-base-int8-percentile")
+    assert not quantize.is_quantized("resnet50-fp8-percentile")
+
+
+def test_fp8_has_no_other_calibration():
+    try:
+        quantize.quantize("resnet50", "fp8", "percentile")
+    except ValueError as error:
+        assert "D122" in str(error)
+    else:
+        raise AssertionError("FP8 accepted another calibration")
+
+
+def test_percentile_clips_an_outlier_min_max_keeps(tmp_path):
+    source = tmp_path / "model.onnx"
+    product_model(source)
+    rng = np.random.default_rng(0)
+    data = rng.standard_normal((20_000, 8), dtype=np.float32)
+    data[0, 0] = 100.0
+    scales = {}
+    for name, method in quantize.METHODS.items():
+        out = tmp_path / name / "model.onnx"
+        quantize.quantize_int8(source, out, [[data]], method)
+        initializers = {
+            t.name: numpy_helper.to_array(t) for t in onnx.load(str(out)).graph.initializer
+        }
+        scales[name] = float(initializers["x_scale"])
+
+    assert scales["min-max"] == np.float32(100.0 / 127.0)
+    assert scales["percentile"] < scales["min-max"] / 10
+
+
 def test_bert_calibrates_on_batches_of_its_three_inputs_from_its_own_seed():
     batches = quantize.calibration_batches("bert-base")
 

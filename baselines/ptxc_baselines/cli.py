@@ -44,6 +44,12 @@ def parse(argv: list[str]) -> argparse.Namespace:
     )
     quantized.add_argument("--model", required=True, choices=quantize.QUANTIZABLE)
     quantized.add_argument("--dtype", required=True, choices=sorted(quantize.KINDS))
+    quantized.add_argument(
+        "--method",
+        default=quantize.DEFAULT_METHOD,
+        choices=sorted(quantize.METHODS),
+        help="ONNX Runtime's int8 calibration; others write <model>-int8-<method>/",
+    )
     images = commands.add_parser(
         "images", help="make an input set of preprocessed images for ResNet-50"
     )
@@ -127,7 +133,9 @@ def run_export(args: argparse.Namespace) -> Path:
 def run_quantize(args: argparse.Namespace) -> Path:
     if not paths.model_path(args.model).exists():
         sys.exit(f"export {args.model} first: `ptxc-baselines export --model {args.model}`")
-    return quantize.quantize(args.model, args.dtype)
+    if args.dtype == "fp8" and args.method != quantize.DEFAULT_METHOD:
+        sys.exit("--method applies to int8; FP8 models are scaled by their maxima (D122)")
+    return quantize.quantize(args.model, args.dtype, args.method)
 
 
 def select_images(source: str, directory: Path, count: int) -> list[str]:
