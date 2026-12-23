@@ -24,7 +24,7 @@ exclude_re = [
     "check_model/(imagenet|perplexity)\\.rs:[0-9]+:[0-9]+: replace progress with \\(\\)",
     # `ptxc quantize` observes activations on the GPU; its gpu-feature tests
     # (crates/cli/tests/model/quantize.rs) catch these, and CI has no GPU.
-    "quantize/mod\\.rs:[0-9]+:[0-9]+: replace calibrate -> anyhow::Result<Thresholds> with",
+    "quantize/calibrate\\.rs:[0-9]+:[0-9]+: replace (calibrate|pass) -> anyhow::Result<",
     "quantize/observe\\.rs:[0-9]+:[0-9]+: (replace Observer::(activations|observe) ->|replace == with != in (place|named_value)|replace && with \\|\\| in named_value)",
     # At equality the raise's ratio is one, so `<=` leaves the scale as is.
     "quantize/src/bias\\.rs:[0-9]+:[0-9]+: replace < with <= in raise_for_bias",

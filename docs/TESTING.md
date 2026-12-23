@@ -247,13 +247,16 @@ model's reference no further than ONNX Runtime's run of the same QDQ file
 does, within 25%, at the median and the 99th percentile (D121).
 
 `ptxc quantize` calibrates a float model on the GPU and writes its QDQ
-model (D153). On D120's calibration data its min-max models must equal
-ONNX Runtime's int8 files, every weight exactly and every scale within
-1e-5, which ignored tests check:
+model (D153). On D120's calibration data its min-max and percentile
+models must equal ONNX Runtime's int8 files made by the same method
+(D154), every weight exactly and every scale within 1e-5, which ignored
+tests check:
 
 ```
 uv run --project baselines ptxc-baselines images --source imagenetv2 --count 64 --batch 8
 uv run --project baselines ptxc-baselines random --model bert-base --batch 32 --sequence 128 --seed 1
+uv run --project baselines ptxc-baselines quantize --model resnet50 --dtype int8 --method percentile
+uv run --project baselines ptxc-baselines quantize --model bert-base --dtype int8 --method percentile
 cargo test --release -p ptxc-cli --features gpu --test model -- --ignored quantize
 ```
 

@@ -1,16 +1,18 @@
 //! `ptxc quantize`: a float model's activations observed on GPU 0 over the
 //! calibration batches, and the QDQ model their thresholds give (D153).
 
+mod calibrate;
 mod observe;
 
 use crate::args::QuantizeArgs;
 use crate::ui;
 use anyhow::Context;
+use calibrate::calibrate;
 use observe::Observer;
 use prost::Message;
 use ptxc_onnx::ImportOptions;
 use ptxc_onnx_proto::ModelProto;
-use ptxc_quantize::{Calibrator, MinMax, Sites, Thresholds, quantized_model};
+use ptxc_quantize::{Sites, quantized_model};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -24,11 +26,12 @@ pub(crate) fn run(args: &QuantizeArgs) -> anyhow::Result<ExitCode> {
     let options = import_options(args);
     let batches = calibration_batches(&args.calibration)?;
     let observer = Observer::new(&model, &sites, &options)?;
-    let thresholds = calibrate(&observer, &batches)?;
+    let thresholds = calibrate(&observer, &batches, args.method)?;
     let quantized = quantized_model(&model, &sites, &thresholds, options.model_dir.as_deref())
         .with_context(|| format!("quantizing {}", args.model.display()))?;
     std::fs::write(&args.out, quantized.encode_to_vec())
         .with_context(|| format!("writing {}", args.out.display()))?;
+    ui::stat("Method", args.method.name());
     ui::stat("Calibration batches", &batches.len().to_string());
     ui::stat("Activations", &thresholds.len().to_string());
     ui::stat("Written", &args.out.display().to_string());
@@ -73,31 +76,10 @@ fn calibration_batches(directory: &Path) -> anyhow::Result<Vec<PathBuf>> {
     Ok(parts)
 }
 
-/// Each observed activation's min-max threshold over every batch.
-fn calibrate(observer: &Observer, batches: &[PathBuf]) -> anyhow::Result<Thresholds> {
-    let mut calibrators = vec![MinMax::default(); observer.activations().len()];
-    for batch in batches {
-        let inputs = ptxc_testkit::reference::inputs(batch)
-            .with_context(|| format!("reading {}", batch.display()))?;
-        observer.observe(&inputs, &mut calibrators)?;
-    }
-    observer
-        .activations()
-        .iter()
-        .zip(&calibrators)
-        .map(|(name, calibrator)| {
-            let threshold = calibrator
-                .threshold()
-                .with_context(|| format!("{} took non-finite values", name.as_str()))?;
-            Ok((name.clone(), threshold))
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::import_options;
-    use crate::args::QuantizeArgs;
+    use crate::args::{Method, QuantizeArgs};
     use ptxc_core::Dim;
     use std::path::{Path, PathBuf};
 
@@ -108,6 +90,7 @@ mod tests {
             calibration: PathBuf::from("calibration"),
             out: PathBuf::from("out.onnx"),
             dims: vec![("batch".to_owned(), Dim::new(8))],
+            method: Method::MinMax,
         };
 
         let options = import_options(&args);
