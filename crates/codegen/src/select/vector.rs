@@ -2,7 +2,8 @@
 //! elements as one vector access, `.v4.b32` for 16 bytes and `.v2.b32` for
 //! 8, where every access the run makes starts aligned to its size, as a
 //! staged tile's fill makes them. A run copied into a local array held in
-//! registers loads straight into the array's registers.
+//! registers loads straight into the array's registers, and one copied out
+//! of such an array stores straight from them.
 
 use super::alignment::{step, twos};
 use super::memory::place_in;
@@ -76,8 +77,12 @@ impl Selector<'_> {
         let first = self.builder.mov(PtxType::S64, Value::<B64>::int(0));
         let _previous = self.vars.insert(var, first);
         let values: Vec<Reg<B32>> = if let Some((buffer, from)) = run.source {
-            let (space, addr) = self.memory_element(buffer, from)?;
-            self.builder.load_vector(space, addr, run.words)
+            if self.registers.contains(&buffer) {
+                self.read_registers(var, (buffer, from), run.words)?
+            } else {
+                let (space, addr) = self.memory_element(buffer, from)?;
+                self.builder.load_vector(space, addr, run.words)
+            }
         } else {
             let zero = self.builder.mov(PtxType::B32, Value::<B32>::int(0));
             (0..run.words).map(|_| zero).collect()
@@ -93,6 +98,37 @@ impl Selector<'_> {
         Ok(())
     }
 
+    /// The registers of `source`'s array from the element at `index` with
+    /// `var` at 0, a constant once unrolled: `words` of them.
+    fn read_registers(
+        &mut self,
+        var: VarId,
+        (source, index): (BufferId, ExprId),
+        words: u64,
+    ) -> Result<Vec<Reg<B32>>, CodegenError> {
+        let start = self.register_start(var, (source, index))?;
+        let storage = self.storage.get(&source).ok_or(CodegenError::Unbound)?.clone();
+        (0..words)
+            .map(|word| {
+                let offset =
+                    i64::try_from(start + word * WORD_BYTES).map_err(|_| CodegenError::TooLarge)?;
+                self.read(&place_in(&storage, offset)?, PtxType::B32)
+            })
+            .collect()
+    }
+
+    /// The byte of `buffer`'s array its element at `index` starts at, with
+    /// `var` at 0, a constant once unrolled.
+    fn register_start(
+        &self,
+        var: VarId,
+        (buffer, index): (BufferId, ExprId),
+    ) -> Result<u64, CodegenError> {
+        let element = first_element(self.kernel, var, index).ok_or(CodegenError::Unbound)?;
+        let size = self.kernel.buffers()[buffer].dtype.element_size().get();
+        element.checked_mul(size).ok_or(CodegenError::TooLarge)
+    }
+
     /// Sets the registers of `target`'s array from the element at `index`
     /// with `var` at 0, a constant once unrolled, to `values`, a word each.
     fn write_registers(
@@ -101,9 +137,7 @@ impl Selector<'_> {
         (target, index): (BufferId, ExprId),
         values: &[Reg<B32>],
     ) -> Result<(), CodegenError> {
-        let element = first_element(self.kernel, var, index).ok_or(CodegenError::Unbound)?;
-        let size = self.kernel.buffers()[target].dtype.element_size().get();
-        let start = element.checked_mul(size).ok_or(CodegenError::TooLarge)?;
+        let start = self.register_start(var, (target, index))?;
         let storage = self.storage.get(&target).ok_or(CodegenError::Unbound)?.clone();
         for (word, &value) in (0_u64..).zip(values) {
             let offset =
