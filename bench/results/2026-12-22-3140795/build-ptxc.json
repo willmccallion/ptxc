@@ -1,0 +1,792 @@
+{
+  "schema": 1,
+  "suite": "build",
+  "framework": {
+    "name": "ptxc",
+    "version": "0.1.0",
+    "commit": "3140795dc046",
+    "dirty": false
+  },
+  "environment": {
+    "gpu": "NVIDIA GeForce RTX 4060 Ti",
+    "driver": "620.73.04"
+  },
+  "cases": [
+    {
+      "id": "models/mlp/f32/b1",
+      "params": {
+        "model": "mlp",
+        "dtype": "f32",
+        "batch": 1
+      },
+      "compile_seconds": [
+        0.005165507,
+        0.003131493,
+        0.00229437
+      ],
+      "load_seconds": [
+        0.020826674,
+        0.018445407,
+        0.018412451
+      ]
+    },
+    {
+      "id": "models/mlp/f32/b64",
+      "params": {
+        "model": "mlp",
+        "dtype": "f32",
+        "batch": 64
+      },
+      "compile_seconds": [
+        0.011115196,
+        0.011390856,
+        0.01159643
+      ],
+      "load_seconds": [
+        0.119923106,
+        0.120087878,
+        0.121341297
+      ]
+    },
+    {
+      "id": "models/mlp/f32/b1024",
+      "params": {
+        "model": "mlp",
+        "dtype": "f32",
+        "batch": 1024
+      },
+      "compile_seconds": [
+        0.012021238,
+        0.011752345,
+        0.012182952
+      ],
+      "load_seconds": [
+        0.118098276,
+        0.120016568,
+        0.119392501
+      ]
+    },
+    {
+      "id": "models/mlp/f16/b1",
+      "params": {
+        "model": "mlp",
+        "dtype": "f16",
+        "batch": 1
+      },
+      "compile_seconds": [
+        0.001640016,
+        0.001592834,
+        0.001599701
+      ],
+      "load_seconds": [
+        0.019983326,
+        0.019931068,
+        0.019067963
+      ]
+    },
+    {
+      "id": "models/mlp/f16/b64",
+      "params": {
+        "model": "mlp",
+        "dtype": "f16",
+        "batch": 64
+      },
+      "compile_seconds": [
+        0.005977031,
+        0.006053757,
+        0.00603007
+      ],
+      "load_seconds": [
+        0.074659329,
+        0.075893479,
+        0.073968884
+      ]
+    },
+    {
+      "id": "models/mlp/f16/b1024",
+      "params": {
+        "model": "mlp",
+        "dtype": "f16",
+        "batch": 1024
+      },
+      "compile_seconds": [
+        0.006660814,
+        0.008108104,
+        0.008020704
+      ],
+      "load_seconds": [
+        0.100368251,
+        0.105884018,
+        0.106967426
+      ]
+    },
+    {
+      "id": "models/resnet50/f32/b1",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f32",
+        "batch": 1
+      },
+      "compile_seconds": [
+        0.644335439,
+        0.488605075,
+        0.469382342
+      ],
+      "load_seconds": [
+        2.196445545,
+        2.099820598,
+        2.107272093
+      ]
+    },
+    {
+      "id": "models/resnet50/f32/b8",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f32",
+        "batch": 8
+      },
+      "compile_seconds": [
+        0.472577053,
+        0.475976558,
+        0.476349305
+      ],
+      "load_seconds": [
+        2.255730447,
+        2.247477146,
+        2.250020122
+      ]
+    },
+    {
+      "id": "models/resnet50/f32/b32",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f32",
+        "batch": 32
+      },
+      "compile_seconds": [
+        0.473334715,
+        0.473064955,
+        0.472233908
+      ],
+      "load_seconds": [
+        2.15089429,
+        2.16211643,
+        2.214717419
+      ]
+    },
+    {
+      "id": "models/resnet50/f32/b64",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f32",
+        "batch": 64
+      },
+      "compile_seconds": [
+        0.555303225,
+        0.480280144,
+        0.476832527
+      ],
+      "load_seconds": [
+        2.252957501,
+        2.156344936,
+        2.163369517
+      ]
+    },
+    {
+      "id": "models/resnet50/f16/b1",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f16",
+        "batch": 1
+      },
+      "compile_seconds": [
+        0.301103971,
+        0.302009123,
+        0.301254626
+      ],
+      "load_seconds": [
+        1.376313256,
+        1.376260429,
+        1.377004771
+      ]
+    },
+    {
+      "id": "models/resnet50/f16/b8",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f16",
+        "batch": 8
+      },
+      "compile_seconds": [
+        0.309199652,
+        0.310464088,
+        0.311028777
+      ],
+      "load_seconds": [
+        1.551468581,
+        1.545211377,
+        1.553761213
+      ]
+    },
+    {
+      "id": "models/resnet50/f16/b32",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f16",
+        "batch": 32
+      },
+      "compile_seconds": [
+        0.311869055,
+        0.309530487,
+        0.309466942
+      ],
+      "load_seconds": [
+        1.613819854,
+        1.6224819990000001,
+        1.873591358
+      ]
+    },
+    {
+      "id": "models/resnet50/f16/b64",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f16",
+        "batch": 64
+      },
+      "compile_seconds": [
+        0.310722881,
+        0.309729437,
+        0.310683163
+      ],
+      "load_seconds": [
+        1.639784589,
+        1.642873565,
+        1.646226961
+      ]
+    },
+    {
+      "id": "models/resnet50/int8/b1",
+      "params": {
+        "model": "resnet50",
+        "dtype": "int8",
+        "batch": 1
+      },
+      "compile_seconds": [
+        0.65241658,
+        0.655197494,
+        0.655086414
+      ],
+      "load_seconds": [
+        2.523714206,
+        2.521821931,
+        2.52809595
+      ]
+    },
+    {
+      "id": "models/resnet50/int8/b8",
+      "params": {
+        "model": "resnet50",
+        "dtype": "int8",
+        "batch": 8
+      },
+      "compile_seconds": [
+        0.656275044,
+        0.664218264,
+        0.707101925
+      ],
+      "load_seconds": [
+        2.711505428,
+        2.7113482749999998,
+        2.895612114
+      ]
+    },
+    {
+      "id": "models/resnet50/int8/b32",
+      "params": {
+        "model": "resnet50",
+        "dtype": "int8",
+        "batch": 32
+      },
+      "compile_seconds": [
+        0.66036696,
+        0.659395032,
+        0.659023836
+      ],
+      "load_seconds": [
+        2.629582099,
+        2.66196672,
+        2.6287025489999998
+      ]
+    },
+    {
+      "id": "models/resnet50/int8/b64",
+      "params": {
+        "model": "resnet50",
+        "dtype": "int8",
+        "batch": 64
+      },
+      "compile_seconds": [
+        0.660445266,
+        0.65901894,
+        0.660104543
+      ],
+      "load_seconds": [
+        2.660990581,
+        2.6599549810000003,
+        2.662341936
+      ]
+    },
+    {
+      "id": "models/resnet50/fp8/b1",
+      "params": {
+        "model": "resnet50",
+        "dtype": "fp8",
+        "batch": 1
+      },
+      "compile_seconds": [
+        0.341512096,
+        0.342548167,
+        0.341497806
+      ],
+      "load_seconds": [
+        2.294412591,
+        2.042178593,
+        2.042087663
+      ]
+    },
+    {
+      "id": "models/resnet50/fp8/b8",
+      "params": {
+        "model": "resnet50",
+        "dtype": "fp8",
+        "batch": 8
+      },
+      "compile_seconds": [
+        0.349457495,
+        0.350906054,
+        0.350919055
+      ],
+      "load_seconds": [
+        2.212967718,
+        2.234603459,
+        2.236114444
+      ]
+    },
+    {
+      "id": "models/resnet50/fp8/b32",
+      "params": {
+        "model": "resnet50",
+        "dtype": "fp8",
+        "batch": 32
+      },
+      "compile_seconds": [
+        0.346589156,
+        0.347373644,
+        0.349762765
+      ],
+      "load_seconds": [
+        2.257371993,
+        2.12758791,
+        2.121077327
+      ]
+    },
+    {
+      "id": "models/resnet50/fp8/b64",
+      "params": {
+        "model": "resnet50",
+        "dtype": "fp8",
+        "batch": 64
+      },
+      "compile_seconds": [
+        0.355900509,
+        0.351788192,
+        0.353040281
+      ],
+      "load_seconds": [
+        2.169757191,
+        2.168731734,
+        2.166676396
+      ]
+    },
+    {
+      "id": "models/bert-base/f32/b1/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "f32",
+        "batch": 1,
+        "sequence": 128
+      },
+      "compile_seconds": [
+        1.271729229,
+        1.274495454,
+        1.417540539
+      ],
+      "load_seconds": [
+        3.653707414,
+        3.700130848,
+        3.661523835
+      ]
+    },
+    {
+      "id": "models/bert-base/f32/b8/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "f32",
+        "batch": 8,
+        "sequence": 128
+      },
+      "compile_seconds": [
+        1.27714906,
+        1.281631612,
+        1.284534592
+      ],
+      "load_seconds": [
+        3.6098941,
+        3.608009248,
+        3.611008939
+      ]
+    },
+    {
+      "id": "models/bert-base/f32/b32/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "f32",
+        "batch": 32,
+        "sequence": 128
+      },
+      "compile_seconds": [
+        1.282033115,
+        1.289834399,
+        1.282175515
+      ],
+      "load_seconds": [
+        3.8468568789999997,
+        3.590076565,
+        3.593516746
+      ]
+    },
+    {
+      "id": "models/bert-base/f16/b1/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "f16",
+        "batch": 1,
+        "sequence": 128
+      },
+      "compile_seconds": [
+        0.617671554,
+        0.619160969,
+        0.720107
+      ],
+      "load_seconds": [
+        5.445770088,
+        5.443931925,
+        5.570906058
+      ]
+    },
+    {
+      "id": "models/bert-base/f16/b8/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "f16",
+        "batch": 8,
+        "sequence": 128
+      },
+      "compile_seconds": [
+        0.621654636,
+        0.566849787,
+        0.632716786
+      ],
+      "load_seconds": [
+        4.909734944,
+        4.92974602,
+        4.91256948
+      ]
+    },
+    {
+      "id": "models/bert-base/f16/b32/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "f16",
+        "batch": 32,
+        "sequence": 128
+      },
+      "compile_seconds": [
+        0.619073469,
+        0.620027394,
+        0.619620685
+      ],
+      "load_seconds": [
+        5.157088559,
+        4.928037014,
+        4.927211356
+      ]
+    },
+    {
+      "id": "models/bert-base/int8/b1/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "int8",
+        "batch": 1,
+        "sequence": 128
+      },
+      "compile_seconds": [
+        3.164318664,
+        3.257222786,
+        3.18126114
+      ],
+      "load_seconds": [
+        5.554357761,
+        5.36433296,
+        5.3244462519999995
+      ]
+    },
+    {
+      "id": "models/bert-base/int8/b8/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "int8",
+        "batch": 8,
+        "sequence": 128
+      },
+      "compile_seconds": [
+        3.287927115,
+        3.286207455,
+        3.229183774
+      ],
+      "load_seconds": [
+        5.463555517,
+        5.202545244,
+        5.219087608
+      ]
+    },
+    {
+      "id": "models/bert-base/int8/b32/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "int8",
+        "batch": 32,
+        "sequence": 128
+      },
+      "compile_seconds": [
+        3.295398401,
+        3.292495161,
+        3.201346916
+      ],
+      "load_seconds": [
+        5.47102825,
+        5.211592847,
+        5.227605024
+      ]
+    },
+    {
+      "id": "models/bert-base/fp8/b1/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "fp8",
+        "batch": 1,
+        "sequence": 128
+      },
+      "compile_seconds": [
+        1.772168455,
+        1.779838102,
+        1.784632979
+      ],
+      "load_seconds": [
+        5.157045836,
+        4.884988858,
+        4.880050596
+      ]
+    },
+    {
+      "id": "models/bert-base/fp8/b8/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "fp8",
+        "batch": 8,
+        "sequence": 128
+      },
+      "compile_seconds": [
+        1.808757833,
+        1.869014043,
+        1.8145126089999999
+      ],
+      "load_seconds": [
+        4.894551626,
+        4.717805205,
+        4.714768075
+      ]
+    },
+    {
+      "id": "models/bert-base/fp8/b32/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "fp8",
+        "batch": 32,
+        "sequence": 128
+      },
+      "compile_seconds": [
+        1.795453604,
+        1.806153401,
+        1.825954209
+      ],
+      "load_seconds": [
+        4.719103516,
+        4.993684748,
+        4.7249661530000004
+      ]
+    },
+    {
+      "id": "models/gpt2/f32/b1/s128",
+      "params": {
+        "model": "gpt2",
+        "dtype": "f32",
+        "batch": 1,
+        "sequence": 128
+      },
+      "compile_seconds": [
+        1.495663449,
+        1.491164642,
+        1.4962932420000001
+      ],
+      "load_seconds": [
+        3.140107677,
+        3.134606179,
+        3.301262297
+      ]
+    },
+    {
+      "id": "models/gpt2/f32/b1/s512",
+      "params": {
+        "model": "gpt2",
+        "dtype": "f32",
+        "batch": 1,
+        "sequence": 512
+      },
+      "compile_seconds": [
+        1.586909044,
+        1.5188885939999999,
+        1.529846035
+      ],
+      "load_seconds": [
+        3.213986283,
+        3.219807622,
+        3.206166039
+      ]
+    },
+    {
+      "id": "models/gpt2/f32/b8/s128",
+      "params": {
+        "model": "gpt2",
+        "dtype": "f32",
+        "batch": 8,
+        "sequence": 128
+      },
+      "compile_seconds": [
+        1.516574192,
+        1.51080437,
+        1.654571901
+      ],
+      "load_seconds": [
+        3.122219703,
+        3.219328328,
+        3.126043181
+      ]
+    },
+    {
+      "id": "models/gpt2/f32/b8/s512",
+      "params": {
+        "model": "gpt2",
+        "dtype": "f32",
+        "batch": 8,
+        "sequence": 512
+      },
+      "compile_seconds": [
+        1.513700557,
+        1.5148398379999999,
+        1.60998711
+      ],
+      "load_seconds": [
+        3.341084225,
+        3.354424171,
+        3.3300836240000002
+      ]
+    },
+    {
+      "id": "models/gpt2/f16/b1/s128",
+      "params": {
+        "model": "gpt2",
+        "dtype": "f16",
+        "batch": 1,
+        "sequence": 128
+      },
+      "compile_seconds": [
+        0.697213547,
+        0.690589976,
+        0.693397647
+      ],
+      "load_seconds": [
+        4.210295433,
+        4.21771833,
+        4.217466526
+      ]
+    },
+    {
+      "id": "models/gpt2/f16/b1/s512",
+      "params": {
+        "model": "gpt2",
+        "dtype": "f16",
+        "batch": 1,
+        "sequence": 512
+      },
+      "compile_seconds": [
+        0.730258346,
+        0.870946251,
+        0.733387396
+      ],
+      "load_seconds": [
+        3.801238315,
+        3.803983144,
+        3.749671873
+      ]
+    },
+    {
+      "id": "models/gpt2/f16/b8/s128",
+      "params": {
+        "model": "gpt2",
+        "dtype": "f16",
+        "batch": 8,
+        "sequence": 128
+      },
+      "compile_seconds": [
+        0.718151305,
+        0.721404945,
+        0.715371655
+      ],
+      "load_seconds": [
+        3.761026721,
+        3.760170912,
+        3.758116622
+      ]
+    },
+    {
+      "id": "models/gpt2/f16/b8/s512",
+      "params": {
+        "model": "gpt2",
+        "dtype": "f16",
+        "batch": 8,
+        "sequence": 512
+      },
+      "compile_seconds": [
+        1.076516273,
+        1.008566959,
+        1.007712586
+      ],
+      "load_seconds": [
+        3.944383989,
+        3.753469745,
+        3.75905231
+      ]
+    }
+  ]
+}

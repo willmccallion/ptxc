@@ -1,0 +1,456 @@
+{
+  "schema": 1,
+  "suite": "build",
+  "framework": {
+    "name": "tensorrt",
+    "version": "11.5.0.63",
+    "commit": "4eb6291834ed",
+    "dirty": false
+  },
+  "environment": {
+    "gpu": "NVIDIA GeForce RTX 4060 Ti",
+    "driver": "620.73.04"
+  },
+  "cases": [
+    {
+      "id": "models/mlp/f32/b1",
+      "params": {
+        "model": "mlp",
+        "dtype": "f32",
+        "batch": 1
+      },
+      "level_3_seconds": 0.7325186129892245,
+      "level_5_seconds": 1.4699293450103141
+    },
+    {
+      "id": "models/mlp/f32/b64",
+      "params": {
+        "model": "mlp",
+        "dtype": "f32",
+        "batch": 64
+      },
+      "level_3_seconds": 0.39928706001956016,
+      "level_5_seconds": 1.4108682700025383
+    },
+    {
+      "id": "models/mlp/f32/b1024",
+      "params": {
+        "model": "mlp",
+        "dtype": "f32",
+        "batch": 1024
+      },
+      "level_3_seconds": 0.4595631099946331,
+      "level_5_seconds": 2.223044115002267
+    },
+    {
+      "id": "models/mlp/f16/b1",
+      "params": {
+        "model": "mlp",
+        "dtype": "f16",
+        "batch": 1
+      },
+      "level_3_seconds": 0.44837759202346206,
+      "level_5_seconds": 3.115280789992539
+    },
+    {
+      "id": "models/mlp/f16/b64",
+      "params": {
+        "model": "mlp",
+        "dtype": "f16",
+        "batch": 64
+      },
+      "level_3_seconds": 0.47257701799389906,
+      "level_5_seconds": 3.152908062998904
+    },
+    {
+      "id": "models/mlp/f16/b1024",
+      "params": {
+        "model": "mlp",
+        "dtype": "f16",
+        "batch": 1024
+      },
+      "level_3_seconds": 0.5016496629978064,
+      "level_5_seconds": 3.7076381090155337
+    },
+    {
+      "id": "models/resnet50/f32/b1",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f32",
+        "batch": 1
+      },
+      "level_3_seconds": 11.184062087006168,
+      "level_5_seconds": 27.844592264998937
+    },
+    {
+      "id": "models/resnet50/f32/b8",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f32",
+        "batch": 8
+      },
+      "level_3_seconds": 12.042491667001741,
+      "level_5_seconds": 33.23809244998847
+    },
+    {
+      "id": "models/resnet50/f32/b32",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f32",
+        "batch": 32
+      },
+      "level_3_seconds": 19.250980762008112,
+      "level_5_seconds": 58.32204364502104
+    },
+    {
+      "id": "models/resnet50/f32/b64",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f32",
+        "batch": 64
+      },
+      "level_3_seconds": 31.01527053999598,
+      "level_5_seconds": 92.26375534100225
+    },
+    {
+      "id": "models/resnet50/f16/b1",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f16",
+        "batch": 1
+      },
+      "level_3_seconds": 12.23219363600947,
+      "level_5_seconds": 34.99496184301097
+    },
+    {
+      "id": "models/resnet50/f16/b8",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f16",
+        "batch": 8
+      },
+      "level_3_seconds": 12.241690187016502,
+      "level_5_seconds": 38.53989316499792
+    },
+    {
+      "id": "models/resnet50/f16/b32",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f16",
+        "batch": 32
+      },
+      "level_3_seconds": 14.649369239981752,
+      "level_5_seconds": 54.076079403981566
+    },
+    {
+      "id": "models/resnet50/f16/b64",
+      "params": {
+        "model": "resnet50",
+        "dtype": "f16",
+        "batch": 64
+      },
+      "level_3_seconds": 19.21235698799137,
+      "level_5_seconds": 78.85961628501536
+    },
+    {
+      "id": "models/resnet50/int8/b1",
+      "params": {
+        "model": "resnet50",
+        "dtype": "int8",
+        "batch": 1
+      },
+      "level_3_seconds": 14.341946727014147,
+      "level_5_seconds": 38.07940516699455
+    },
+    {
+      "id": "models/resnet50/int8/b8",
+      "params": {
+        "model": "resnet50",
+        "dtype": "int8",
+        "batch": 8
+      },
+      "level_3_seconds": 60.386279953003395,
+      "level_5_seconds": 85.86859280601493
+    },
+    {
+      "id": "models/resnet50/int8/b32",
+      "params": {
+        "model": "resnet50",
+        "dtype": "int8",
+        "batch": 32
+      },
+      "level_3_seconds": 63.49291382401134,
+      "level_5_seconds": 99.51893345601275
+    },
+    {
+      "id": "models/resnet50/int8/b64",
+      "params": {
+        "model": "resnet50",
+        "dtype": "int8",
+        "batch": 64
+      },
+      "level_3_seconds": 67.20716563801398,
+      "level_5_seconds": 111.21887151201372
+    },
+    {
+      "id": "models/resnet50/fp8/b1",
+      "params": {
+        "model": "resnet50",
+        "dtype": "fp8",
+        "batch": 1
+      },
+      "level_3_seconds": 2.9896217950154096,
+      "level_5_seconds": 16.236082596995402
+    },
+    {
+      "id": "models/resnet50/fp8/b8",
+      "params": {
+        "model": "resnet50",
+        "dtype": "fp8",
+        "batch": 8
+      },
+      "level_3_seconds": 3.2284358379838523,
+      "level_5_seconds": 17.47464867599774
+    },
+    {
+      "id": "models/resnet50/fp8/b32",
+      "params": {
+        "model": "resnet50",
+        "dtype": "fp8",
+        "batch": 32
+      },
+      "level_3_seconds": 4.859648173005553,
+      "level_5_seconds": 26.48990893899463
+    },
+    {
+      "id": "models/resnet50/fp8/b64",
+      "params": {
+        "model": "resnet50",
+        "dtype": "fp8",
+        "batch": 64
+      },
+      "level_3_seconds": 7.186533902015071,
+      "level_5_seconds": 40.00081712502288
+    },
+    {
+      "id": "models/bert-base/f32/b1/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "f32",
+        "batch": 1,
+        "sequence": 128
+      },
+      "level_3_seconds": 2.0625663139799144,
+      "level_5_seconds": 13.389577886002371
+    },
+    {
+      "id": "models/bert-base/f32/b8/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "f32",
+        "batch": 8,
+        "sequence": 128
+      },
+      "level_3_seconds": 2.9095529839978553,
+      "level_5_seconds": 22.889264536992414
+    },
+    {
+      "id": "models/bert-base/f32/b32/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "f32",
+        "batch": 32,
+        "sequence": 128
+      },
+      "level_3_seconds": 5.363117330009118,
+      "level_5_seconds": 44.51768947701203
+    },
+    {
+      "id": "models/bert-base/f16/b1/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "f16",
+        "batch": 1,
+        "sequence": 128
+      },
+      "level_3_seconds": 11.237106481014052,
+      "level_5_seconds": 32.737372552015586
+    },
+    {
+      "id": "models/bert-base/f16/b8/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "f16",
+        "batch": 8,
+        "sequence": 128
+      },
+      "level_3_seconds": 11.280309307010612,
+      "level_5_seconds": 35.83775220598909
+    },
+    {
+      "id": "models/bert-base/f16/b32/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "f16",
+        "batch": 32,
+        "sequence": 128
+      },
+      "level_3_seconds": 17.139383842004463,
+      "level_5_seconds": 51.921959727973444
+    },
+    {
+      "id": "models/bert-base/int8/b1/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "int8",
+        "batch": 1,
+        "sequence": 128
+      },
+      "level_3_seconds": 2.215647946984973,
+      "level_5_seconds": 16.944073532009497
+    },
+    {
+      "id": "models/bert-base/int8/b8/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "int8",
+        "batch": 8,
+        "sequence": 128
+      },
+      "level_3_seconds": 2.278097329020966,
+      "level_5_seconds": 18.561598313011928
+    },
+    {
+      "id": "models/bert-base/int8/b32/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "int8",
+        "batch": 32,
+        "sequence": 128
+      },
+      "level_3_seconds": 2.4578617619990837,
+      "level_5_seconds": 22.600987162004458
+    },
+    {
+      "id": "models/bert-base/fp8/b1/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "fp8",
+        "batch": 1,
+        "sequence": 128
+      },
+      "level_3_seconds": 2.5792905730195343,
+      "level_5_seconds": 12.104673410998657
+    },
+    {
+      "id": "models/bert-base/fp8/b8/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "fp8",
+        "batch": 8,
+        "sequence": 128
+      },
+      "level_3_seconds": 2.970042861008551,
+      "level_5_seconds": 14.062119484995492
+    },
+    {
+      "id": "models/bert-base/fp8/b32/s128",
+      "params": {
+        "model": "bert-base",
+        "dtype": "fp8",
+        "batch": 32,
+        "sequence": 128
+      },
+      "level_3_seconds": 3.1039807140186895,
+      "level_5_seconds": 19.215254203998484
+    },
+    {
+      "id": "models/gpt2/f32/b1/s128",
+      "params": {
+        "model": "gpt2",
+        "dtype": "f32",
+        "batch": 1,
+        "sequence": 128
+      },
+      "level_3_seconds": 3.1532262969994918,
+      "level_5_seconds": 22.259666072000982
+    },
+    {
+      "id": "models/gpt2/f32/b1/s512",
+      "params": {
+        "model": "gpt2",
+        "dtype": "f32",
+        "batch": 1,
+        "sequence": 512
+      },
+      "level_3_seconds": 5.1244583780062385,
+      "level_5_seconds": 39.07627625900204
+    },
+    {
+      "id": "models/gpt2/f32/b8/s128",
+      "params": {
+        "model": "gpt2",
+        "dtype": "f32",
+        "batch": 8,
+        "sequence": 128
+      },
+      "level_3_seconds": 7.618139173981035,
+      "level_5_seconds": 59.608951734000584
+    },
+    {
+      "id": "models/gpt2/f32/b8/s512",
+      "params": {
+        "model": "gpt2",
+        "dtype": "f32",
+        "batch": 8,
+        "sequence": 512
+      },
+      "level_3_seconds": 20.522718138003256,
+      "level_5_seconds": 110.57320188201265
+    },
+    {
+      "id": "models/gpt2/f16/b1/s128",
+      "params": {
+        "model": "gpt2",
+        "dtype": "f16",
+        "batch": 1,
+        "sequence": 128
+      },
+      "level_3_seconds": 3.3780986790079623,
+      "level_5_seconds": 22.367368020000868
+    },
+    {
+      "id": "models/gpt2/f16/b1/s512",
+      "params": {
+        "model": "gpt2",
+        "dtype": "f16",
+        "batch": 1,
+        "sequence": 512
+      },
+      "level_3_seconds": 3.866757299983874,
+      "level_5_seconds": 26.234098152985098
+    },
+    {
+      "id": "models/gpt2/f16/b8/s128",
+      "params": {
+        "model": "gpt2",
+        "dtype": "f16",
+        "batch": 8,
+        "sequence": 128
+      },
+      "level_3_seconds": 5.282975373993395,
+      "level_5_seconds": 34.43748263301677
+    },
+    {
+      "id": "models/gpt2/f16/b8/s512",
+      "params": {
+        "model": "gpt2",
+        "dtype": "f16",
+        "batch": 8,
+        "sequence": 512
+      },
+      "level_3_seconds": 17.771910493000178,
+      "level_5_seconds": 89.58931960602058
+    }
+  ]
+}
