@@ -18,6 +18,7 @@ mod reduce;
 mod resize;
 mod shape;
 mod split_k;
+mod staged_output;
 mod window;
 
 /// Property-test cases: `PROPTEST_CASES` if set, else `default`.

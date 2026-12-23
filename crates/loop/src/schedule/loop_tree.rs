@@ -2,6 +2,7 @@
 
 use super::error::ScheduleError;
 use super::primitive::{RowPadding, StageCount, ThreadAxis};
+use super::staged_output::OutputWrite;
 use crate::compute::{ComputeDef, IterKind, IterVarId, Scalar, TensorParamId, VarName};
 use crate::expr::{Expr, ExprArena, ExprId, Interval, Simplifier, VarId, VarRanges};
 use crate::stmt::{Swizzle, WARP_LANES};
@@ -163,6 +164,7 @@ pub struct LoopTree {
     pub(super) local_caches: Vec<LocalCache>,
     pub(super) reindexed: Vec<Reindexed>,
     pub(super) tensorized: Option<Tensorized>,
+    pub(super) output_write: OutputWrite,
 }
 
 impl LoopTree {
@@ -193,6 +195,7 @@ impl LoopTree {
             local_caches: Vec::new(),
             reindexed: Vec::new(),
             tensorized: None,
+            output_write: OutputWrite::Fragments,
         };
         let mut reductions = Vec::new();
         let mut region = region.iter();

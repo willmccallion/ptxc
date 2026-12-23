@@ -3835,3 +3835,57 @@ the old one.
   - BERT-base int8 b1: 1.604 → 1.473 ms (−8.2%);
   - BERT-base FP8 b8: 5.817 → 5.348 ms (−8.1%);
   - ResNet-50 int8 and FP8 b8: unchanged.
+
+## D151. A tensorized product's output drains through shared memory in runs
+
+- **Context:** each lane of a tensorized product stored its fragments'
+  elements where they belong, through the output's expression: two
+  adjacent columns of 8 rows a warp's store. Stores of single bytes and
+  half-words in that pattern ran far below the memory's rate. Timing one
+  ResNet-50 int8 convolution, 25088 by 256 by 64, its PTX edited by hand:
+  113.7 µs as compiled; 112.3 with every element a constant but stored
+  where it belongs; 46.1 with the same bytes stored adjacent across a
+  warp's lanes; 15.4 storing one element a thread. With a residual, its
+  reads in the same pattern cost about as much again. `ld.global.nc`
+  (−2.5%) and the shared-memory carveout (no change) were not the cause.
+- **Options:** pack each lane's adjacent pair into one store; exchange
+  fragments between a quad's lanes by shuffles to store 8 bytes; or stage
+  the accumulators in shared memory and let the block's threads take runs
+  of adjacent elements, as CUTLASS's epilogue and TVM's `cache_write` to
+  `"shared"` do.
+- **Choice:** the last, as a schedule primitive, `stage_output`:
+  - Validation finds the tile's columns: the loops of the output's
+    innermost stored axis inside the block, a mixed radix from stride 1,
+    and refuses an output whose expression gathers, whose columns are not
+    adjacent, or whose 16-byte runs divide neither the tile's nor the
+    axis's columns.
+  - The accumulators go to a shared tile of `i32` or `f32` a chunk at a
+    time: all the block's rows of one row of `mma` tiles, or one warp's
+    where those do not fit, rows padded by 4 words. The tile lives in the
+    largest staged input's bytes, behind `cp.async.wait_group 0` and a
+    barrier, where it fits there, as CUTLASS's epilogue reuses its
+    mainloop's shared memory, so staging costs no occupancy; else in bytes
+    of its own. The verifier checks every such reuse.
+  - After a barrier, thread `t` takes run `r = round · T + t`. Its
+    accumulators, and its elements of every input the output reads one
+    apart along the run (a residual, a per-column bias or scale), are
+    copied to registers by vector loads; each element is computed through
+    the output's expression with the tile's loop variables substituted at
+    once; and the run is stored by one vector access per 16 bytes. A run
+    is guarded once, at its first element, as validation found runs never
+    straddle the output's edge. A load inside a select's branch, which may
+    reach outside its tensor, is read per element as before.
+  - Code generation copies a vectorized run out of a register-held array
+    as it already copied one into it.
+  - The tensor-core rule stages every product whose schedule validates
+    staged, so tuning sees it too.
+- **Reason:** a run's loads and stores are whole 16-byte vectors across
+  adjacent lanes, which the memory system moves at its rate. On the RTX
+  4060 Ti at 2295 MHz, the sum of kernel medians, main then this:
+  - ResNet-50 int8: b1 1.068 → 0.859 ms (−20%), b8 3.932 → 3.039 (−23%),
+    b32 13.074 → 10.081 (−23%);
+  - ResNet-50 f16: b1 1.303 → 1.089 (−16%), b8 4.091 → 3.155 (−23%);
+  - ResNet-50 FP8 b8: 3.992 → 2.982 (−25%);
+  - BERT-base b8: int8 5.214 → 4.052 (−22%), FP8 5.360 → 4.853 (−9%),
+    f16 6.623 → 6.258 (−6%);
+  - GPT-2 f16: b1 s128 1.910 → 1.795 (−6%), b8 s512 33.346 → 33.233.

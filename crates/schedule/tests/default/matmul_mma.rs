@@ -55,7 +55,11 @@ fn a_ragged_product_with_a_grid_of_32_large_tiles_takes_them_and_a_smaller_one_d
     assert_eq!(launch_dims(large_launch), ([64, 1, 1], [32, 2, 2]));
     assert_eq!(launch_dims(batched_launch), ([128, 1, 1], [32, 2, 2]));
     // The large tile has two stages of its 128 by 32 and 32 by 128 slices,
-    // the small one four of its 64 by 32 and 32 by 64 ones.
+    // the small one four of its 64 by 32 and 32 by 64 ones. Each stages its
+    // f32 output in the bytes of its `a` tile once the sum is done: the
+    // large one a warp's 16 rows of 128 at a time, as both warps' 32 would
+    // fill neither the tile nor the rest of a block's 48 KiB, and the small
+    // one 32 rows of 64, each row followed by 4 words.
     assert_eq!(kernels[0].smem().get(), 2 * 2 * 128 * 32 * 2);
     // Both swizzle their tiles' 16-byte units by their row's place among
     // 8: the large tile's `a` rows of 32 halves and `b` rows of 128, and
@@ -67,6 +71,9 @@ fn a_ragged_product_with_a_grid_of_32_large_tiles_takes_them_and_a_smaller_one_d
     assert!(small_text.contains("%b_tile: f16[8192] shared swizzle<3,4,3>"), "{small_text}");
     assert_eq!(launch_dims(small_launch), ([96, 1, 1], [32, 2, 2]));
     assert_eq!(kernels[1].smem().get(), 4 * 2 * 64 * 32 * 2);
+    for text in [&large_text, &small_text] {
+        assert!(text.contains("%staged: f32["), "{text}");
+    }
 }
 
 #[test]
@@ -233,4 +240,23 @@ proptest! {
 
         prop_assert_eq!(tiled, serial);
     }
+}
+
+#[test]
+fn an_output_stored_with_its_rows_innermost_is_written_from_its_fragments() {
+    // Channels-last over `[batch, i, j]` stores `i` innermost, so the
+    // tile's columns are no run of adjacent elements.
+    let compute = product(DType::F16, [2, 64, 64, 32], PLAIN);
+    let inputs: Vec<ptxc_core::Layout> =
+        compute.inputs().iter().map(|input| input.layout).collect();
+    let rows_innermost =
+        (*compute).clone().with_layouts(&inputs, &[ptxc_core::Layout::ChannelsLast]);
+    let rows_innermost = Arc::new(rows_innermost.unwrap());
+    let stages = |compute: &Arc<ComputeDef>| {
+        let kernel = default_schedule(Arc::clone(compute), &target()).unwrap().lower();
+        print_kernel(&kernel).contains("%staged")
+    };
+
+    assert!(stages(&compute));
+    assert!(!stages(&rows_innermost));
 }

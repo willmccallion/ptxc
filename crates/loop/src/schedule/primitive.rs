@@ -206,4 +206,8 @@ pub enum Primitive {
         /// The iterations' tiles held at once.
         stages: StageCount,
     },
+    /// Writes a tensorized product's output through shared memory, as
+    /// CUTLASS's epilogue and TVM's `cache_write` to `"shared"` do: the
+    /// block's threads store runs of adjacent elements (D151).
+    StageOutput,
 }

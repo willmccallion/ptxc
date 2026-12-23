@@ -131,6 +131,8 @@ fn read_step(schedule: &Schedule<Open>, line: &str) -> Result<Primitive, TraceEr
         "swizzle" => names.swizzle(rest),
         "pad_rows" => names.pad_rows(rest),
         "pipeline" => names.pipeline(rest),
+        "stage_output" if rest.is_empty() => Ok(Primitive::StageOutput),
+        "stage_output" => Err(TraceErrorKind::Malformed(rest.to_owned())),
         other => Err(TraceErrorKind::UnknownStep(other.to_owned())),
     }
 }

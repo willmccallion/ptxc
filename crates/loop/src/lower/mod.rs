@@ -6,6 +6,7 @@ mod chain;
 mod combine;
 mod context;
 mod cross_thread;
+mod drain;
 mod elementwise;
 mod fill;
 mod guards;

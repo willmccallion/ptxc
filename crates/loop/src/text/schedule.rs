@@ -141,5 +141,6 @@ fn write_step(out: &mut String, (compute, loops): (&ComputeDef, &LoopTree), step
         Primitive::Pipeline { loop_, stages } => {
             write!(out, "pipeline {} {}", name(*loop_), stages.get())
         }
+        Primitive::StageOutput => out.write_str("stage_output"),
     };
 }

@@ -89,7 +89,23 @@ pub(crate) fn tiled_on_tensor_cores(
     for loop_ in [step_depth, row_tile, column_tile] {
         schedule.apply(Primitive::Unroll { loop_ })?;
     }
-    schedule.apply(Primitive::Tensorize { m, n, k, instruction })
+    schedule.apply(Primitive::Tensorize { m, n, k, instruction })?;
+    stage_output_where_it_fits(schedule, target)
+}
+
+/// The output written through shared memory in runs of adjacent elements
+/// (D151) where the tile and shared memory allow it, as CUTLASS's epilogue
+/// writes every tile it can.
+fn stage_output_where_it_fits(
+    schedule: &mut Schedule<Open>,
+    target: &Target,
+) -> Result<(), ScheduleError> {
+    let mut staged = schedule.clone();
+    staged.apply(Primitive::StageOutput)?;
+    if staged.clone().validate(target).is_ok() {
+        *schedule = staged;
+    }
+    Ok(())
 }
 
 /// The small tile where the output of `loops`, with `shape`'s `mma`, is

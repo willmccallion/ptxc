@@ -2,6 +2,7 @@
 
 use super::loop_tree::LoopId;
 use super::primitive::ThreadAxis;
+use super::staged_output::StagingError;
 use super::validate_softmax::SoftmaxSumError;
 use crate::compute::{RfactorError, TensorName, TensorParamId, VarName};
 use ptxc_core::{ByteSize, Dim};
@@ -215,6 +216,12 @@ pub enum ScheduleError {
     /// A second `tensorize`.
     #[error("the nest is already tensorized")]
     AlreadyTensorized,
+    /// A second `stage_output`.
+    #[error("the output is already staged")]
+    AlreadyStagedOutput,
+    /// A staged output the nest cannot drain.
+    #[error("the output cannot be staged: {0}")]
+    Staging(#[from] StagingError),
     /// Tensorized loops that are not the innermost serial loops, rows, then
     /// columns, then depth.
     #[error("the tensorized loops are not the innermost serial loops, in order")]

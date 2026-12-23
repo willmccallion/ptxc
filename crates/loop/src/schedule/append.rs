@@ -57,6 +57,7 @@ impl LoopTree {
                 tile.loops = tile.loops.map(renumber);
                 tile
             }),
+            output_write: self.output_write,
         }
     }
 }

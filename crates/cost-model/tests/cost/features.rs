@@ -89,19 +89,25 @@ fn a_product_on_tensor_cores_counts_its_mma_work_and_traffic() {
     assert_eq!(found.tensor_flops, 2.0 * 128.0 * 128.0 * 64.0);
     assert_eq!(found.flops, 0.0);
     let operands = f64::from(4 * 2 * 64 * 64 * 2);
-    assert_eq!(found.global_bytes, operands + f64::from(128 * 128 * 4));
+    let output = f64::from(128 * 128 * 4);
+    assert_eq!(found.global_bytes, operands + output);
     // The tiles stored by cp.async once, then each warp's 2 + 4 fragments
-    // loaded at each of the 4 steps of 16.
+    // loaded at each of the 4 steps of 16; and the output staged through
+    // shared memory, stored there once and read back once (D151).
     let fragments = f64::from(4 * 4 * 4 * (2 * 16 * 16 + 4 * 16 * 8) * 2);
-    assert_eq!(found.shared_bytes, operands + fragments);
-    assert_eq!(found.local_bytes, 0.0);
+    assert_eq!(found.shared_bytes, operands + fragments + output + output);
+    // Each output element passes through a run's accumulators and outputs,
+    // each written and read once.
+    assert_eq!(found.local_bytes, 4.0 * output);
     // The cp.async copies, read from global and written to shared, run
-    // 8 elements each; fragment loads and the output's stores don't.
+    // 8 elements each, and the staged output's reads and stores 4; the
+    // fragment loads and the staged output's stores to shared don't.
     let moved = found.global_bytes + found.shared_bytes;
-    assert_eq!(found.vectorized, 2.0 * operands / moved);
+    assert_eq!(found.vectorized, 2.0 * (operands + output) / moved);
     // A lane's share of 8 accumulators of 16 by 8 in f32 and 2 + 4
-    // operand fragments in f16: 32 + 8 + 8 registers over the base 24.
-    assert_eq!(found.registers_per_thread, 72.0);
+    // operand fragments in f16, and a run's 4 accumulators and 4 outputs:
+    // 32 + 8 + 8 + 8 registers over the base 24.
+    assert_eq!(found.registers_per_thread, 80.0);
 }
 
 #[test]

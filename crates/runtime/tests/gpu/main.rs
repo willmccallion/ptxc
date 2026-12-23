@@ -20,4 +20,5 @@ mod products;
 mod profile;
 mod programs;
 mod split_products;
+mod staged;
 mod tensor_products;

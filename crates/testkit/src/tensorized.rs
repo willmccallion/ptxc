@@ -98,6 +98,71 @@ pub fn product(
     Arc::new(compute.finish().unwrap())
 }
 
+/// What an 8-bit product adds to its sum before saturating it to `i8`
+/// (`epilogue_product`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Epilogue {
+    /// `r[i, j]`, `i8`, read at the output's own position; `c[j]`, `i32`, a
+    /// value per column, and `c[0]`, the same tensor's first; and `s[i]`,
+    /// `i32`, a value per row.
+    Biased,
+    /// `c[g[j]]`, the column's value gathered through `g`, `i64`.
+    Gathered,
+}
+
+/// `out[i, j] = saturate_i8(sum over k of a[i, k] * b[k, j] + epilogue)`
+/// over `extents`, `a` and `b` of `instruction`'s 8-bit multiplicand type,
+/// summed in `i32`.
+pub fn epilogue_product(
+    instruction: MmaInstruction,
+    [rows, columns, depth]: [u64; 3],
+    epilogue: Epilogue,
+) -> Arc<ComputeDef> {
+    let mut compute = ComputeBuilder::new(ComputeName::new("product"));
+    let multiplicands = instruction.multiplicands;
+    let lhs = compute.input(TensorName::new("a"), multiplicands, shape(&[rows, depth]));
+    let rhs = compute.input(TensorName::new("b"), multiplicands, shape(&[depth, columns]));
+    let (_, row) = compute.spatial(VarName::new("i"), Dim::new(rows));
+    let (_, column) = compute.spatial(VarName::new("j"), Dim::new(columns));
+    let (sum_axis, step) = compute.reduce_axis(VarName::new("k"), Dim::new(depth));
+    let wide = |value: TensorExpr| TensorExpr::Cast {
+        to: DType::I32,
+        overflow: Overflow::Saturate,
+        value: Box::new(value),
+    };
+    let body = TensorExpr::Binary(
+        BinaryOp::Mul,
+        Box::new(wide(TensorExpr::load(lhs, vec![row, step]))),
+        Box::new(wide(TensorExpr::load(rhs, vec![step, column]))),
+    );
+    let sum = TensorExpr::Reduce { op: ReduceOp::Sum, axes: vec![sum_axis], body: Box::new(body) };
+    let add = |first: TensorExpr, second: TensorExpr| {
+        TensorExpr::Binary(BinaryOp::Add, Box::new(first), Box::new(second))
+    };
+    let added = match epilogue {
+        Epilogue::Biased => {
+            let residual = compute.input(TensorName::new("r"), DType::I8, shape(&[rows, columns]));
+            let by_column = compute.input(TensorName::new("c"), DType::I32, shape(&[columns]));
+            let by_row = compute.input(TensorName::new("s"), DType::I32, shape(&[rows]));
+            let with_residual = add(sum, wide(TensorExpr::load(residual, vec![row, column])));
+            let with_column = add(with_residual, TensorExpr::load(by_column, vec![column]));
+            let first = compute.exprs().constant(0);
+            let with_first = add(with_column, TensorExpr::load(by_column, vec![first]));
+            add(with_first, TensorExpr::load(by_row, vec![row]))
+        }
+        Epilogue::Gathered => {
+            let by_column = compute.input(TensorName::new("c"), DType::I32, shape(&[columns]));
+            let gather = compute.input(TensorName::new("g"), DType::I64, shape(&[columns]));
+            let gathered = compute.loaded_index(VarName::new("gathered"), gather, vec![column]);
+            add(sum, TensorExpr::load(by_column, vec![gathered]))
+        }
+    };
+    let saturated =
+        TensorExpr::Cast { to: DType::I8, overflow: Overflow::Saturate, value: Box::new(added) };
+    compute.output(TensorName::new("out"), saturated);
+    Arc::new(compute.finish().unwrap())
+}
+
 /// Whether a tensorized nest's block loops are bound to the grid.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Blocks {
@@ -215,6 +280,7 @@ fn small_integers(dtype: DType, values: impl Iterator<Item = i64>) -> TensorData
             .collect::<Vec<_>>()
             .into(),
         DType::I8 => centred.map(|value| i8::try_from(value).unwrap()).collect::<Vec<_>>().into(),
+        DType::I32 => centred.map(|value| i32::try_from(value).unwrap()).collect::<Vec<_>>().into(),
         DType::U8 => {
             centred.map(|value| u8::try_from(value + 4).unwrap()).collect::<Vec<_>>().into()
         }

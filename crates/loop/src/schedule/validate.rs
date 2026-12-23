@@ -6,6 +6,7 @@
 use super::error::ScheduleError;
 use super::loop_tree::{LoopAnnotation, LoopId, LoopKind, LoopTree};
 use super::primitive::ThreadAxis;
+use super::staged_output::StagingError;
 use super::validate_caches::{check_caches, check_local_caches};
 use super::validate_softmax::check_softmax_sum;
 use super::validate_softmax_tile::TensorizedSoftmax;
@@ -56,12 +57,15 @@ impl Schedule<Open> {
         let threads = check_launch(&self.loops, target)?;
         check_vectors(&self.loops)?;
         check_cross_thread(&self.loops)?;
-        let tiles = check_caches(&self.compute, &self.loops, target)?;
+        let (tiles, output) = check_caches(&self.compute, &self.loops, target)?;
         let locals = check_local_caches(&self.compute, &self.loops)?;
         let staged = (&tiles[..], threads);
         let tensor = match check_softmax_sum(&self.compute, &self.loops, staged)? {
+            Some(_) if output.is_some() => return Err(StagingError::Softmax.into()),
             Some(softmax) => Some(TensorTile::Softmax(softmax)),
-            None => check_tensorized(&self.compute, &self.loops, staged)?.map(TensorTile::Product),
+            None => check_tensorized(&self.compute, &self.loops, staged)?.map(|product| {
+                TensorTile::Product(TensorizedProduct { staged: output, ..product })
+            }),
         };
         Ok(Schedule {
             compute: self.compute,

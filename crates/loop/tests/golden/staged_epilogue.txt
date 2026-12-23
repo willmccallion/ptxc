@@ -1,0 +1,92 @@
+kernel product(%a: i8[2560] read, %b: i8[2048] read, %r: i8[1280] read, %c: i32[32] read, %s: i32[40] read, %out: i8[1280] write)
+  grid(2, 1, 1) block(32, 2, 1) smem 5120
+  %i.0 = blockIdx.y
+  %i.1 = threadIdx.y
+  %j.0 = blockIdx.x
+  %lane = threadIdx.x
+  alloc %acc: i32[512] fragment<16x8> {
+    alloc %lhs: i8[1024] fragment<16x32> {
+      alloc %rhs: i8[512] fragment<32x8> {
+        for %i.2 in 2 unroll {
+          for %j.1 in 2 unroll {
+            %acc[%i.2 * 2 + %j.1] = fill(0:i32)
+          }
+        }
+        alloc %a_tile: i8[2048] shared {
+          alloc %b_tile: i8[512] shared {
+            for %k.0 in 2 {
+              barrier
+              for %a_fill in 2 {
+                %a_tile[(%i.1 * 32 + %a_fill * 64 + %lane) * 16] <- async %a[%i.1 * 1024 + %i.0 * 4096 + %k.0 * 32 + %a_fill * 2048 + floordiv(%lane * 16, 32) * 64 + floormod(%lane * 16, 32)] run 16 if %i.1 * 16 + %i.0 * 64 + %a_fill * 32 + floordiv(%lane * 16, 32) < 40
+              }
+              if %i.1 * 32 + %lane < 32 {
+                %b_tile[(%i.1 * 32 + %lane) * 16] <- async %b[%j.0 * 16 + %k.0 * 1024 + %lane * 32] run 16
+              }
+              async commit
+              async wait 0
+              barrier
+              for %i.2 in 2 unroll {
+                %lhs[%i.2] = tile %a_tile[%i.2 * 512 + %i.1 * 1024] stride 32
+              }
+              for %j.1 in 2 unroll {
+                %rhs[%j.1] = tile %b_tile[%j.1 * 8] stride 16
+              }
+              for %i.2 in 2 unroll {
+                for %j.1 in 2 unroll {
+                  %acc[%i.2 * 2 + %j.1] = mma.m16n8k32.i8.i32(%lhs[%i.2], %rhs[%j.1], %acc[%i.2 * 2 + %j.1])
+                }
+              }
+            }
+          }
+        }
+        alloc %staged: i32[640] shared {
+          for %i.2 in 2 unroll {
+            for %j.1 in 2 unroll {
+              each %acc[%i.2 * 2 + %j.1] as (%i.3, %j.2) {
+                %staged[%i.3 * 20 + %i.1 * 320 + %j.2 + %j.1 * 8] = element(%acc)
+              }
+            }
+            barrier
+            let %staged_run = %i.1 * 32 + %lane {
+              if %staged_run < 32 {
+                if %i.2 * 16 + %i.0 * 64 + floormod(floordiv(%staged_run, 16), 2) * 32 + floormod(%staged_run, 16) < 40 {
+                  alloc %staged_out: i8[16] local {
+                    alloc %staged_in: i32[16] local {
+                      alloc %staged_in: i8[16] local {
+                        alloc %staged_acc: i32[16] local {
+                          for %staged_piece in 4 unroll {
+                            for %staged_lane in 4 vectorize {
+                              %staged_acc[%staged_piece * 4 + %staged_lane] = %staged[%staged_run * 20 + %staged_piece * 4 + %staged_lane]
+                            }
+                          }
+                          for %staged_piece in 1 unroll {
+                            for %staged_lane in 16 vectorize {
+                              %staged_in[%staged_piece * 16 + %staged_lane] = %r[%i.2 * 512 + %i.0 * 2048 + %j.0 * 16 + floormod(floordiv(%staged_run, 16), 2) * 1024 + floormod(%staged_run, 16) * 32 + %staged_piece * 16 + %staged_lane]
+                            }
+                          }
+                          for %staged_piece in 4 unroll {
+                            for %staged_lane in 4 vectorize {
+                              %staged_in[%staged_piece * 4 + %staged_lane] = %c[%j.0 * 16 + %staged_piece * 4 + %staged_lane]
+                            }
+                          }
+                          for %staged_element in 16 unroll {
+                            %staged_out[%staged_element] = cast<i8>(add(add(add(add(%staged_acc[%staged_element], cast<i32>(%staged_in[%staged_element])), %staged_in[%staged_element]), %c[0]), %s[%i.2 * 16 + %i.0 * 64 + floormod(floordiv(%staged_run, 16), 2) * 32 + floormod(%staged_run, 16)]))
+                          }
+                          for %staged_piece in 1 unroll {
+                            for %staged_lane in 16 vectorize {
+                              %out[%i.2 * 512 + %i.0 * 2048 + %j.0 * 16 + floormod(floordiv(%staged_run, 16), 2) * 1024 + floormod(%staged_run, 16) * 32 + %staged_piece * 16 + %staged_lane] = %staged_out[%staged_piece * 16 + %staged_lane]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            barrier
+          }
+        }
+      }
+    }
+  }
