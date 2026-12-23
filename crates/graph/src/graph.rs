@@ -123,6 +123,18 @@ impl Graph {
         self.push_value(ty, ValueDef::Constant(constant))
     }
 
+    /// Makes `value`, a live value of this graph, its next output, named as
+    /// the value is.
+    pub(crate) fn push_output(&mut self, value: ValueId) -> Result<GraphOutputIndex, NodeError> {
+        if !self.is_live(value) {
+            return Err(NodeError::NotLive(value));
+        }
+        let index = self.outputs.push(value);
+        let _: GraphOutputIndex = self.output_names.push(self.values[value].name.clone());
+        self.uses[value].push(Use::GraphOutput(index));
+        Ok(index)
+    }
+
     /// Adds a node, inferring its output types from its op's type rule.
     pub(crate) fn push_node(
         &mut self,

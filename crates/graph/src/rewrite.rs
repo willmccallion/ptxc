@@ -4,7 +4,7 @@ use crate::graph::{Graph, NodeError};
 use crate::node::{NodeId, NodeSlot};
 use crate::ops::Op;
 use crate::tensor_type::TensorType;
-use crate::value::{Use, ValueId};
+use crate::value::{GraphOutputIndex, Use, ValueId};
 use ptxc_core::HostTensor;
 use thiserror::Error;
 
@@ -70,6 +70,12 @@ impl Rewriter<'_> {
     /// Adds a constant tensor; its value has the tensor's type, row-major.
     pub fn add_constant(&mut self, tensor: HostTensor) -> ValueId {
         self.graph.push_constant(tensor)
+    }
+
+    /// Makes `value` the graph's next output, named as the value is, so a
+    /// value computed inside the graph can be read after it runs.
+    pub fn add_output(&mut self, value: ValueId) -> Result<GraphOutputIndex, NodeError> {
+        self.graph.push_output(value)
     }
 
     /// Makes every reader of `old`, graph outputs included, read `new`.
