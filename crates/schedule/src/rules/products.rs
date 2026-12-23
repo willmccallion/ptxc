@@ -158,14 +158,8 @@ impl ScheduleRule for TensorCoreProduct {
         SearchSpace::new(vec![WARP_ROWS, WARP_COLUMNS, TILE_ROWS, TILE_COLUMNS, STEPS, STAGES])
     }
 
-    fn default_point(&self, compute: &Arc<ComputeDef>, target: &Target) -> Point {
-        let mut schedule = Schedule::new(Arc::clone(compute));
-        let found = gemm(&mut schedule).ok().flatten();
-        let shape = instruction(compute, target).map(|mma| mma.shape);
-        let tile = match (found, shape) {
-            (Some((loops, _)), Some(shape)) => matmul_mma::default_tile(&schedule, &loops, shape),
-            _ => matmul_mma::LARGE,
-        };
+    fn default_point(&self, _compute: &Arc<ComputeDef>, _target: &Target) -> Point {
+        let tile = matmul_mma::TILE;
         let stages = tile.stages.map_or(2, |stages| u64::from(stages.get()));
         Point::new(vec![
             tile.warps.rows,

@@ -4,33 +4,22 @@
 //! stages the block's slices of both operands in shared memory, from which
 //! the warps load their fragments (D58).
 
+use super::bind;
 use super::matmul_loops::{GemmLoops, bind_blocks, parts, pipeline_step, stage_operands};
-use super::{FULL_GRID, bind};
 use crate::tiling::{TensorCoreTile, TileShape};
 use ptxc_loop::{
-    ComputeDef, LoopId, Open, Primitive, Schedule, ScheduleError, StageCount, Swizzle, TensorExpr,
+    ComputeDef, Open, Primitive, Schedule, ScheduleError, StageCount, Swizzle, TensorExpr,
     TensorParamId, ThreadAxis,
 };
-use ptxc_target::{MmaInstruction, MmaShape, Target};
+use ptxc_target::{MmaInstruction, Target};
 
-/// Hand-picked until the search tunes them: four warps, each holding 4 by
-/// 8 `mma` tiles, over a block tile of 128 by 128 at f16's m16n8, staged
-/// two `mma` steps deep, so an f16 step stages 16 KiB, its steps
-/// pipelined over two stages and its tiles swizzled. Either alone is
-/// slower; together they are faster on all but the smallest grids, and
-/// three stages are no faster (D68)...
-pub(crate) const LARGE: TensorCoreTile = TensorCoreTile {
-    warps: TileShape { rows: 2, columns: 2 },
-    per_warp: TileShape { rows: 4, columns: 8 },
-    steps: 2,
-    stages: StageCount::new(2),
-};
-
-/// ...and, for an output too small for enough large tiles, four warps
-/// holding 2 by 4 tiles each, over a block tile of 64 by 64, its steps
-/// pipelined over four stages, which its few blocks cannot hide otherwise,
-/// and its tiles swizzled.
-const SMALL: TensorCoreTile = TensorCoreTile {
+/// Hand-picked until the search tunes them: four warps holding 2 by 4
+/// `mma` tiles each, over a block tile of 64 by 64, staged two `mma` steps
+/// deep, its steps pipelined over four stages and its tiles swizzled. With
+/// the output staged (D151) it is no slower than the 128 by 128 tile on
+/// any target model, and faster wherever an output's rows are no multiple
+/// of 64 (D152).
+pub(crate) const TILE: TensorCoreTile = TensorCoreTile {
     warps: TileShape { rows: 2, columns: 2 },
     per_warp: TileShape { rows: 2, columns: 4 },
     steps: 2,
@@ -106,38 +95,6 @@ fn stage_output_where_it_fits(
         *schedule = staged;
     }
     Ok(())
-}
-
-/// The small tile where the output of `loops`, with `shape`'s `mma`, is
-/// whole small tiles; elsewhere the large tile where the output is at least
-/// as tall and wide as one and needs `FULL_GRID` of them, and the small
-/// one otherwise, as a large tile over a few rows or columns computes
-/// mostly overhang (D74, D135).
-pub(crate) fn default_tile(
-    schedule: &Schedule<Open>,
-    loops: &GemmLoops,
-    shape: MmaShape,
-) -> TensorCoreTile {
-    let extent = |id: LoopId| schedule.loops().loops()[id].extent.get();
-    let [rows, columns] = [extent(loops.row), extent(loops.column)];
-    let [small_rows, small_columns] = block_extents(SMALL, shape);
-    if rows.is_multiple_of(small_rows) && columns.is_multiple_of(small_columns) {
-        return SMALL;
-    }
-    let batch: u64 = loops.batch.iter().map(|&id| extent(id)).product();
-    let [tile_rows, tile_columns] = block_extents(LARGE, shape);
-    let fills = rows >= tile_rows && columns >= tile_columns;
-    let tiles = batch * rows.div_ceil(tile_rows) * columns.div_ceil(tile_columns);
-    if fills && tiles >= FULL_GRID { LARGE } else { SMALL }
-}
-
-/// The rows and columns of output one block of `tile` computes with
-/// `shape`'s `mma`.
-const fn block_extents(tile: TensorCoreTile, shape: MmaShape) -> [u64; 2] {
-    [
-        tile.warps.rows * tile.per_warp.rows * shape.m.get(),
-        tile.warps.columns * tile.per_warp.columns * shape.n.get(),
-    ]
 }
 
 /// Both `operands`' staged tiles swizzled as CUTLASS's layouts are, so the
