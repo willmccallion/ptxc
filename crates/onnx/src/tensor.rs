@@ -27,7 +27,7 @@ pub(crate) fn dtype_from_onnx(code: i32) -> Result<DType, Unsupported> {
 }
 
 /// Converts a tensor. External data is read relative to `model_dir`.
-pub(crate) fn import_tensor(
+pub fn tensor_from_proto(
     proto: &TensorProto,
     model_dir: Option<&Path>,
 ) -> Result<HostTensor, ImportError> {
@@ -52,7 +52,7 @@ pub(crate) fn import_tensor(
 /// `input_0.pb`. Such files hold no external data.
 pub fn tensor_from_bytes(bytes: &[u8]) -> Result<HostTensor, ImportError> {
     let proto = <TensorProto as prost::Message>::decode(bytes).map_err(ImportErrorKind::Decode)?;
-    import_tensor(&proto, None)
+    tensor_from_proto(&proto, None)
 }
 
 /// A shape from ONNX dims, which must not be negative.

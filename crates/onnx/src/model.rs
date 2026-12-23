@@ -6,7 +6,7 @@ use crate::fold;
 use crate::import::lower;
 use crate::lowered::{Lowered, Operand};
 use crate::opset::OpsetVersion;
-use crate::tensor::import_tensor;
+use crate::tensor::tensor_from_proto;
 use crate::value_info::{check_declared, input_type};
 use prost::Message;
 use ptxc_core::{Dim, HostTensor};
@@ -56,7 +56,7 @@ fn add_initializers(
     values: &mut Values,
 ) -> Result<(), ImportError> {
     for proto in &graph.initializer {
-        let tensor = import_tensor(proto, options.model_dir.as_deref())?;
+        let tensor = tensor_from_proto(proto, options.model_dir.as_deref())?;
         values.insert(proto.name.as_deref().unwrap_or_default(), Entry::constant(tensor));
     }
     Ok(())

@@ -45,17 +45,21 @@ pub enum ExportError {
     Constant,
 }
 
-/// `tensor`, named `name`, as the bytes of a `TensorProto`, such as an ONNX
-/// test case's `output_0.pb`.
-pub fn tensor_to_bytes(tensor: &HostTensor, name: &str) -> Result<Vec<u8>, ExportError> {
-    let proto = TensorProto {
+/// `tensor`, named `name`, as a `TensorProto` holding its bytes.
+pub fn tensor_to_proto(tensor: &HostTensor, name: &str) -> Result<TensorProto, ExportError> {
+    Ok(TensorProto {
         dims: onnx_dims(tensor.shape())?,
         data_type: Some(dtype_to_onnx(tensor.dtype()) as i32),
         raw_data: Some(tensor.data().to_le_bytes()),
         name: Some(name.to_owned()),
         ..TensorProto::default()
-    };
-    Ok(prost::Message::encode_to_vec(&proto))
+    })
+}
+
+/// `tensor`, named `name`, as the bytes of a `TensorProto`, such as an ONNX
+/// test case's `output_0.pb`.
+pub fn tensor_to_bytes(tensor: &HostTensor, name: &str) -> Result<Vec<u8>, ExportError> {
+    Ok(prost::Message::encode_to_vec(&tensor_to_proto(tensor, name)?))
 }
 
 /// `shape`'s extents as ONNX's `int64` dims.
