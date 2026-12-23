@@ -9,6 +9,7 @@ from . import (
     bench_build,
     bench_models,
     conv_bench,
+    generation,
     imagenet,
     inputs,
     metaschedule,
@@ -126,6 +127,12 @@ def parse(argv: list[str]) -> argparse.Namespace:
     )
     build.add_argument("--out", default=str(paths.ROOT / "bench" / "results" / "scratch"))
     build.add_argument("--only", help="only the cases whose ids contain this")
+    writing = commands.add_parser(
+        "bench-generation",
+        help="time vLLM, TensorRT-LLM and llama.cpp generating text, in `nix develop .#generation`",
+    )
+    writing.add_argument("--out", default=str(paths.ROOT / "bench" / "results" / "scratch"))
+    writing.add_argument("--engine", choices=generation.ENGINES, help="only this engine")
     tuned = commands.add_parser(
         "tune-metaschedule",
         help="tune bench/models.json's models with TVM's MetaSchedule, then time them",
@@ -312,6 +319,12 @@ def run_bench_models(args: argparse.Namespace) -> Path:
     return out
 
 
+def run_bench_generation(args: argparse.Namespace) -> Path:
+    out = Path(args.out)
+    generation.run(out, [args.engine] if args.engine else list(generation.ENGINES))
+    return out
+
+
 def run_bench_build(args: argparse.Namespace) -> Path:
     out = Path(args.out)
     failed = bench_build.run(out, args.only)
@@ -354,6 +367,7 @@ COMMANDS = {
     "bench-conv": run_bench_conv,
     "bench-models": run_bench_models,
     "bench-build": run_bench_build,
+    "bench-generation": run_bench_generation,
     "tune-metaschedule": run_tune_metaschedule,
     "render": run_render,
 }

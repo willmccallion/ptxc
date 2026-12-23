@@ -16,5 +16,6 @@ result-*
 
 # Python baselines
 /baselines/.venv/
+/baselines/engines/*/.venv/
 __pycache__/
 .ruff_cache/

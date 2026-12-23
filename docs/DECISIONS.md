@@ -4088,3 +4088,41 @@ the old one.
   that answer it were scored on them once, after the code was final.
 - **Supersedes:** D155's entropy threshold, where its clip errs more than
   the range.
+
+## D158. Text generation is compared in bf16, with the fastest engine at each length
+
+- **Context:** M9 sets out to generate text as fast as the engines built
+  for it. Its targets were estimates until those engines were measured on
+  the RTX 4060 Ti (#390).
+- **Measured,** with the SM clock locked at 2295 MHz: Qwen3-0.6B, one
+  conversation, prompts of 128, 512 and 2048 tokens and 256 tokens written
+  after each, reading the prompt and writing timed apart.
+
+  | Engine | Reading 128 / 512 / 2048, ms | Writing after them, tokens a second |
+  |---|---|---|
+  | TensorRT-LLM 1.3.0 | 9.3 / 18.4 / 77.8 | 187.8 / 184.7 / 164.8 |
+  | vLLM 0.35.0 | 7.9 / 18.8 / 77.9 | 189.9 / 182.5 / 162.1 |
+  | llama.cpp 1.0.0 | 8.0 / 23.0 / 97.9 | 189.8 / 184.6 / 164.7 |
+
+- **What bounds writing:** each token reads every weight once, 1.19 GB,
+  and the keys and values held so far. The memory moves 280 GB a second at
+  the 8751 MHz it runs at under load, which allows at most about 229, 222
+  and 194 tokens a second. Three engines built apart stop within 2% of
+  each other at 82 to 85% of that.
+- **Choice:**
+  - **bf16 for every engine.** It is the type Qwen3 is published in, and
+    the only 16-bit one TensorRT-LLM's attention kernels take: it reads
+    the type from the model's `config.json` whatever its `dtype` argument
+    asks, and stops at f16.
+  - **The fastest of the three at each length** is what ptxc is held to,
+    not TensorRT-LLM alone, which vLLM or llama.cpp passes on short
+    prompts. M9 passes at 0.95x writing and 0.8x reading at every length;
+    the stretch is to pass them all writing, as 15% of the memory's rate
+    is unclaimed.
+  - **Caches of earlier prompts are off,** and every request writes all its
+    tokens, so each engine does the work it is timed for.
+- **How:** `ptxc-baselines bench-generation`, in `nix develop .#generation`.
+  Each Python engine has a locked environment of its own in
+  `baselines/engines/`, as each pins its own PyTorch, behind one worker;
+  llama.cpp is timed by its own `llama-bench`. The engines report usage to
+  their makers by default, and run here with `DO_NOT_TRACK=1`.
