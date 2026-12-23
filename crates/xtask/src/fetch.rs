@@ -1,15 +1,19 @@
-//! `cargo xtask fetch onnx-tests | imagenetv2 | wikitext2`: downloads a
-//! pinned file, checks its SHA-256, and places it under `data/`: one
+//! `cargo xtask fetch onnx-tests | imagenetv2 | wikitext2 | sst2`: downloads
+//! a pinned file, checks its SHA-256, and places it under `data/`: one
 //! directory of the ONNX release's archive into `data/onnx/<tag>/node/`,
-//! one of ImageNetV2's into `data/datasets/imagenetv2/`, and WikiText-2's
-//! test split as `data/datasets/wikitext-2/test.parquet`.
+//! one of ImageNetV2's into `data/datasets/imagenetv2/`, WikiText-2's test
+//! split as `data/datasets/wikitext-2/test.parquet`, and SST-2's validation
+//! and training splits as `data/datasets/sst2-<split>/<split>.parquet`.
 
 mod download;
 mod extract;
 #[cfg(test)]
 mod test_archive;
 
-use crate::pin::{Contents, IMAGENET_V2, ONNX_SDIST, ONNX_TAG, PinnedDownload, WIKITEXT_2};
+use crate::pin::{
+    Contents, IMAGENET_V2, ONNX_SDIST, ONNX_TAG, PinnedDownload, SST2_TRAIN, SST2_VALIDATION,
+    WIKITEXT_2,
+};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -49,6 +53,14 @@ pub(crate) fn imagenet_v2(workspace: &Path) -> Result<(), FetchError> {
 pub(crate) fn wikitext_2(workspace: &Path) -> Result<(), FetchError> {
     let relative = Path::new("data/datasets/wikitext-2");
     fetch(workspace, &WIKITEXT_2, relative, "WikiText-2's test split")
+}
+
+/// Fetches GLUE's SST-2 validation and training splits, each unless it is
+/// already in place.
+pub(crate) fn sst2(workspace: &Path) -> Result<(), FetchError> {
+    let validation = Path::new("data/datasets/sst2-validation");
+    fetch(workspace, &SST2_VALIDATION, validation, "SST-2's validation split")?;
+    fetch(workspace, &SST2_TRAIN, Path::new("data/datasets/sst2-train"), "SST-2's training split")
 }
 
 /// Downloads `pin`, checks it, and places what it keeps in

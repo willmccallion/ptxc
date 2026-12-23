@@ -70,3 +70,20 @@ pub(crate) const WIKITEXT_2: PinnedDownload = PinnedDownload {
     size: DownloadSize(732_610),
     contents: Contents::File { name: "test.parquet" },
 };
+
+/// GLUE's SST-2 validation split, the 872 sentences BERT-base's sentiment
+/// accuracy is measured on (D156).
+pub(crate) const SST2_VALIDATION: PinnedDownload = PinnedDownload {
+    url: "https://huggingface.co/datasets/nyu-mll/glue/resolve/bcdcba79d07bc864c1c254ccfcedcce55bcc9a8c/sst2/validation-00000-of-00001.parquet",
+    sha256: "a1371f3b3a7b0bcefa8388799a9359dc3ce76c349cc0079507a7991364fd2a9b",
+    size: DownloadSize(72_819),
+    contents: Contents::File { name: "validation.parquet" },
+};
+
+/// GLUE's SST-2 training split, from which its calibration sentences come.
+pub(crate) const SST2_TRAIN: PinnedDownload = PinnedDownload {
+    url: "https://huggingface.co/datasets/nyu-mll/glue/resolve/bcdcba79d07bc864c1c254ccfcedcce55bcc9a8c/sst2/train-00000-of-00001.parquet",
+    sha256: "66a253e67968acfabcbe49dbe9da964b42ac1c851c40ab760e8c8942efdb3229",
+    size: DownloadSize(3_110_468),
+    contents: Contents::File { name: "train.parquet" },
+};

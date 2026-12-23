@@ -16,7 +16,7 @@ exclude_re = [
     # and Hugging Face.
     "replace download -> Result<Vec<u8>, ureq::Error>",
     # Download, then call code that is tested; each fetch was checked by hand.
-    "replace (onnx_tests|imagenet_v2|wikitext_2|fetch) -> Result<\\(\\), FetchError> with Ok\\(\\(\\)\\)",
+    "replace (onnx_tests|imagenet_v2|wikitext_2|sst2|fetch) -> Result<\\(\\), FetchError> with Ok\\(\\(\\)\\)",
     # `ptxc check-model`'s runs need the GPU and the models, images and
     # references baselines makes (D89), which tests never download; the
     # command itself is their check, and its scoring is tested on its own.
