@@ -68,6 +68,9 @@ impl Selector<'_> {
     /// Declares `buffer`, a shared or local buffer an `Alloc` brings into
     /// scope, or gives it the bytes of the buffer it reuses.
     pub(super) fn declare(&mut self, buffer: BufferId) -> Result<(), CodegenError> {
+        // An Alloc inside an unrolled loop declares its buffer again in each
+        // copy; what the last copy left in the old storage is not this one's.
+        self.known.forget_buffer(buffer);
         if let Some(host) = self.kernel.reused(buffer) {
             let storage = self.storage.get(&host).ok_or(CodegenError::Unbound)?.clone();
             let _new = self.storage.insert(buffer, storage);

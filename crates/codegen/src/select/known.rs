@@ -102,6 +102,13 @@ impl Known {
         self.values.retain(|expr, _| !expr.reads(buffer));
     }
 
+    /// Forgets where `buffer`'s elements are and every value that loads
+    /// from it, as an `Alloc` gives it new storage.
+    pub(super) fn forget_buffer(&mut self, buffer: BufferId) {
+        self.addresses.retain(|&(held, _), _| held != buffer);
+        self.forget_reads_of(buffer);
+    }
+
     /// Forgets every value, after any memory may have changed.
     pub(super) fn forget_values(&mut self) {
         self.values.clear();
@@ -183,6 +190,23 @@ mod tests {
         assert!(known.value(&load(0)).is_none());
         assert!(holds(&known, &load(1), 2));
         assert_eq!(known.index(index), Some(Reg::new(0)));
+    }
+
+    #[test]
+    fn a_buffer_allocated_anew_forgets_its_places_and_values_and_no_other_s() {
+        let index = ExprId::new(0);
+        let mut known = knowing(&[index], &[(load(0), 1), (load(1), 2)]);
+        let at =
+            Place::Memory(Space::Shared, Address::Reg { base: Reg::<B64>::new(9).id(), offset: 0 });
+        known.remember_address(BufferId::new(0), index, at.clone());
+        known.remember_address(BufferId::new(1), index, at.clone());
+
+        known.forget_buffer(BufferId::new(0));
+
+        assert_eq!(known.address(BufferId::new(0), index), None);
+        assert_eq!(known.address(BufferId::new(1), index), Some(at));
+        assert!(known.value(&load(0)).is_none());
+        assert!(holds(&known, &load(1), 2));
     }
 
     #[test]
