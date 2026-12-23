@@ -5,7 +5,7 @@ model, optimises and fuses its graph, schedules each fused kernel for the
 GPU, emits PTX directly, and runs the result through the CUDA driver API
 with a statically planned memory arena and CUDA graphs.
 
-**Status:** M7, performance, is done (D130); M6 was released as v0.1.0.
+**Status:** M7, performance, is done (D130) and released as v0.2.0.
 - GPT-2 124M runs with FlashAttention-2-style fused attention. Its
   perplexity on WikiText-2 is within 0.001% of PyTorch's in f16 and equal
   in f32; ResNet-50 in f16 scores 76.54% top-1 on 5,000 ImageNet
