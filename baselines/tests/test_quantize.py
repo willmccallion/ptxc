@@ -151,6 +151,16 @@ def test_percentile_clips_an_outlier_min_max_keeps(tmp_path):
 
     assert scales["min-max"] == np.float32(100.0 / 127.0)
     assert scales["percentile"] < scales["min-max"] / 10
+    assert scales["entropy"] < scales["min-max"] / 10
+
+
+def test_entropy_leaves_no_augmented_model_behind(tmp_path):
+    source, out = tmp_path / "model.onnx", tmp_path / "entropy" / "model.onnx"
+    product_model(source)
+
+    quantize.quantize_int8(source, out, batches(), quantize.METHODS["entropy"])
+
+    assert sorted(path.name for path in out.parent.iterdir()) == ["model.onnx"]
 
 
 def test_bert_calibrates_on_batches_of_its_three_inputs_from_its_own_seed():
