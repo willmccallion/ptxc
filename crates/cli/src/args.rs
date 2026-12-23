@@ -60,7 +60,7 @@ pub(crate) struct QuantizeArgs {
     #[arg(long = "dim", value_name = "NAME=SIZE", value_parser = parse_dim)]
     pub(crate) dims: Vec<(String, Dim)>,
     /// How each activation's threshold is picked from its values.
-    #[arg(long, value_enum, default_value_t = Method::MinMax)]
+    #[arg(long, value_enum, default_value_t = Method::Mse)]
     pub(crate) method: Method,
 }
 
@@ -72,8 +72,11 @@ pub(crate) enum Method {
     /// The magnitude below which 99.999% of its values lie.
     Percentile,
     /// The clip whose int8 quantization loses the least information, as
-    /// TensorRT's entropy calibration picks it.
+    /// TensorRT's entropy calibration picks it, unless it errs more than
+    /// the largest magnitude would.
     Entropy,
+    /// The clip whose int8 grid is nearest the values in squared error.
+    Mse,
 }
 
 impl Method {
@@ -83,6 +86,7 @@ impl Method {
             Self::MinMax => "min-max",
             Self::Percentile => "percentile",
             Self::Entropy => "entropy",
+            Self::Mse => "mse",
         }
     }
 }

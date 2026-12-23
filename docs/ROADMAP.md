@@ -212,10 +212,11 @@ int8 and FP8 (D130).
 
 ## M8: Calibration (stretch)
 
-- A `Calibrator` trait with min-max, percentile and entropy implementations,
-  so ptxc quantizes float models itself.
-- **Exit:** the int8 accuracy of ResNet-50 and BERT, calibrated by ptxc, is
-  within 0.5 points of ORT's quantizer on the same calibration set.
+- A `Calibrator` trait with min-max, percentile, entropy and least-error
+  implementations, so ptxc quantizes float models itself.
+- **Exit:** the int8 accuracy of ResNet-50 and of BERT-base on SST-2,
+  calibrated by ptxc, is at most 0.5 points below that of ONNX Runtime's
+  quantizer, averaged over five calibration sets (D157).
 
 ## Later
 
