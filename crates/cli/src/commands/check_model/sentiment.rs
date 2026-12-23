@@ -1,9 +1,10 @@
 //! The fine-tuned BERT-base's accuracy on SST-2's 872 validation sentences,
 //! against PyTorch's on the same tokens (D156).
 
-use super::classification::{LabelledSet, check as check_classifier};
+use super::classification::{LabelledSet, Reference, check as check_classifier};
 use super::tally::TenthsOfAPoint;
-use ptxc_testkit::data::{Export, Precision};
+use crate::ui;
+use ptxc_testkit::data::{Export, Precision, model};
 use ptxc_testkit::reference::SentenceParts;
 use std::num::NonZeroU64;
 
@@ -12,19 +13,16 @@ use std::num::NonZeroU64;
 const BOUND: TenthsOfAPoint = TenthsOfAPoint(2);
 
 /// Eight sentences a part, so 872 splits into whole parts.
-const SENTENCES: SentenceParts = SentenceParts { batch: NonZeroU64::MIN.saturating_add(7) };
+pub(super) const SENTENCES: SentenceParts =
+    SentenceParts { batch: NonZeroU64::MIN.saturating_add(7) };
 
 /// Whether the SST-2 BERT in `precision` scores within [`BOUND`] of
 /// PyTorch's accuracy.
 pub(super) fn check(precision: Precision) -> anyhow::Result<bool> {
-    let labels = |part: &std::path::Path| SENTENCES.labels(part);
-    let set = LabelledSet {
-        name: SENTENCES.name(),
-        parts: SENTENCES.parts()?,
-        options: SENTENCES.import_options(),
-        labels: &labels,
-    };
-    check_classifier(Export { model: "bert-sst2", precision }, &set, BOUND)
+    let export = Export { model: "bert-sst2", precision };
+    ui::header("Model", &export.name());
+    let set = LabelledSet::Sentences(SENTENCES);
+    check_classifier(&model(export)?, &Reference::PyTorch(export), set, BOUND)
 }
 
 #[cfg(test)]

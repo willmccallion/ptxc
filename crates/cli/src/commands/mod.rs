@@ -26,6 +26,7 @@ pub(crate) fn run(args: &Args) -> anyhow::Result<ExitCode> {
         Command::FuzzExport(export) => fuzz::export::run(export),
         Command::FuzzOrt(ort) => fuzz::ort::run(ort),
         Command::CheckModel(check) => check_model::run(check),
+        Command::CheckQuantized(check) => check_model::quantized::run(check),
         Command::Tune(tune) => tune::run(tune),
         Command::Rank(rank) => rank::run(rank),
         Command::Quantize(quantize) => quantize::run(quantize),

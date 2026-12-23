@@ -265,6 +265,11 @@ uv run --project baselines ptxc-baselines quantize --model bert-base --dtype int
 cargo test --release -p ptxc-cli --features gpu --test model -- --ignored quantize
 ```
 
+`ptxc check-quantized resnet50|bert-sst2 --model A --reference B` runs
+two QDQ files of the same classifier, such as ptxc's and ONNX Runtime's
+calibrations, on its labelled set in f32 inputs, and passes if their
+top-1s are within 0.5 points, M8's exit bound.
+
 `ptxc check-model` checks M4's and M6's accuracy bounds on the GPU (D89,
 D123):
 

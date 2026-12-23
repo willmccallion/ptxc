@@ -1,10 +1,11 @@
 //! ResNet-50's top-1 on D25's 5,000 ImageNet validation images, against
 //! PyTorch's on the same preprocessed images.
 
-use super::classification::{LabelledSet, check as check_classifier};
+use super::classification::{LabelledSet, Reference, check as check_classifier};
 use super::tally::TenthsOfAPoint;
+use crate::ui;
 use ptxc_core::Dim;
-use ptxc_testkit::data::{Export, Precision};
+use ptxc_testkit::data::{Export, Precision, model};
 use ptxc_testkit::reference::{ImageParts, ImageSource};
 use std::num::NonZeroU64;
 
@@ -17,22 +18,17 @@ const BATCH: NonZeroU64 = NonZeroU64::MIN.saturating_add(99);
 
 /// D25's 5,000 validation images, preprocessed for `precision`, in parts of
 /// [`BATCH`].
-const fn images(precision: Precision) -> ImageParts {
+pub(super) const fn images(precision: Precision) -> ImageParts {
     ImageParts { source: ImageSource::ImageNet, count: Dim::new(5000), batch: BATCH, precision }
 }
 
 /// Whether ResNet-50 in `precision` scores within [`BOUND`] of PyTorch's
 /// top-1.
 pub(super) fn check(precision: Precision) -> anyhow::Result<bool> {
-    let images = images(precision);
-    let labels = |part: &std::path::Path| images.labels(part);
-    let set = LabelledSet {
-        name: images.name(),
-        parts: images.parts()?,
-        options: images.import_options(),
-        labels: &labels,
-    };
-    check_classifier(Export { model: "resnet50", precision }, &set, BOUND)
+    let export = Export { model: "resnet50", precision };
+    ui::header("Model", &export.name());
+    let set = LabelledSet::Images(images(precision));
+    check_classifier(&model(export)?, &Reference::PyTorch(export), set, BOUND)
 }
 
 #[cfg(test)]

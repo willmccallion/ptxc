@@ -33,6 +33,8 @@ pub(crate) enum Command {
     FuzzOrt(FuzzOrtArgs),
     /// Check a target model's accuracy on real data against PyTorch's.
     CheckModel(CheckModelArgs),
+    /// Check a QDQ classifier's top-1 against another calibration's.
+    CheckQuantized(CheckQuantizedArgs),
     /// Autotune an ONNX model's workloads on the GPU.
     Tune(TuneArgs),
     /// Report how well each cost model ranks a model's tuning records.
@@ -133,6 +135,29 @@ pub(crate) struct CheckModelArgs {
     /// The precision it is exported and run in.
     #[arg(long, value_enum)]
     pub(crate) dtype: ModelPrecision,
+}
+
+/// `ptxc check-quantized`'s arguments.
+#[derive(Debug, clap::Args)]
+pub(crate) struct CheckQuantizedArgs {
+    /// The classifier.
+    #[arg(value_enum)]
+    pub(crate) task: QuantizedTask,
+    /// Its QDQ file checked, such as one `ptxc quantize` wrote.
+    #[arg(long)]
+    pub(crate) model: PathBuf,
+    /// The QDQ file it is checked against, such as ONNX Runtime's.
+    #[arg(long)]
+    pub(crate) reference: PathBuf,
+}
+
+/// A classifier whose quantized files `ptxc check-quantized` compares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum QuantizedTask {
+    /// ResNet-50: top-1 on D25's 5,000 ImageNet validation images.
+    Resnet50,
+    /// BERT-base fine-tuned on SST-2: accuracy on its 872 validation sentences.
+    BertSst2,
 }
 
 /// A target model whose accuracy `ptxc check-model` checks.
