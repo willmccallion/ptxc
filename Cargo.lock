@@ -1024,6 +1024,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "ptxc-quantize"
+version = "0.2.0"
+dependencies = [
+ "ptxc-core",
+ "ptxc-graph",
+ "ptxc-interp",
+ "ptxc-onnx",
+ "ptxc-onnx-proto",
+ "thiserror",
+]
+
+[[package]]
 name = "ptxc-runtime"
 version = "0.2.0"
 dependencies = [

@@ -6,7 +6,7 @@ use super::sources::{Manifests, SourceFile};
 use std::fmt;
 
 /// Crates that never reach a GPU, rule 2, from their tests either.
-const GPU_FREE: [&str; 15] = [
+const GPU_FREE: [&str; 16] = [
     "core",
     "target",
     "onnx-proto",
@@ -21,6 +21,7 @@ const GPU_FREE: [&str; 15] = [
     "cost-model",
     "program",
     "compiler",
+    "quantize",
     "testkit",
 ];
 
