@@ -5,7 +5,9 @@
 mod bias;
 mod calibrator;
 mod error;
+mod histogram;
 mod min_max;
+mod percentile;
 mod qdq;
 mod sites;
 mod threshold;
@@ -14,6 +16,7 @@ mod weights;
 pub use calibrator::Calibrator;
 pub use error::QuantizeError;
 pub use min_max::MinMax;
+pub use percentile::Percentile;
 pub use qdq::{Thresholds, quantized_model};
 pub use sites::Sites;
 pub use threshold::Threshold;

@@ -19,6 +19,17 @@ impl Threshold {
         (magnitude.is_finite() && magnitude >= 0.0).then_some(Self(magnitude))
     }
 
+    /// The threshold.
+    pub const fn get(self) -> f32 {
+        self.0
+    }
+
+    /// This threshold times `fraction`, a share between zero and one, so
+    /// still finite and not negative.
+    pub(crate) fn times(self, fraction: f64) -> Self {
+        Self(f64_to_f32(f64::from(self.0) * fraction.clamp(0.0, 1.0)))
+    }
+
     /// The scale of the symmetric int8 grid spanning the threshold: its
     /// span over 254 steps, computed in f64 and stored in f32, or one if
     /// that underflows f32's normal range, as ONNX Runtime does.
