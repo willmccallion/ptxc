@@ -30,6 +30,16 @@ mod gpu {
     use ptxc_onnx::{tensor_from_proto, tensor_to_bytes};
     use ptxc_onnx_proto::ModelProto;
     use std::path::Path;
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    /// Held by each test while its `ptxc quantize` runs: BERT-base's 194
+    /// activations at batch 32 fill most of the GPU, so two at once run out
+    /// of memory.
+    static GPU: Mutex<()> = Mutex::new(());
+
+    fn gpu() -> MutexGuard<'static, ()> {
+        GPU.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 
     /// The calibration batch: `x` of shape `[2, 4]`, whose largest magnitude is 12.7.
     fn calibration_set(dir: &Path) -> std::path::PathBuf {
@@ -64,6 +74,7 @@ mod gpu {
 
     #[test]
     fn quantize_sizes_the_batch_and_reads_external_weights_beside_the_model() {
+        let _gpu = gpu();
         let dir = tempfile::tempdir().unwrap();
         let model = crate::batched_with_external_weights(dir.path());
         let calibration = calibration_set(dir.path());
@@ -101,6 +112,33 @@ mod gpu {
         assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
     }
 
+    #[test]
+    fn percentile_clips_the_batch_below_its_largest_magnitude() {
+        let _gpu = gpu();
+        let dir = tempfile::tempdir().unwrap();
+        let model = crate::write_model(dir.path());
+        let calibration = calibration_set(dir.path());
+        let out = dir.path().join("mlp-int8.onnx");
+
+        let output = ptxc(&[
+            "quantize".as_ref(),
+            model.as_os_str(),
+            "--calibration".as_ref(),
+            calibration.as_os_str(),
+            "-o".as_ref(),
+            out.as_os_str(),
+            "--method".as_ref(),
+            "percentile".as_ref(),
+        ]);
+
+        // Eight values put 12.7 alone in the last of 2048 bins, whose lower
+        // edge is the threshold.
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let expected = 12.7 * 2047.0 / 2048.0 / 127.0;
+        let x = scale(&out, "x_scale");
+        assert!((f64::from(x) - expected).abs() < 1e-7, "{x} against {expected}");
+    }
+
     /// Every initializer of `model`, by name.
     fn initializers(model: &Path) -> std::collections::HashMap<String, HostTensor> {
         let proto = ModelProto::decode(std::fs::read(model).unwrap().as_slice()).unwrap();
@@ -116,7 +154,8 @@ mod gpu {
     /// recipe does, and checks every grid and weight against ONNX
     /// Runtime's file: weights and biases exactly, scales within float
     /// rounding of a GPU's maxima against a CPU's.
-    fn matches_onnx_runtime(model: &str, calibration: &str, dims: &[&str]) {
+    fn matches_onnx_runtime(model: &str, method: &str, calibration: &str, dims: &[&str]) {
+        let _gpu = gpu();
         let root = ptxc_testkit::data::workspace_root().unwrap().join("data");
         let dir = tempfile::tempdir().unwrap();
         let out = dir.path().join("int8.onnx");
@@ -129,6 +168,8 @@ mod gpu {
             calibration.as_os_str(),
             "-o".as_ref(),
             out.as_os_str(),
+            "--method".as_ref(),
+            method.as_ref(),
         ];
         for dim in dims {
             args.extend::<[&std::ffi::OsStr; 2]>(["--dim".as_ref(), dim.as_ref()]);
@@ -137,8 +178,10 @@ mod gpu {
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
 
         let ours = initializers(&out);
-        let theirs =
-            initializers(&root.join("models").join(format!("{model}-int8")).join("model.onnx"));
+        let suffix = if method == "min-max" { String::new() } else { format!("-{method}") };
+        let theirs = initializers(
+            &root.join("models").join(format!("{model}-int8{suffix}")).join("model.onnx"),
+        );
         assert_eq!(ours.len(), theirs.len());
         for (name, expected) in &theirs {
             let actual = &ours[name];
@@ -160,7 +203,7 @@ mod gpu {
     #[test]
     #[ignore = "needs the f32 and ONNX Runtime int8 ResNet-50 and its calibration set"]
     fn min_max_quantizes_resnet50_as_onnx_runtime_does() {
-        matches_onnx_runtime("resnet50", "imagenetv2-64-batch8", &["batch=8"]);
+        matches_onnx_runtime("resnet50", "min-max", "imagenetv2-64-batch8", &["batch=8"]);
     }
 
     #[test]
@@ -168,6 +211,24 @@ mod gpu {
     fn min_max_quantizes_bert_base_as_onnx_runtime_does() {
         matches_onnx_runtime(
             "bert-base",
+            "min-max",
+            "bert-base-batch32-sequence128-seed1",
+            &["batch=32", "sequence=128"],
+        );
+    }
+
+    #[test]
+    #[ignore = "needs the f32 and ONNX Runtime percentile int8 ResNet-50 and its calibration set"]
+    fn percentile_quantizes_resnet50_as_onnx_runtime_does() {
+        matches_onnx_runtime("resnet50", "percentile", "imagenetv2-64-batch8", &["batch=8"]);
+    }
+
+    #[test]
+    #[ignore = "needs the f32 and ONNX Runtime percentile int8 BERT-base and its calibration set"]
+    fn percentile_quantizes_bert_base_as_onnx_runtime_does() {
+        matches_onnx_runtime(
+            "bert-base",
+            "percentile",
             "bert-base-batch32-sequence128-seed1",
             &["batch=32", "sequence=128"],
         );

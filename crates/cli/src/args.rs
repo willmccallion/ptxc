@@ -57,6 +57,28 @@ pub(crate) struct QuantizeArgs {
     /// calibration batch has.
     #[arg(long = "dim", value_name = "NAME=SIZE", value_parser = parse_dim)]
     pub(crate) dims: Vec<(String, Dim)>,
+    /// How each activation's threshold is picked from its values.
+    #[arg(long, value_enum, default_value_t = Method::MinMax)]
+    pub(crate) method: Method,
+}
+
+/// A calibration method `ptxc quantize` picks thresholds by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum Method {
+    /// The largest magnitude each activation takes.
+    MinMax,
+    /// The magnitude below which 99.999% of its values lie.
+    Percentile,
+}
+
+impl Method {
+    /// The method's name on the command line.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::MinMax => "min-max",
+            Self::Percentile => "percentile",
+        }
+    }
 }
 
 /// `ptxc rank`'s arguments.
@@ -277,6 +299,20 @@ impl Backend {
         match self {
             Self::Interp => "interp",
             Self::Gpu => "gpu",
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Method;
+    use clap::ValueEnum;
+
+    #[test]
+    fn each_method_is_named_as_the_command_line_spells_it() {
+        for method in Method::value_variants() {
+            let spelled = method.to_possible_value().unwrap();
+            assert_eq!(method.name(), spelled.get_name());
         }
     }
 }
