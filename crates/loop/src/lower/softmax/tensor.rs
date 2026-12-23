@@ -19,6 +19,7 @@ use crate::schedule::{CacheId, LoopAnnotation, LoopId, LoopKind, TensorizedSoftm
 use crate::stmt::{BufferId, Condition, FragmentTile, KernelVar, Stmt, ValueExpr};
 use ptxc_core::{DType, Idx};
 use ptxc_target::MmaShape;
+use std::collections::HashMap;
 
 /// The serial loops outside a tensorized softmax sum's tile, by role.
 struct Steps {
@@ -252,7 +253,7 @@ impl Lowerer<'_, '_> {
             let start = self.constant(width * i64::try_from(index).unwrap_or(i64::MAX));
             let column_expr = self.kernel.exprs.var(column);
             let key = self.kernel.exprs.add(start, column_expr);
-            let value = self.substituted(&value, k, key);
+            let value = self.substituted(&value, &HashMap::from([(k, key)]));
             updates.push(Stmt::FragmentUpdate { fragment: scores, row: m, column, value });
         }
         Stmt::Seq(updates)
@@ -347,46 +348,6 @@ impl Lowerer<'_, '_> {
             },
         ]);
         Stmt::Seq(vec![pack, self.wrap_loops(&steps.elements, product)])
-    }
-
-    /// `value` with `var` replaced by `replacement` in every index it reads.
-    fn substituted(&mut self, value: &ValueExpr, var: VarId, replacement: ExprId) -> ValueExpr {
-        let index = |this: &mut Self, index: ExprId| {
-            let substituted = this.kernel.exprs.substitute(index, var, replacement);
-            this.simplify(substituted)
-        };
-        let sub = |this: &mut Self, operand: &ValueExpr| {
-            Box::new(this.substituted(operand, var, replacement))
-        };
-        match value {
-            ValueExpr::Load { buffer, index: at } => {
-                ValueExpr::Load { buffer: *buffer, index: index(self, *at) }
-            }
-            ValueExpr::Index { index: at, dtype } => {
-                ValueExpr::Index { index: index(self, *at), dtype: *dtype }
-            }
-            ValueExpr::Aligned(tile) => {
-                ValueExpr::Aligned(FragmentTile { tile: index(self, tile.tile), ..*tile })
-            }
-            ValueExpr::Const(_) | ValueExpr::Element(_) => value.clone(),
-            ValueExpr::Unary(op, operand) => ValueExpr::Unary(*op, sub(self, operand)),
-            ValueExpr::Binary(op, lhs, rhs) => {
-                ValueExpr::Binary(*op, sub(self, lhs), sub(self, rhs))
-            }
-            ValueExpr::Cast { to, overflow, value } => {
-                ValueExpr::Cast { to: *to, overflow: *overflow, value: sub(self, value) }
-            }
-            ValueExpr::Select { condition, then, otherwise } => ValueExpr::Select {
-                condition: sub(self, condition),
-                then: sub(self, then),
-                otherwise: sub(self, otherwise),
-            },
-            ValueExpr::MulAdd { lhs, rhs, addend } => ValueExpr::MulAdd {
-                lhs: sub(self, lhs),
-                rhs: sub(self, rhs),
-                addend: sub(self, addend),
-            },
-        }
     }
 }
 

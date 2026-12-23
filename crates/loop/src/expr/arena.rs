@@ -54,10 +54,17 @@ impl ExprArena {
 
     /// `id` with every read of `var` replaced by `replacement`.
     pub(crate) fn substitute(&mut self, id: ExprId, var: VarId, replacement: ExprId) -> ExprId {
-        let sub = |arena: &mut Self, operand| arena.substitute(operand, var, replacement);
+        self.substitute_all(id, &HashMap::from([(var, replacement)]))
+    }
+
+    /// `id` with every read of a variable `values` maps replaced by its
+    /// value at once: a replacement is never itself substituted into, so a
+    /// value may read variables `values` also replaces.
+    pub(crate) fn substitute_all(&mut self, id: ExprId, values: &HashMap<VarId, ExprId>) -> ExprId {
+        let sub = |arena: &mut Self, operand| arena.substitute_all(operand, values);
         match self.get(id) {
-            Expr::Var(read) if read == var => replacement,
-            Expr::Var(_) | Expr::Const(_) => id,
+            Expr::Var(read) => values.get(&read).copied().unwrap_or(id),
+            Expr::Const(_) => id,
             Expr::Add(a, b) => {
                 let (a, b) = (sub(self, a), sub(self, b));
                 self.add(a, b)
