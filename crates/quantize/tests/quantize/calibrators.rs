@@ -1,4 +1,4 @@
-use ptxc_quantize::{Calibrator, MinMax, Percentile, Threshold};
+use ptxc_quantize::{Calibrator, Entropy, MinMax, Percentile, Threshold};
 
 #[test]
 fn a_threshold_scales_its_magnitude_over_127_steps() {
@@ -98,4 +98,53 @@ fn percentile_over_a_zero_range_or_no_values_is_zero() {
 
     assert_eq!(zeros.threshold(), Threshold::new(0.0));
     assert_eq!(Percentile::new(Threshold::new(5.0).unwrap()).threshold(), Threshold::new(0.0));
+}
+
+/// The entropy threshold of a histogram over `[0, 2048]`, a bin per unit,
+/// holding `count(bin)` magnitudes in each bin.
+fn entropy_of(count: impl Fn(u16) -> f64) -> Option<Threshold> {
+    let mut calibrator = Entropy::new(Threshold::new(2048.0).unwrap());
+    for bin in 0..2048_u16 {
+        let copies = ptxc_core::convert::truncate(count(bin));
+        let centre = f32::from(bin) + 0.5;
+        calibrator.observe(&vec![centre; usize::try_from(copies).unwrap()]);
+    }
+    calibrator.threshold()
+}
+
+// The expected thresholds are ModelOpt's `_compute_amax_entropy` on the
+// same histograms, run with NumPy and SciPy.
+
+#[test]
+fn entropy_clips_a_decaying_histogram_where_little_mass_is_lost() {
+    let threshold = entropy_of(|bin| {
+        let decay = (1000.0 * (-f64::from(bin) / 50.0).exp()).round();
+        if bin == 2000 { decay + 5.0 } else { decay }
+    });
+
+    assert_eq!(threshold, Threshold::new(381.0));
+}
+
+#[test]
+fn entropy_ignores_the_zeros_a_relu_makes() {
+    let threshold = entropy_of(|bin| {
+        let peak = (500.0 * (-((f64::from(bin) - 300.0) / 120.0).powi(2)).exp()).round();
+        if bin == 0 { 100_000.0 } else { peak + f64::from(u8::from(bin % 7 == 0)) }
+    });
+
+    assert_eq!(threshold, Threshold::new(2038.0));
+}
+
+#[test]
+fn entropy_keeps_the_whole_range_of_a_flat_histogram() {
+    let threshold = entropy_of(|bin| if bin < 1500 { 3.0 } else { 1.0 });
+
+    assert_eq!(threshold, Threshold::new(2048.0));
+}
+
+#[test]
+fn entropy_that_saw_nothing_keeps_the_range() {
+    let calibrator = Entropy::new(Threshold::new(5.0).unwrap());
+
+    assert_eq!(calibrator.threshold(), Threshold::new(5.0));
 }

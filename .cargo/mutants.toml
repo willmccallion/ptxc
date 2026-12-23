@@ -28,6 +28,9 @@ exclude_re = [
     "quantize/observe\\.rs:[0-9]+:[0-9]+: (replace Observer::(activations|observe) ->|replace == with != in (place|named_value)|replace && with \\|\\| in named_value)",
     # At equality the raise's ratio is one, so `<=` leaves the scale as is.
     "quantize/src/bias\\.rs:[0-9]+:[0-9]+: replace < with <= in raise_for_bias",
+    # A level's sum negated negates the whole squeezed histogram, which its
+    # normalisation then cancels.
+    "quantize/src/entropy\\.rs:[0-9]+:[0-9]+: replace \\+= with -= in quantized",
     # `ptxc profile` times a model on the GPU, which tests never touch; its
     # ranking and shares are tested on their own, and `report` only prints
     # them.
