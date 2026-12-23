@@ -87,7 +87,7 @@ impl Scope<'_> {
 
     fn stmt(&mut self, stmt: &Stmt) -> Result<(), VerifyError> {
         match stmt {
-            Stmt::Seq(stmts) => stmts.iter().try_for_each(|stmt| self.stmt(stmt)),
+            Stmt::Seq(stmts) => self.sequence(stmts),
             Stmt::For { var, extent, body, .. } => {
                 let mut inner = self.clone();
                 let _new = inner.bound.insert(*var);
@@ -163,9 +163,50 @@ impl Scope<'_> {
         inner.stmt(body)
     }
 
+    /// `stmts` in order, each allocation reusing a buffer's bytes behind a
+    /// barrier.
+    fn sequence(&mut self, stmts: &[Stmt]) -> Result<(), VerifyError> {
+        for (at, stmt) in stmts.iter().enumerate() {
+            self.fenced(at.checked_sub(1).map(|before| &stmts[before]), stmt)?;
+            self.stmt(stmt)?;
+        }
+        Ok(())
+    }
+
+    /// Fails where `stmt` allocates a buffer reusing another's bytes and
+    /// `before`, the statement before it, is no barrier: a warp could still
+    /// be reading the other buffer.
+    fn fenced(&self, before: Option<&Stmt>, stmt: &Stmt) -> Result<(), VerifyError> {
+        let Stmt::Alloc { buffer, .. } = stmt else { return Ok(()) };
+        if self.kernel.reused(*buffer).is_none() || matches!(before, Some(Stmt::Barrier)) {
+            return Ok(());
+        }
+        Err(VerifyError::ReuseUnfenced(self.kernel.buffers()[*buffer].name.clone()))
+    }
+
+    /// Fails unless `buffer`, if it reuses another's bytes, is no larger,
+    /// and is allocated where that one is not.
+    fn check_reuse(&self, buffer: BufferId) -> Result<(), VerifyError> {
+        let Some(host) = self.kernel.reused(buffer) else { return Ok(()) };
+        let bytes = |id: BufferId| {
+            let found = &self.kernel.buffers()[id];
+            found.size.get().saturating_mul(found.dtype.element_size().get())
+        };
+        let name = || self.kernel.buffers()[buffer].name.clone();
+        let host_shared = matches!(self.kernel.buffers()[host].scope, MemScope::Shared { .. });
+        if !host_shared || bytes(buffer) > bytes(host) {
+            return Err(VerifyError::ReuseTooLarge(name()));
+        }
+        if self.allocated.contains(&host) {
+            return Err(VerifyError::ReuseInsideHost(name()));
+        }
+        Ok(())
+    }
+
     /// `body` with `buffer` allocated: a scratch buffer, and a fragment
     /// with room for its tile.
     fn alloc(&self, buffer: BufferId, body: &Stmt) -> Result<(), VerifyError> {
+        self.check_reuse(buffer)?;
         let found = &self.kernel.buffers()[buffer];
         if found.scope == MemScope::Global {
             return Err(VerifyError::GlobalAllocated(found.name.clone()));

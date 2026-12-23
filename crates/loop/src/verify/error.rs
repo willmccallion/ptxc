@@ -14,6 +14,16 @@ pub enum VerifyError {
     /// A store to a buffer the kernel only reads.
     #[error("{0} is an input, but is stored to")]
     StoreToInput(TensorName),
+    /// A buffer reusing another's bytes that is allocated with no barrier
+    /// just before it.
+    #[error("{0} reuses another buffer's bytes with no barrier before it")]
+    ReuseUnfenced(TensorName),
+    /// A buffer reusing more bytes than another shared buffer has.
+    #[error("{0} reuses more bytes than its host shared buffer has")]
+    ReuseTooLarge(TensorName),
+    /// A buffer reusing another's bytes while that one is allocated.
+    #[error("{0} reuses the bytes of a buffer still allocated")]
+    ReuseInsideHost(TensorName),
     /// A load from a buffer the kernel only writes.
     #[error("{0} is an output, but is loaded from")]
     LoadFromOutput(TensorName),

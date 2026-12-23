@@ -6,6 +6,7 @@ use crate::expr::{ExprArena, Interval, VarId, VarRanges};
 use crate::schedule::{LoopAnnotation, LoopTree};
 use crate::stmt::{Access, Buffer, BufferId, KernelParam, KernelVar, MemScope};
 use ptxc_core::{DType, ElementCount, IndexVec, Shape};
+use std::collections::HashMap;
 
 /// What every stage of a kernel adds to: its expressions, variables,
 /// buffers, parameters and the variables' ranges. Its arena starts as a
@@ -17,6 +18,8 @@ pub(super) struct KernelParts {
     pub(super) buffers: IndexVec<BufferId, Buffer>,
     pub(super) params: Vec<KernelParam>,
     pub(super) ranges: VarRanges,
+    /// Each shared buffer that reuses an earlier one's bytes, and that one.
+    pub(super) reuses: HashMap<BufferId, BufferId>,
 }
 
 impl KernelParts {
@@ -43,6 +46,7 @@ impl KernelParts {
             buffers: IndexVec::new(),
             params: Vec::new(),
             ranges,
+            reuses: HashMap::new(),
         }
     }
 

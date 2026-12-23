@@ -66,8 +66,13 @@ impl Selector<'_> {
     }
 
     /// Declares `buffer`, a shared or local buffer an `Alloc` brings into
-    /// scope.
+    /// scope, or gives it the bytes of the buffer it reuses.
     pub(super) fn declare(&mut self, buffer: BufferId) -> Result<(), CodegenError> {
+        if let Some(host) = self.kernel.reused(buffer) {
+            let storage = self.storage.get(&host).ok_or(CodegenError::Unbound)?.clone();
+            let _new = self.storage.insert(buffer, storage);
+            return Ok(());
+        }
         let found = &self.kernel.buffers()[buffer];
         let bytes = found.size.in_bytes(found.dtype).map_err(|_| CodegenError::TooLarge)?.get();
         let (space, bytes) = match found.scope {

@@ -7,6 +7,7 @@ use crate::expr::{ExprArena, Interval, VarId, VarRanges};
 use crate::schedule::ThreadAxis;
 use ptxc_core::{Dim, IndexVec, KernelName};
 use ptxc_target::{BlockCount, SmemBytes, ThreadsPerBlock};
+use std::collections::HashMap;
 
 /// What a variable of a lowered kernel stands for.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -77,6 +78,7 @@ pub struct LoweredKernel {
     pub(crate) smem: SmemBytes,
     pub(crate) body: Stmt,
     pub(crate) exprs: ExprArena,
+    pub(crate) reuses: HashMap<BufferId, BufferId>,
 }
 
 impl LoweredKernel {
@@ -108,6 +110,14 @@ impl LoweredKernel {
     /// The shared memory its blocks use.
     pub const fn smem(&self) -> SmemBytes {
         self.smem
+    }
+
+    /// The shared buffer whose bytes `buffer` reuses, if it reuses one: an
+    /// earlier buffer whose `Alloc` ends, behind a barrier, before
+    /// `buffer`'s begins, as CUTLASS's epilogue reuses its mainloop's
+    /// shared memory.
+    pub fn reused(&self, buffer: BufferId) -> Option<BufferId> {
+        self.reuses.get(&buffer).copied()
     }
 
     /// The range of each grid and block index, from the launch.
