@@ -2,6 +2,7 @@
 //! run on GPU 0, against PyTorch running the module the model was exported
 //! from (TESTING.md, D89).
 
+mod classification;
 mod imagenet;
 mod likelihood;
 mod outputs;
