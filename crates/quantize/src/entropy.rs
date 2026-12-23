@@ -3,6 +3,10 @@
 //! loses the least information, measured as the KL divergence of the
 //! quantized distribution from the clipped one. The arithmetic follows
 //! NVIDIA's reference, ModelOpt's `_compute_amax_entropy`.
+//!
+//! Divergence counts how many values a clip moves, not how far, so it
+//! discards the few large values layer norms give a transformer. A clip
+//! that errs more than the whole range would is not taken.
 
 use crate::calibrator::Calibrator;
 use crate::histogram::{BinCount, Histogram};
@@ -43,6 +47,9 @@ impl Calibrator for Entropy {
     /// The upper edge of the clip of least divergence, the larger clip
     /// where two tie; the range if nothing was observed, as every clip then
     /// diverges by nothing.
+    // NOTE: ModelOpt takes the clip whatever it costs. ptxc keeps the range
+    // where the clip's squared error is the larger: BERT-base on SST-2
+    // loses ten points to such clips (D157).
     fn threshold(&self) -> Option<Threshold> {
         let mut bins: Vec<f64> =
             self.histogram.counts().iter().map(|&count| count_to_f64(count)).collect();
@@ -55,7 +62,9 @@ impl Calibrator for Entropy {
                 best = (divergence, clip);
             }
         }
-        Some(self.histogram.edge(best.1))
+        let (clip, range) = (self.histogram.edge(best.1), self.histogram.edge(bins.len()));
+        let is_nearer = self.histogram.squared_error(clip) <= self.histogram.squared_error(range);
+        Some(if is_nearer { clip } else { range })
     }
 }
 

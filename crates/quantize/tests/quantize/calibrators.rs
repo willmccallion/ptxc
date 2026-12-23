@@ -139,6 +139,12 @@ fn entropy_clips_a_decaying_histogram_where_its_counts_end() {
 }
 
 #[test]
+fn entropy_keeps_outliers_whose_clipping_errs_more_than_the_range() {
+    // ModelOpt clips these at 381.
+    assert_eq!(entropy_of(decay_with_outliers), Threshold::new(2048.0));
+}
+
+#[test]
 fn least_error_clips_the_sparse_end_of_a_decaying_histogram() {
     assert_eq!(least_error_of(decay), Threshold::new(367.0));
 }
