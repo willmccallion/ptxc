@@ -13,6 +13,7 @@ use ptxc_core::{DType, Dim, ElementCount, Idx, IndexVec, KernelName, Shape};
 use ptxc_target::{
     BlockCount, MmaInstruction, MmaShape, SmVersion, SmemBytes, ThreadsPerBlock, preset,
 };
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// `y[i] = x[i] + 1` over 8 elements, the sum split by 4 with the inner
@@ -154,6 +155,7 @@ pub(crate) fn warp_kernel() -> LoweredKernel {
         smem: SmemBytes::new(0),
         body: Stmt::Seq(Vec::new()),
         exprs: ExprArena::new(),
+        reuses: HashMap::new(),
     }
 }
 

@@ -93,15 +93,19 @@ fn assemble(name: &str, parts: KernelParts, launch: LaunchShape, body: Stmt) -> 
         launch,
         body,
         exprs: parts.exprs,
+        reuses: parts.reuses,
     }
 }
 
-/// The bytes of the shared buffers.
+/// The bytes of the shared buffers, but for those reusing another's.
 fn shared_bytes(parts: &KernelParts) -> SmemBytes {
     let bytes: u64 = parts
         .buffers
-        .iter()
-        .filter(|buffer| matches!(buffer.scope, MemScope::Shared { .. }))
+        .iter_enumerated()
+        .filter(|(id, buffer)| {
+            matches!(buffer.scope, MemScope::Shared { .. }) && !parts.reuses.contains_key(id)
+        })
+        .map(|(_, buffer)| buffer)
         .map(|buffer| buffer.size.get().saturating_mul(buffer.dtype.element_size().get()))
         .sum();
     SmemBytes::new(bound_extent(bytes))

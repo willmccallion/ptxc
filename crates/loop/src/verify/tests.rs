@@ -419,3 +419,27 @@ fn a_barrier_under_a_condition_on_the_block_index_is_allowed() {
 
     assert_eq!(verify(&with_body(&base, body)), Ok(()));
 }
+
+#[test]
+fn a_buffer_reusing_another_s_bytes_needs_room_a_barrier_and_its_host_freed() {
+    let mut base = kernel();
+    let host = scratch(&mut base, MemScope::Shared { swizzle: None }, DType::F32, 4);
+    let guest = scratch(&mut base, MemScope::Shared { swizzle: None }, DType::F32, 4);
+    let large = scratch(&mut base, MemScope::Shared { swizzle: None }, DType::F32, 8);
+    let _new = base.reuses.insert(guest, host);
+    let _new = base.reuses.insert(large, host);
+    let zero = base.exprs.constant(0);
+    let touch = |buffer| Stmt::Store { buffer, index: zero, value: float(0.0) };
+    let alloc = |buffer, body: Stmt| Stmt::Alloc { buffer, body: Box::new(body) };
+    let fenced = |buffer| {
+        Stmt::Seq(vec![alloc(host, touch(host)), Stmt::Barrier, alloc(buffer, touch(buffer))])
+    };
+    let unfenced = Stmt::Seq(vec![alloc(host, touch(host)), alloc(guest, touch(guest))]);
+    let inside = alloc(host, Stmt::Seq(vec![Stmt::Barrier, alloc(guest, touch(guest))]));
+    let name = || TensorName::new("scratch");
+
+    assert_eq!(verify(&with_body(&base, fenced(guest))), Ok(()));
+    assert_eq!(verify(&with_body(&base, unfenced)), Err(VerifyError::ReuseUnfenced(name())));
+    assert_eq!(verify(&with_body(&base, fenced(large))), Err(VerifyError::ReuseTooLarge(name())));
+    assert_eq!(verify(&with_body(&base, inside)), Err(VerifyError::ReuseInsideHost(name())));
+}
