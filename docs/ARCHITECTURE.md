@@ -992,7 +992,7 @@ graph-opt     lower ◄── loop         │
                        └──► autotune ◄── cost-model, runtime
                                │
            quantize ◄── graph, interp, onnx, onnx-proto
-           cli ◄── compiler, runtime, autotune, interp, testkit
+           cli ◄── compiler, runtime, autotune, interp, quantize, testkit
            bench ◄── compiler, runtime, cuda, autotune   (+ cuBLAS via dlopen)
            testkit ◄── graph, graph-opt, interp, onnx, onnx-proto, lower, schedule
            xtask (no ptxc dependencies)

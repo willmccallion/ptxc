@@ -6,6 +6,7 @@ mod conformance;
 mod fuzz;
 mod inspect;
 mod profile;
+mod quantize;
 mod rank;
 mod run;
 mod runner;
@@ -27,5 +28,6 @@ pub(crate) fn run(args: &Args) -> anyhow::Result<ExitCode> {
         Command::CheckModel(check) => check_model::run(check),
         Command::Tune(tune) => tune::run(tune),
         Command::Rank(rank) => rank::run(rank),
+        Command::Quantize(quantize) => quantize::run(quantize),
     }
 }

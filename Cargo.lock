@@ -875,6 +875,7 @@ dependencies = [
  "ptxc-onnx",
  "ptxc-onnx-proto",
  "ptxc-program",
+ "ptxc-quantize",
  "ptxc-runtime",
  "ptxc-target",
  "ptxc-testkit",
