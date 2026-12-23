@@ -7,6 +7,7 @@ mod imagenet;
 mod likelihood;
 mod outputs;
 mod perplexity;
+pub(crate) mod quantized;
 mod score;
 mod sentiment;
 mod tally;
@@ -23,7 +24,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 /// The exit code when the model's accuracy is outside its bounds.
-const OUTSIDE_BOUNDS: u8 = 1;
+pub(super) const OUTSIDE_BOUNDS: u8 = 1;
 
 /// Checks `args.model` in `args.dtype`, and fails outside its bounds.
 pub(crate) fn run(args: &CheckModelArgs) -> anyhow::Result<ExitCode> {
