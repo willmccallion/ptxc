@@ -15,6 +15,9 @@ OPSET = 21
 #: Hugging Face repositories and the revisions their weights are pinned to.
 BERT = ("google-bert/bert-base-uncased", "86b5e0934494bd15c9632b12f734a8a67f723594")
 GPT2 = ("openai-community/gpt2", "607a30d783dfa663caf39e06633721c8d4cfcd7e")
+#: BERT-base fine-tuned on GLUE's SST-2, whose sentiment accuracy M8's
+#: int8 models are scored by (D156).
+BERT_SST2 = ("textattack/bert-base-uncased-SST-2", "95f0f6f859b35c8ff0863ae3cd4e2dbc702c0ae2")
 
 #: The element types a model is exported in, by the name `export` takes.
 DTYPES = {"f32": torch.float32, "f16": torch.float16}
@@ -72,6 +75,20 @@ class HiddenStates(torch.nn.Module):
         return out.last_hidden_state, out.pooler_output
 
 
+class SentenceLogits(torch.nn.Module):
+    """A BERT classifier's logits for each sentence."""
+
+    def __init__(self, model: torch.nn.Module) -> None:
+        super().__init__()
+        self.model = model
+
+    def forward(self, input_ids, attention_mask, token_type_ids):
+        out = self.model(
+            input_ids=input_ids, attention_mask=attention_mask, token_type_ids=token_type_ids
+        )
+        return out.logits
+
+
 class Logits(torch.nn.Module):
     """GPT-2's next-token logits, without a key-value cache."""
 
@@ -125,6 +142,20 @@ def bert_base() -> Export:
     )
 
 
+def bert_sst2() -> Export:
+    from transformers import BertForSequenceClassification
+
+    name, revision = BERT_SST2
+    model = BertForSequenceClassification.from_pretrained(
+        name, revision=revision, attn_implementation="eager"
+    ).eval()
+    ids = tokens()
+    inputs = (ids, torch.ones_like(ids), torch.zeros_like(ids))
+    names = ["input_ids", "attention_mask", "token_type_ids"]
+    sequence = {0: "batch", 1: "sequence"}
+    return Export(SentenceLogits(model).eval(), inputs, names, ["logits"], [sequence] * 3)
+
+
 def gpt2() -> Export:
     from transformers import GPT2LMHeadModel
 
@@ -143,6 +174,7 @@ MODELS: dict[str, Callable[[], Export]] = {
     "resnet50": resnet50,
     "resnet50-unfolded": resnet50_unfolded,
     "bert-base": bert_base,
+    "bert-sst2": bert_sst2,
     "gpt2": gpt2,
 }
 
