@@ -6,11 +6,12 @@
 
 use super::apply::cache::{LoadSite, loads_of};
 use super::error::ScheduleError;
-use super::loop_tree::LoopId;
+use super::loop_tree::{CacheId, LoopId};
 use super::loop_tree::{CacheRead, LocalCache, LoopAnnotation, LoopKind, LoopTree};
+use super::staged_output::{OutputWrite, SharedRoom, StagedTile, staged_tile};
 use crate::compute::{ComputeDef, TensorParamId};
 use crate::lower::{local_extents, slots_at, stored_extents, tile_extents};
-use ptxc_core::{ByteSize, Dim};
+use ptxc_core::{ByteSize, Dim, Idx};
 use ptxc_target::Target;
 
 /// Each cache's tile extents, per axis of its input, once every stage sits
@@ -19,7 +20,7 @@ pub(super) fn check_caches(
     compute: &ComputeDef,
     tree: &LoopTree,
     target: &Target,
-) -> Result<Vec<Vec<Dim>>, ScheduleError> {
+) -> Result<(Vec<Vec<Dim>>, Option<StagedTile>), ScheduleError> {
     for cache in tree.caches() {
         check_placement(compute, tree, cache)?;
     }
@@ -27,8 +28,11 @@ pub(super) fn check_caches(
     check_reindexed(compute, tree)?;
     let tiles = tile_extents(compute, tree)?;
     check_swizzles(compute, tree, &tiles)?;
-    check_shared_memory(compute, tree, &tiles, target)?;
-    Ok(tiles)
+    let staged = staged_output(compute, tree, &tiles, target)?;
+    let own =
+        staged.as_ref().filter(|tile| tile.reuses.is_none()).map(|tile| tile.shared_bytes(tree));
+    check_shared_memory(compute, tree, (&tiles, own), target)?;
+    Ok((tiles, staged))
 }
 
 /// `cache` is at a serial loop of the nest, in a kernel whose reduction
@@ -156,9 +160,25 @@ fn check_swizzles(
 fn check_shared_memory(
     compute: &ComputeDef,
     tree: &LoopTree,
-    tiles: &[Vec<Dim>],
+    (tiles, staged): (&[Vec<Dim>], Option<ByteSize>),
     target: &Target,
 ) -> Result<(), ScheduleError> {
+    let bytes = cache_bytes(compute, tree, tiles)?;
+    let bytes = bytes.saturating_add(staged.map_or(0, ByteSize::get));
+    let limit = target.limits().block.smem;
+    if bytes > u64::from(limit.get()) {
+        return Err(ScheduleError::SharedTooLarge { bytes: ByteSize::new(bytes), limit });
+    }
+    Ok(())
+}
+
+/// The bytes the staged tiles take together, each as many times as its
+/// loop's pipeline has stages.
+fn cache_bytes(
+    compute: &ComputeDef,
+    tree: &LoopTree,
+    tiles: &[Vec<Dim>],
+) -> Result<u64, ScheduleError> {
     let mut bytes: u64 = 0;
     for (cache, extents) in tree.caches().iter().zip(tiles) {
         let slots = slots_at(tree, cache.at).get();
@@ -166,11 +186,45 @@ fn check_shared_memory(
         bytes =
             tile.and_then(|tile| bytes.checked_add(tile)).ok_or(ScheduleError::ExtentOverflow)?;
     }
-    let limit = target.limits().block.smem;
-    if bytes > u64::from(limit.get()) {
-        return Err(ScheduleError::SharedTooLarge { bytes: ByteSize::new(bytes), limit });
+    Ok(bytes)
+}
+
+/// The tile a staged output drains over, if the output is staged, its
+/// chunks as tall as fit a staged input's bytes or the shared memory the
+/// staged inputs leave.
+fn staged_output(
+    compute: &ComputeDef,
+    tree: &LoopTree,
+    tiles: &[Vec<Dim>],
+    target: &Target,
+) -> Result<Option<StagedTile>, ScheduleError> {
+    if tree.output_write() == OutputWrite::Fragments {
+        return Ok(None);
     }
-    Ok(())
+    let staged = cache_bytes(compute, tree, tiles)?;
+    let limit = u64::from(target.limits().block.smem.get());
+    let budget = ByteSize::new(limit.saturating_sub(staged));
+    let host = largest_tile(compute, tree, tiles);
+    Ok(Some(staged_tile(compute, tree, SharedRoom { host, budget })?))
+}
+
+/// The staged input whose buffer, every slot of its pipeline, is the
+/// largest, and its bytes.
+fn largest_tile(
+    compute: &ComputeDef,
+    tree: &LoopTree,
+    tiles: &[Vec<Dim>],
+) -> Option<(CacheId, ByteSize)> {
+    tree.caches()
+        .iter()
+        .zip(tiles)
+        .enumerate()
+        .filter_map(|(at, (cache, extents))| {
+            let slots = slots_at(tree, cache.at).get();
+            let bytes = tile_bytes(compute, cache, extents)?.checked_mul(slots)?;
+            Some((CacheId::new(at), ByteSize::new(bytes)))
+        })
+        .max_by_key(|&(_, bytes)| bytes)
 }
 
 /// The bytes of one copy of `cache`'s tile of `extents` as its buffer

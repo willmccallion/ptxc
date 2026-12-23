@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 3dc73efdeb5799003638a0408e84f0bd874d6e130c02db7257f3d836c13f6b10 # shrinks to dtype = F16, extents = [1, 1, 4, 1], (a_transposed, b_transposed, a_broadcast) = (false, false, false)

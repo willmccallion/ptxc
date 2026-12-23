@@ -6,6 +6,7 @@
 
 use super::error::ScheduleError;
 use super::loop_tree::{CacheId, LoopAnnotation, LoopId, LoopKind, LoopTree, Tensorized};
+use super::staged_output::StagedTile;
 use crate::compute::{ComputeDef, ReduceOp, TensorExpr, TensorParamId};
 use crate::expr::VarId;
 use crate::lower::{operand_layout, tile_steps_with};
@@ -22,6 +23,8 @@ pub(crate) struct TensorizedProduct {
     pub(crate) lhs: Operand,
     /// The operand whose columns are the tile's: `k × n`.
     pub(crate) rhs: Operand,
+    /// The tile its output drains over, if it is staged (D151).
+    pub(crate) staged: Option<StagedTile>,
 }
 
 /// One operand of a tensorized product, and how its staged tile steps.
@@ -60,7 +63,7 @@ pub(super) fn check_tensorized(
     };
     let lhs = layout(lhs, [m, k, n])?;
     let rhs = layout(rhs, [k, n, m])?;
-    Ok(Some(TensorizedProduct { tile, lhs, rhs }))
+    Ok(Some(TensorizedProduct { tile, lhs, rhs, staged: None }))
 }
 
 /// The tile's loops are the innermost serial loops, rows, columns, depth,

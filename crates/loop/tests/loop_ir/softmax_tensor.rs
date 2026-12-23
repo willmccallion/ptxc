@@ -284,3 +284,12 @@ fn a_block_skips_the_copies_of_the_keys_its_own_rows_do_not_see() {
     let guard = printed.lines().find(|line| line.contains("if %key.0 * 16 <"));
     assert_eq!(guard.map(str::trim), Some("if %key.0 * 16 < %row.0.0 * 16 + 16 {"), "{printed}");
 }
+
+#[test]
+fn a_softmax_sum_s_output_is_not_staged() {
+    let compute = typed_attention(EXTENTS, false, DType::F16);
+    let mut schedule = flash(&compute, at_key_steps);
+    schedule.apply(Primitive::StageOutput).unwrap();
+
+    assert_eq!(refusal(schedule), ptxc_loop::StagingError::Softmax.into());
+}

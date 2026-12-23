@@ -207,7 +207,7 @@ impl Lowerer<'_, '_> {
     /// The tile element the thread copies in `round` of `rounds`:
     /// `round * T + t`, for `T` threads and the thread's position `t` in
     /// its block, x fastest.
-    fn tile_element(&mut self, round: ExprId, rounds: Dim) -> ExprId {
+    pub(super) fn tile_element(&mut self, round: ExprId, rounds: Dim) -> ExprId {
         let tree = self.tree;
         let axes = [ThreadAxis::ThreadZ, ThreadAxis::ThreadY, ThreadAxis::ThreadX];
         let mut indices = vec![round];

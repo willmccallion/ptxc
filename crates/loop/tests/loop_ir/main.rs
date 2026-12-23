@@ -32,6 +32,7 @@ mod simplify_rules;
 mod softmax_lower;
 mod softmax_sum;
 mod softmax_tensor;
+mod staged_output;
 mod swizzle;
 mod tensorize;
 mod tensorize_errors;

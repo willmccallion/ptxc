@@ -6,6 +6,7 @@ mod chain;
 mod error;
 mod loop_tree;
 mod primitive;
+mod staged_output;
 mod trace;
 mod validate;
 mod validate_caches;
@@ -22,6 +23,8 @@ pub use loop_tree::{
     Tensorized,
 };
 pub use primitive::{Primitive, RowPadding, SplitFactor, StageCount, ThreadAxis};
+pub use staged_output::{OutputWrite, StagingError};
+pub(crate) use staged_output::{ROW_PADDING_WORDS, StagedTile};
 pub use trace::Trace;
 pub use validate::Validated;
 pub(crate) use validate::{TensorTile, WARP_LANES};
@@ -109,6 +112,7 @@ impl Schedule<Open> {
             Primitive::Pipeline { loop_, stages } => {
                 self.record(step, |tree| tree.pipeline(loop_, stages))
             }
+            Primitive::StageOutput => self.record(step, LoopTree::stage_output),
         }
     }
 

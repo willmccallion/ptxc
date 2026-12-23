@@ -81,15 +81,19 @@ impl Lowerer<'_, '_> {
         let init = self.wrap_loops(&nest.tiles, init);
         let update = self.mma_step(product, &fragments, &nest);
         let update = self.wrap_loops(&nest.steps, update);
-        let store = self.store_output(&ValueExpr::Element(fragments.accumulator.buffer));
         let [m, n, _] = product.tile.loops;
-        let write_back = Stmt::FragmentEach {
-            fragment: fragments.accumulator,
-            row: VarId::new(m.index()),
-            column: VarId::new(n.index()),
-            body: Box::new(store),
+        let write_back = if let Some(staged) = &product.staged {
+            self.staged_write_back((staged, [m, n]), fragments.accumulator, &nest.tiles)
+        } else {
+            let store = self.store_output(&ValueExpr::Element(fragments.accumulator.buffer));
+            let each = Stmt::FragmentEach {
+                fragment: fragments.accumulator,
+                row: VarId::new(m.index()),
+                column: VarId::new(n.index()),
+                body: Box::new(store),
+            };
+            self.wrap_loops(&nest.tiles, each)
         };
-        let write_back = self.wrap_loops(&nest.tiles, write_back);
         let body = [fragments.accumulator.buffer, fragments.lhs.buffer, fragments.rhs.buffer]
             .into_iter()
             .rev()
