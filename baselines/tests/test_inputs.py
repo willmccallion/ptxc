@@ -119,3 +119,14 @@ def test_labels_are_written_as_an_int64_vector(tmp_path):
     labels = numpy_helper.to_array(load_tensor(str(tmp_path / "label_0.pb")))
     assert labels.dtype == np.int64
     assert list(labels) == [5, 0, 999]
+
+
+def test_calibration_sets_interleave_and_set_0_keeps_the_first_pick():
+    spread = list(range(10))
+
+    assert inputs.calibration_set(spread, 0) == [0, 5]
+    assert inputs.calibration_set(spread, 4) == [4, 9]
+    with pytest.raises(ValueError, match="not one of"):
+        inputs.calibration_set(spread, 5)
+    assert inputs.set_suffixed("imagenetv2-64-batch8", 0) == "imagenetv2-64-batch8"
+    assert inputs.set_suffixed("imagenetv2-64-batch8", 2) == "imagenetv2-64-batch8-set2"

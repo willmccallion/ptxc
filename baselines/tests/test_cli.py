@@ -6,7 +6,7 @@ from ptxc_baselines import cli, paths
 
 
 def test_imagenet_takes_the_first_images_of_every_tenth_in_the_list():
-    names = cli.select_images("imagenet", paths.IMAGENET_VAL, count=3)
+    names = cli.select_images("imagenet", paths.IMAGENET_VAL, count=3, calibration=0)
 
     assert names == [
         "ILSVRC2012_val_00000010.JPEG",
@@ -159,3 +159,8 @@ def test_references_are_cached_for_each_part_of_a_set(monkeypatch, tmp_path):
 
     assert cached == [tmp_path / "set" / "part-000", tmp_path / "set" / "part-001"]
     assert last == tmp_path / "set" / "part-001"
+
+
+def test_only_imagenetv2_has_calibration_sets():
+    with pytest.raises(ValueError, match="ImageNetV2"):
+        cli.select_images("imagenet", paths.IMAGENET_VAL, count=3, calibration=1)

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import numpy as np
 import onnx
+import pytest
 from onnx import TensorProto, helper, numpy_helper
 
 from ptxc_baselines import quantize
@@ -179,3 +180,16 @@ def test_feeds_name_each_batch_by_the_models_inputs(tmp_path):
     fed = list(quantize.feeds(source, batches()))
 
     assert [list(feed) for feed in fed] == [["x"]] * 3
+
+
+def test_another_calibration_set_is_suffixed_and_recognised():
+    assert (
+        quantize.quantized_name("bert-sst2", "int8", "entropy", 3) == "bert-sst2-int8-entropy-set3"
+    )
+    assert quantize.is_quantized("resnet50-int8-set4")
+    assert not quantize.is_quantized("resnet50-int8-set5")
+
+
+def test_bert_base_has_one_calibration_set():
+    with pytest.raises(ValueError, match="one set"):
+        quantize.calibration_batches("bert-base", 1)

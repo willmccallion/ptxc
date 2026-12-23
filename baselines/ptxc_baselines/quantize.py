@@ -64,24 +64,40 @@ ENTROPY_OPTIONS = {"num_bins": 4096, "num_quantized_bins": 256}
 DEFAULT_METHOD = "min-max"
 
 
-def quantized_name(model: str, kind: str, method: str = DEFAULT_METHOD) -> str:
-    """The quantized model's name, such as `resnet50-int8`, or
-    `resnet50-int8-percentile` for an int8 model calibrated otherwise."""
+def quantized_name(
+    model: str, kind: str, method: str = DEFAULT_METHOD, calibration: int = 0
+) -> str:
+    """The quantized model's name, such as `resnet50-int8`, suffixed by an
+    int8 model's method other than min-max, as `resnet50-int8-percentile`,
+    and by a calibration set other than D120's, as `resnet50-int8-set2`."""
     name = f"{model}-{kind}"
-    return name if method == DEFAULT_METHOD else f"{name}-{method}"
+    name = name if method == DEFAULT_METHOD else f"{name}-{method}"
+    return inputs.set_suffixed(name, calibration)
 
 
 def is_quantized(name: str) -> bool:
     """Whether `name` names a quantized model this module makes."""
     names = {quantized_name(model, kind) for model in QUANTIZABLE for kind in KINDS}
-    names |= {quantized_name(model, "int8", method) for model in QUANTIZABLE for method in METHODS}
+    names |= {
+        quantized_name(model, "int8", method, calibration)
+        for model in QUANTIZABLE
+        for method in METHODS
+        for calibration in range(inputs.CALIBRATION_SETS)
+    }
     return name in names
 
 
-def calibration_batches(model: str) -> list[list[np.ndarray]]:
-    """The calibration data for `model`, as batches of its graph inputs."""
+def calibration_batches(model: str, calibration: int = 0) -> list[list[np.ndarray]]:
+    """The calibration data for `model`, as batches of its graph inputs:
+    calibration set `calibration` of ImageNetV2's images or SST-2's
+    training sentences, or for BERT-base D120's random sequences."""
+    if model == "bert-base" and calibration != 0:
+        raise ValueError("BERT-base calibrates on one set of random sequences")
     if model == "resnet50":
-        names = inputs.imagenet_v2_names(paths.IMAGENET_V2, CALIBRATION_IMAGES)
+        spread = inputs.imagenet_v2_names(
+            paths.IMAGENET_V2, CALIBRATION_IMAGES * inputs.CALIBRATION_SETS
+        )
+        names = inputs.calibration_set(spread, calibration)
         images = inputs.imagenet_inputs(paths.IMAGENET_V2, names)
         return [[images[start : start + CALIBRATION_BATCH]] for start in batch_starts(len(images))]
     if model == "bert-base":
@@ -92,7 +108,7 @@ def calibration_batches(model: str) -> list[list[np.ndarray]]:
         ]
     if model == "bert-sst2":
         texts, _ = sst2.sentences(paths.SST2_TRAIN)
-        chosen = sst2.evenly_spaced(sst2.CALIBRATION_SENTENCES, len(texts))
+        chosen = sst2.calibration_choice(sst2.CALIBRATION_SENTENCES, len(texts), calibration)
         tensors = sst2.tokenized([texts[i] for i in chosen])
         return [
             [tensor[start : start + CALIBRATION_BATCH] for tensor in tensors]
@@ -112,13 +128,14 @@ def feeds(model_path: Path, batches: list[list[np.ndarray]]) -> Iterator[dict[st
         yield dict(zip(names, batch, strict=True))
 
 
-def quantize(model: str, kind: str, method: str = DEFAULT_METHOD) -> Path:
+def quantize(model: str, kind: str, method: str = DEFAULT_METHOD, calibration: int = 0) -> Path:
     """Quantizes the exported f32 `model` statically to `kind`, int8 by
-    `method`, writing it beside the exports, and returns its path."""
-    if kind == "fp8" and method != DEFAULT_METHOD:
-        raise ValueError("FP8 models are scaled by their maxima (D122)")
-    out = paths.model_path(quantized_name(model, kind, method))
-    source, batches = paths.model_path(model), calibration_batches(model)
+    `method` on calibration set `calibration`, writing it beside the
+    exports, and returns its path."""
+    if kind == "fp8" and (method != DEFAULT_METHOD or calibration != 0):
+        raise ValueError("FP8 models are scaled by their maxima on D120's data (D122)")
+    out = paths.model_path(quantized_name(model, kind, method, calibration))
+    source, batches = paths.model_path(model), calibration_batches(model, calibration)
     if kind == "fp8":
         quantize_fp8(source, out, batches)
     else:
