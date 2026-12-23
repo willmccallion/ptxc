@@ -819,7 +819,7 @@ dependencies = [
 
 [[package]]
 name = "ptxc-autotune"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ptxc-codegen",
  "ptxc-compiler",
@@ -837,7 +837,7 @@ dependencies = [
 
 [[package]]
 name = "ptxc-bench"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "clap",
  "ptxc-autotune",
@@ -858,7 +858,7 @@ dependencies = [
 
 [[package]]
 name = "ptxc-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
@@ -887,7 +887,7 @@ dependencies = [
 
 [[package]]
 name = "ptxc-codegen"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ptxc-core",
  "ptxc-loop",
@@ -899,7 +899,7 @@ dependencies = [
 
 [[package]]
 name = "ptxc-compiler"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "proptest",
  "ptxc-codegen",
@@ -918,14 +918,14 @@ dependencies = [
 
 [[package]]
 name = "ptxc-core"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "ptxc-cost-model"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ptxc-core",
  "ptxc-loop",
@@ -936,7 +936,7 @@ dependencies = [
 
 [[package]]
 name = "ptxc-cuda"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ptxc-core",
  "thiserror",
@@ -944,7 +944,7 @@ dependencies = [
 
 [[package]]
 name = "ptxc-graph"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ptxc-core",
  "thiserror",
@@ -952,7 +952,7 @@ dependencies = [
 
 [[package]]
 name = "ptxc-graph-opt"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ptxc-core",
  "ptxc-graph",
@@ -963,7 +963,7 @@ dependencies = [
 
 [[package]]
 name = "ptxc-interp"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libm",
  "ptxc-core",
@@ -973,7 +973,7 @@ dependencies = [
 
 [[package]]
 name = "ptxc-loop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "libm",
  "proptest",
@@ -985,7 +985,7 @@ dependencies = [
 
 [[package]]
 name = "ptxc-lower"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ptxc-core",
  "ptxc-graph",
@@ -996,7 +996,7 @@ dependencies = [
 
 [[package]]
 name = "ptxc-onnx"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "prost",
  "ptxc-core",
@@ -1008,14 +1008,14 @@ dependencies = [
 
 [[package]]
 name = "ptxc-onnx-proto"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "prost",
 ]
 
 [[package]]
 name = "ptxc-program"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ptxc-core",
  "ptxc-target",
@@ -1026,7 +1026,7 @@ dependencies = [
 
 [[package]]
 name = "ptxc-quantize"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ptxc-core",
  "ptxc-graph",
@@ -1038,7 +1038,7 @@ dependencies = [
 
 [[package]]
 name = "ptxc-runtime"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "proptest",
  "ptxc-codegen",
@@ -1057,7 +1057,7 @@ dependencies = [
 
 [[package]]
 name = "ptxc-schedule"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "proptest",
  "ptxc-core",
@@ -1071,7 +1071,7 @@ dependencies = [
 
 [[package]]
 name = "ptxc-target"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "ptxc-core",
  "thiserror",
@@ -1079,7 +1079,7 @@ dependencies = [
 
 [[package]]
 name = "ptxc-testkit"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "proptest",
  "prost",
@@ -1101,7 +1101,7 @@ dependencies = [
 
 [[package]]
 name = "ptxc-xtask"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "flate2",
  "prost-build",
