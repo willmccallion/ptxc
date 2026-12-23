@@ -246,6 +246,17 @@ not checked element by element: its outputs must stray from the f32
 model's reference no further than ONNX Runtime's run of the same QDQ file
 does, within 25%, at the median and the 99th percentile (D121).
 
+`ptxc quantize` calibrates a float model on the GPU and writes its QDQ
+model (D153). On D120's calibration data its min-max models must equal
+ONNX Runtime's int8 files, every weight exactly and every scale within
+1e-5, which ignored tests check:
+
+```
+uv run --project baselines ptxc-baselines images --source imagenetv2 --count 64 --batch 8
+uv run --project baselines ptxc-baselines random --model bert-base --batch 32 --sequence 128 --seed 1
+cargo test --release -p ptxc-cli --features gpu --test model -- --ignored quantize
+```
+
 `ptxc check-model` checks M4's and M6's accuracy bounds on the GPU (D89,
 D123):
 

@@ -16,6 +16,8 @@ use ptxc_onnx_proto::{
 use std::path::Path;
 use std::process::{Command, Output};
 
+mod quantize;
+
 fn f32_info(name: &str, dims: &[i64]) -> ValueInfoProto {
     let dims: Vec<dimension::Value> = dims.iter().map(|&d| dimension::Value::DimValue(d)).collect();
     info(name, &dims)

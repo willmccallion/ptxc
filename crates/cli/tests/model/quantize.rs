@@ -1,0 +1,175 @@
+//! `ptxc quantize` on the MLP, calibrated on one batch of its input.
+
+use crate::{ptxc, write_model};
+
+#[test]
+fn quantize_reports_a_missing_calibration_set_before_using_the_gpu() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = write_model(dir.path());
+    let missing = dir.path().join("missing");
+
+    let output = ptxc(&[
+        "quantize".as_ref(),
+        model.as_os_str(),
+        "--calibration".as_ref(),
+        missing.as_os_str(),
+        "-o".as_ref(),
+        dir.path().join("out.onnx").as_os_str(),
+    ]);
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("missing"), "{stderr}");
+}
+
+#[cfg(feature = "gpu")]
+mod gpu {
+    use crate::ptxc;
+    use prost::Message;
+    use ptxc_core::{Dim, HostTensor, Shape, TensorData};
+    use ptxc_onnx::{tensor_from_proto, tensor_to_bytes};
+    use ptxc_onnx_proto::ModelProto;
+    use std::path::Path;
+
+    /// The calibration batch: `x` of shape `[2, 4]`, whose largest magnitude is 12.7.
+    fn calibration_set(dir: &Path) -> std::path::PathBuf {
+        let set = dir.join("calibration");
+        std::fs::create_dir(&set).unwrap();
+        let values = vec![1.0, -12.7, 0.5, 3.0, -2.0, 0.25, 4.0, -1.5];
+        let shape = Shape::new(vec![Dim::new(2), Dim::new(4)]).unwrap();
+        let x = HostTensor::new(shape, TensorData::F32(values)).unwrap();
+        std::fs::write(set.join("input_0.pb"), tensor_to_bytes(&x, "x").unwrap()).unwrap();
+        set
+    }
+
+    /// The f32 scale `name` of the QDQ model at `path`.
+    fn scale(path: &Path, name: &str) -> f32 {
+        let TensorData::F32(scale) = initializers(path).remove(name).unwrap().into_parts().1 else {
+            panic!("{name} is not f32")
+        };
+        scale[0]
+    }
+
+    /// `h = x w1` of the MLP's calibration batch, by hand: `w1` holds
+    /// `(n % 7) / 4 - 1/2` in row-major order.
+    fn largest_h() -> f32 {
+        let x = [[1.0_f32, -12.7, 0.5, 3.0], [-2.0, 0.25, 4.0, -1.5]];
+        let w1 = |row: usize, column: usize| {
+            f32::from(u8::try_from((row * 8 + column) % 7).unwrap()).mul_add(0.25, -0.5)
+        };
+        x.iter()
+            .flat_map(|row| (0..8).map(move |j| (0..4).map(|k| row[k] * w1(k, j)).sum::<f32>()))
+            .fold(0.0, |largest, h: f32| largest.max(h.abs()))
+    }
+
+    #[test]
+    fn quantize_sizes_the_batch_and_reads_external_weights_beside_the_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = crate::batched_with_external_weights(dir.path());
+        let calibration = calibration_set(dir.path());
+        let out = dir.path().join("mlp-int8.onnx");
+        let elsewhere = tempfile::tempdir().unwrap();
+
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_ptxc"))
+            .args([
+                "quantize".as_ref(),
+                model.as_os_str(),
+                "--calibration".as_ref(),
+                calibration.as_os_str(),
+                "-o".as_ref(),
+                out.as_os_str(),
+                "--dim".as_ref(),
+                "batch=2".as_ref(),
+            ])
+            .current_dir(elsewhere.path())
+            .output()
+            .unwrap();
+
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(scale(&out, "x_scale"), 0.1);
+        let expected = largest_h() / 127.0;
+        let h = scale(&out, "h_scale");
+        assert!((h - expected).abs() <= expected * 1e-5, "{h} against {expected}");
+        let compiled = ptxc(&[
+            "compile".as_ref(),
+            out.as_os_str(),
+            "-o".as_ref(),
+            dir.path().join("mlp-int8.ptxc").as_os_str(),
+            "--dim".as_ref(),
+            "batch=2".as_ref(),
+        ]);
+        assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+    }
+
+    /// Every initializer of `model`, by name.
+    fn initializers(model: &Path) -> std::collections::HashMap<String, HostTensor> {
+        let proto = ModelProto::decode(std::fs::read(model).unwrap().as_slice()).unwrap();
+        let graph = proto.graph.unwrap();
+        graph
+            .initializer
+            .iter()
+            .map(|tensor| (tensor.name.clone().unwrap(), tensor_from_proto(tensor, None).unwrap()))
+            .collect()
+    }
+
+    /// Quantizes the f32 export `model` on its calibration set as D120's
+    /// recipe does, and checks every grid and weight against ONNX
+    /// Runtime's file: weights and biases exactly, scales within float
+    /// rounding of a GPU's maxima against a CPU's.
+    fn matches_onnx_runtime(model: &str, calibration: &str, dims: &[&str]) {
+        let root = ptxc_testkit::data::workspace_root().unwrap().join("data");
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("int8.onnx");
+        let source = root.join("models").join(model).join("model.onnx");
+        let calibration = root.join("inputs").join(calibration);
+        let mut args: Vec<&std::ffi::OsStr> = vec![
+            "quantize".as_ref(),
+            source.as_os_str(),
+            "--calibration".as_ref(),
+            calibration.as_os_str(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ];
+        for dim in dims {
+            args.extend::<[&std::ffi::OsStr; 2]>(["--dim".as_ref(), dim.as_ref()]);
+        }
+        let output = ptxc(&args);
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+
+        let ours = initializers(&out);
+        let theirs =
+            initializers(&root.join("models").join(format!("{model}-int8")).join("model.onnx"));
+        assert_eq!(ours.len(), theirs.len());
+        for (name, expected) in &theirs {
+            let actual = &ours[name];
+            match (actual.data(), expected.data()) {
+                (TensorData::F32(actual), TensorData::F32(expected))
+                    if name.ends_with("_scale") =>
+                {
+                    for (a, e) in actual.iter().zip(expected) {
+                        assert!((a - e).abs() <= e * 1e-5, "{name}: {a} against {e}");
+                    }
+                }
+                (actual, expected) => {
+                    assert_eq!(actual.to_le_bytes(), expected.to_le_bytes(), "{name}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the f32 and ONNX Runtime int8 ResNet-50 and its calibration set"]
+    fn min_max_quantizes_resnet50_as_onnx_runtime_does() {
+        matches_onnx_runtime("resnet50", "imagenetv2-64-batch8", &["batch=8"]);
+    }
+
+    #[test]
+    #[ignore = "needs the f32 and ONNX Runtime int8 BERT-base and its calibration set"]
+    fn min_max_quantizes_bert_base_as_onnx_runtime_does() {
+        matches_onnx_runtime(
+            "bert-base",
+            "bert-base-batch32-sequence128-seed1",
+            &["batch=32", "sequence=128"],
+        );
+    }
+}

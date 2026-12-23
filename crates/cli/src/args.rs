@@ -37,6 +37,26 @@ pub(crate) enum Command {
     Tune(TuneArgs),
     /// Report how well each cost model ranks a model's tuning records.
     Rank(RankArgs),
+    /// Quantize a float ONNX model to int8, calibrated on the GPU, as a QDQ model.
+    Quantize(QuantizeArgs),
+}
+
+/// `ptxc quantize`'s arguments.
+#[derive(Debug, clap::Args)]
+pub(crate) struct QuantizeArgs {
+    /// The f32 ONNX model.
+    pub(crate) model: PathBuf,
+    /// The calibration data: an input set, or a directory of them in
+    /// `part-<k>/`, each a batch of the model's inputs.
+    #[arg(long, value_name = "DIR")]
+    pub(crate) calibration: PathBuf,
+    /// The QDQ model to write.
+    #[arg(short, long)]
+    pub(crate) out: PathBuf,
+    /// A size for a symbolic dimension, such as `batch=8`, that each
+    /// calibration batch has.
+    #[arg(long = "dim", value_name = "NAME=SIZE", value_parser = parse_dim)]
+    pub(crate) dims: Vec<(String, Dim)>,
 }
 
 /// `ptxc rank`'s arguments.
