@@ -5,7 +5,7 @@
 use super::observe::Observer;
 use crate::args::Method;
 use anyhow::Context;
-use ptxc_quantize::{Calibrator, MinMax, Percentile, Threshold, Thresholds};
+use ptxc_quantize::{Calibrator, Entropy, MinMax, Percentile, Threshold, Thresholds};
 use std::path::PathBuf;
 
 /// Each observed activation's threshold over every batch, by `method`.
@@ -21,6 +21,7 @@ pub(super) fn calibrate(
         Method::Percentile => {
             pass(observer, batches, ranges.into_iter().map(Percentile::new).collect())?
         }
+        Method::Entropy => pass(observer, batches, ranges.into_iter().map(Entropy::new).collect())?,
     };
     Ok(observer.activations().iter().cloned().zip(thresholds).collect())
 }

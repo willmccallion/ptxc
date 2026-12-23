@@ -250,13 +250,18 @@ does, within 25%, at the median and the 99th percentile (D121).
 model (D153). On D120's calibration data its min-max and percentile
 models must equal ONNX Runtime's int8 files made by the same method
 (D154), every weight exactly and every scale within 1e-5, which ignored
-tests check:
+tests check. Entropy calibration is TensorRT's, not ONNX Runtime's
+(D155), so its thresholds are pinned instead to those NVIDIA's ModelOpt
+computes on the same histograms; the entropy models below are for M8's
+accuracy comparison:
 
 ```
 uv run --project baselines ptxc-baselines images --source imagenetv2 --count 64 --batch 8
 uv run --project baselines ptxc-baselines random --model bert-base --batch 32 --sequence 128 --seed 1
 uv run --project baselines ptxc-baselines quantize --model resnet50 --dtype int8 --method percentile
 uv run --project baselines ptxc-baselines quantize --model bert-base --dtype int8 --method percentile
+uv run --project baselines ptxc-baselines quantize --model resnet50 --dtype int8 --method entropy
+uv run --project baselines ptxc-baselines quantize --model bert-base --dtype int8 --method entropy
 cargo test --release -p ptxc-cli --features gpu --test model -- --ignored quantize
 ```
 

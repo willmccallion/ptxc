@@ -69,6 +69,9 @@ pub(crate) enum Method {
     MinMax,
     /// The magnitude below which 99.999% of its values lie.
     Percentile,
+    /// The clip whose int8 quantization loses the least information, as
+    /// TensorRT's entropy calibration picks it.
+    Entropy,
 }
 
 impl Method {
@@ -77,6 +80,7 @@ impl Method {
         match self {
             Self::MinMax => "min-max",
             Self::Percentile => "percentile",
+            Self::Entropy => "entropy",
         }
     }
 }

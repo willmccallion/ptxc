@@ -139,6 +139,51 @@ mod gpu {
         assert!((f64::from(x) - expected).abs() < 1e-7, "{x} against {expected}");
     }
 
+    /// A calibration batch of 4096 rows of the batched MLP's `x`, 16384
+    /// values spread as an exponential of mean 5: `-5 ln(1 - (k + 1/2) / n)`.
+    fn exponential_set(dir: &Path) -> std::path::PathBuf {
+        let set = dir.join("exponential");
+        std::fs::create_dir(&set).unwrap();
+        let count = 16_384_u32;
+        let values = (0..count)
+            .map(|k| {
+                let quantile = (f64::from(k) + 0.5) / f64::from(count);
+                ptxc_core::convert::f64_to_f32(-(1.0 - quantile).ln() * 5.0)
+            })
+            .collect();
+        let shape = Shape::new(vec![Dim::new(4096), Dim::new(4)]).unwrap();
+        let x = HostTensor::new(shape, TensorData::F32(values)).unwrap();
+        std::fs::write(set.join("input_0.pb"), tensor_to_bytes(&x, "x").unwrap()).unwrap();
+        set
+    }
+
+    #[test]
+    fn entropy_clips_a_long_tail_as_modelopt_does() {
+        let _gpu = gpu();
+        let dir = tempfile::tempdir().unwrap();
+        let model = crate::batched_with_external_weights(dir.path());
+        let calibration = exponential_set(dir.path());
+        let out = dir.path().join("mlp-int8.onnx");
+
+        let output = ptxc(&[
+            "quantize".as_ref(),
+            model.as_os_str(),
+            "--calibration".as_ref(),
+            calibration.as_os_str(),
+            "-o".as_ref(),
+            out.as_os_str(),
+            "--dim".as_ref(),
+            "batch=4096".as_ref(),
+            "--method".as_ref(),
+            "entropy".as_ref(),
+        ]);
+
+        // ModelOpt's `_compute_amax_entropy` on this histogram clips at bin
+        // 1832 of 2048, 46.503136 of the range 51.98604.
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(scale(&out, "x_scale"), 0.366_166_4);
+    }
+
     /// Every initializer of `model`, by name.
     fn initializers(model: &Path) -> std::collections::HashMap<String, HostTensor> {
         let proto = ModelProto::decode(std::fs::read(model).unwrap().as_slice()).unwrap();
