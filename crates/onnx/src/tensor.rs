@@ -5,6 +5,8 @@ use ptxc_core::float::{Bf16, F8E4M3Fn, F8E5M2, F16};
 use ptxc_core::{DType, Dim, HostTensor, Shape, TensorData};
 use ptxc_onnx_proto::TensorProto;
 use ptxc_onnx_proto::tensor_proto::{DataLocation, DataType};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path};
 
 /// The element type an ONNX `data_type` code names, if ptxc supports it.
@@ -157,23 +159,38 @@ fn read_external(proto: &TensorProto, model_dir: Option<&Path>) -> Result<Vec<u8
     let path = model_dir
         .ok_or(ImportErrorKind::Missing("the model's directory, for external data"))?
         .join(relative);
-    let bytes = std::fs::read(&path)
-        .map_err(|source| ImportErrorKind::ExternalData { path: path.clone(), source })?;
     let number = |key: &'static str| {
         entry(key)
             .map(|text| {
-                text.parse::<usize>()
+                text.parse::<u64>()
                     .map_err(|_| invalid("external data", format!("{key} {text:?} is not a size")))
             })
             .transpose()
     };
-    let offset = number("offset")?.unwrap_or(0);
-    let length = number("length")?.unwrap_or_else(|| bytes.len().saturating_sub(offset));
-    let end = offset.checked_add(length).filter(|&end| end <= bytes.len());
-    end.map(|end| bytes[offset..end].to_vec()).ok_or_else(|| {
+    let (offset, length) = (number("offset")?.unwrap_or(0), number("length")?);
+    let bytes = read_range(&path, offset, length)
+        .map_err(|source| ImportErrorKind::ExternalData { path: path.clone(), source })?;
+    bytes.ok_or_else(|| {
+        let length = length.map_or_else(String::new, |length| format!("+{length}"));
         invalid(
             "external data",
-            format!("{} has no bytes {offset}..{offset}+{length}", path.display()),
+            format!("{} has no bytes {offset}..{offset}{length}", path.display()),
         )
     })
+}
+
+/// The `length` bytes of the file at `path` from `offset`, or all from there
+/// on if it names none; `None` if the file is too short. Only those bytes
+/// are read, as one file holds every weight of a model past protobuf's 2 GB.
+fn read_range(path: &Path, offset: u64, length: Option<u64>) -> std::io::Result<Option<Vec<u8>>> {
+    let mut file = File::open(path)?;
+    let Some(rest) = file.metadata()?.len().checked_sub(offset) else { return Ok(None) };
+    let length = length.unwrap_or(rest);
+    if length > rest {
+        return Ok(None);
+    }
+    let _: u64 = file.seek(SeekFrom::Start(offset))?;
+    let mut bytes = Vec::new();
+    let _: usize = file.take(length).read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
 }
