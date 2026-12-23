@@ -69,10 +69,9 @@ pub(super) fn register_arrays(kernel: &LoweredKernel) -> HashSet<BufferId> {
 }
 
 /// The buffers some access reaches at an index that is not a constant. A
-/// vectorized loop selected as one vector access reaches its target's
-/// run from the constant element its first iteration stores to, and its
-/// source's at the loop's variable, so a local source stays in memory,
-/// where a vector load reads it.
+/// vectorized loop selected as one vector access reaches its target's and
+/// its source's runs from the constant elements its first iteration
+/// stores to and loads from.
 struct Computed<'k> {
     kernel: &'k LoweredKernel,
     buffers: HashSet<BufferId>,
@@ -89,8 +88,10 @@ impl Computed<'_> {
                 if first_element(self.kernel, *var, index).is_none() {
                     let _new = self.buffers.insert(target);
                 }
-                if let Some((source, at)) = run.source {
-                    self.access(source, at);
+                if let Some((source, at)) = run.source
+                    && first_element(self.kernel, *var, at).is_none()
+                {
+                    let _new = self.buffers.insert(source);
                 }
             }
             Stmt::For { body, .. } | Stmt::Let { body, .. } | Stmt::Alloc { body, .. } => {
