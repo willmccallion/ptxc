@@ -3961,3 +3961,26 @@ the old one.
   its symbolic dimensions, ops and metadata, so ptxc's calibration can be
   run, and timed, by every runtime, and compared with ONNX Runtime's on
   the same compiler.
+
+## D154. Histogram calibration bins each batch over a range a min-max pass fixes
+
+- **Context:** percentile and entropy calibration (M8, #70) read a
+  histogram of each activation's magnitudes. ONNX Runtime gathers every
+  batch's values before binning them between their smallest and largest
+  magnitudes; TensorRT's histogram calibrator runs the data twice, first
+  for each tensor's range, then binning over `[0, range]`.
+- **Options:** hold every batch's activations, which for BERT-base at
+  batch 32 is several gigabytes on the host; grow the bins as batches
+  exceed them, which makes the edges depend on the batches' order; or
+  two passes, as TensorRT.
+- **Choice:** two passes. `MinMax` finds each activation's range, and a
+  histogram of 2048 equal bins over `[0, range]` counts its magnitudes,
+  one batch at a time. Percentile calibration, as ONNX Runtime's default,
+  takes the lower edge of the first bin at which the cumulative share of
+  magnitudes reaches 99.999%.
+- **Reason:** memory stays one batch's activations, and the thresholds do
+  not depend on the order of the batches. Where an activation takes zero,
+  as nearly all do, the bins are ONNX Runtime's: ptxc's percentile
+  ResNet-50 and BERT-base equal its files, every weight exactly and the
+  activation scales within 2e-6, while their scales sit a median 34%
+  below min-max's.
