@@ -4036,3 +4036,55 @@ the old one.
   head, so it exercises the encoder the suites time. The model scores
   92.43% (806 of 872), its card's figure, in PyTorch and in ptxc in f32
   and f16, which pick the same class for every sentence.
+
+## D157. Calibration takes the least squared error, and entropy may not err more than the range
+
+- **Context:** M8's exit (#70) puts ptxc's calibrations within 0.5 points
+  of ONNX Runtime's. Measured once, the bound is finer than the noise: two
+  min-max files of the SST-2 BERT-base (D156) equal but for float rounding
+  disagree on 29 of 872 sentences in ONNX Runtime and 30 in ptxc. Averaged
+  over five calibration sets, entropy calibration (D155) missed it on
+  BERT by 3.76 points: 79.11% against 82.87%, and min-max's 89.56%.
+- **Cause:** divergence counts how many values a clip moves, not how far.
+  It clips some layer norms' and GELUs' outputs to 6 to 9% of their range,
+  discarding the few large channels BERT relies on. ptxc's thresholds
+  there equal ModelOpt's arithmetic within 1e-6, so the method is at
+  fault, not its implementation.
+- **Options:** min-max for layer norms and GELUs by name, which fits one
+  architecture; ONNX Runtime's signed search, which costs ResNet-50 five
+  points; or squared error, which weighs a clipped value by its distance
+  and reads the same histogram.
+- **Choice:**
+  - `--method mse`, the default, takes the clip whose int8 grid has the
+    least squared error, after ModelOpt's `_compute_amax_mse`. ptxc tries
+    bins' upper edges where ModelOpt tries their centres, so the range is
+    a candidate and the threshold never errs more than min-max's.
+  - `--method entropy` keeps ModelOpt's clip only where its squared error
+    is no more than the whole range's, and otherwise takes the range.
+  - The exit averages five disjoint calibration sets of 64 inputs, set 0
+    being D120's, and is one-sided: ptxc's mean top-1 may be at most 0.5
+    points below ONNX Runtime's. This revises the roadmap's bound, which
+    a better calibration would fail.
+- **Result:** mean top-1 over the five sets, every file run by ptxc; f32
+  scores 76.58% and 92.43%. `mse`, which ONNX Runtime lacks, is set
+  against its best method, percentile.
+
+  | Model | Method | ptxc | ONNX Runtime | Gap |
+  |---|---|---|---|---|
+  | ResNet-50 | min-max | 76.01% | 76.06% | -0.05 |
+  | ResNet-50 | percentile | 76.40% | 76.25% | +0.14 |
+  | ResNet-50 | entropy | 76.01% | 70.59% | +5.42 |
+  | ResNet-50 | mse | 76.18% | 76.25% | -0.07 |
+  | BERT-base, SST-2 | min-max | 89.56% | 89.38% | +0.18 |
+  | BERT-base, SST-2 | percentile | 90.00% | 90.05% | -0.05 |
+  | BERT-base, SST-2 | entropy | 89.45% | 82.87% | +6.58 |
+  | BERT-base, SST-2 | mse | 91.31% | 90.05% | +1.26 |
+
+- **Reason:** both changes were chosen on inputs in neither the
+  calibration sets nor the graded ones, 320 of SST-2's training sentences
+  and 320 of ImageNetV2's images, where `mse` left logits nearer f32's
+  than min-max and percentile did on all five sets of both models. The
+  graded inputs showed the miss and which tensors caused it; the methods
+  that answer it were scored on them once, after the code was final.
+- **Supersedes:** D155's entropy threshold, where its clip errs more than
+  the range.

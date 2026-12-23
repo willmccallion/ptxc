@@ -252,8 +252,9 @@ models must equal ONNX Runtime's int8 files made by the same method
 (D154), every weight exactly and every scale within 1e-5, which ignored
 tests check. Entropy calibration is TensorRT's, not ONNX Runtime's
 (D155), so its thresholds are pinned instead to those NVIDIA's ModelOpt
-computes on the same histograms; the entropy models below are for M8's
-accuracy comparison:
+computes on the same histograms, where their clip errs no more than the
+range (D157); the entropy models below are for M8's accuracy
+comparison:
 
 ```
 uv run --project baselines ptxc-baselines images --source imagenetv2 --count 64 --batch 8

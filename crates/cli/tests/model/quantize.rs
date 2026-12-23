@@ -91,6 +91,8 @@ mod gpu {
                 out.as_os_str(),
                 "--dim".as_ref(),
                 "batch=2".as_ref(),
+                "--method".as_ref(),
+                "min-max".as_ref(),
             ])
             .current_dir(elsewhere.path())
             .output()
@@ -157,15 +159,15 @@ mod gpu {
         set
     }
 
-    #[test]
-    fn entropy_clips_a_long_tail_as_modelopt_does() {
+    /// The scale of the batched MLP's `x`, calibrated on `exponential_set`
+    /// with `method` given to `ptxc quantize`, if any.
+    fn exponential_scale(method: &[&str]) -> f32 {
         let _gpu = gpu();
         let dir = tempfile::tempdir().unwrap();
         let model = crate::batched_with_external_weights(dir.path());
         let calibration = exponential_set(dir.path());
         let out = dir.path().join("mlp-int8.onnx");
-
-        let output = ptxc(&[
+        let mut args: Vec<&std::ffi::OsStr> = vec![
             "quantize".as_ref(),
             model.as_os_str(),
             "--calibration".as_ref(),
@@ -174,14 +176,27 @@ mod gpu {
             out.as_os_str(),
             "--dim".as_ref(),
             "batch=4096".as_ref(),
-            "--method".as_ref(),
-            "entropy".as_ref(),
-        ]);
+        ];
+        args.extend(method.iter().map(std::ffi::OsStr::new));
 
+        let output = ptxc(&args);
+
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        scale(&out, "x_scale")
+    }
+
+    #[test]
+    fn entropy_clips_a_long_tail_as_modelopt_does() {
         // ModelOpt's `_compute_amax_entropy` on this histogram clips at bin
         // 1832 of 2048, 46.503136 of the range 51.98604.
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        assert_eq!(scale(&out, "x_scale"), 0.366_166_4);
+        assert_eq!(exponential_scale(&["--method", "entropy"]), 0.366_166_4);
+    }
+
+    #[test]
+    fn the_default_method_clips_a_long_tail_at_its_least_error() {
+        // An exhaustive search in NumPy clips this histogram at bin 1885.
+        assert_eq!(exponential_scale(&[]), 0.376_759_65);
+        assert_eq!(exponential_scale(&["--method", "mse"]), 0.376_759_65);
     }
 
     /// Every initializer of `model`, by name.
