@@ -11,6 +11,7 @@
 
 use crate::rule::{RuleError, ScheduleRule, Sketch, stage_schedule};
 use crate::rules::flash::{self, FlashAttention};
+use crate::rules::key_warps::{self, KeyWarps};
 use crate::rules::products::{CudaCoreProduct, TensorCoreProduct};
 use crate::rules::softmax::is_softmax_sum;
 use crate::rules::warp_gemv::{self, WarpGemv};
@@ -20,11 +21,12 @@ use ptxc_target::Target;
 use std::sync::Arc;
 
 /// Every rule, in the order the defaults prefer them.
-const RULES: [&dyn ScheduleRule; 8] = [
+const RULES: [&dyn ScheduleRule; 9] = [
     &WarpGemv,
     &TensorCoreProduct,
     &CudaCoreProduct,
     &FlashAttention,
+    &KeyWarps,
     &THREAD_PER_ROW,
     &THREAD_PER_OUTPUT,
     &BLOCK_PER_ROW,
@@ -72,6 +74,9 @@ fn default_rule(compute: &ComputeDef, target: &Target) -> &'static dyn ScheduleR
     }
     if flash::is_default(compute, target) {
         return &FlashAttention;
+    }
+    if key_warps::is_default(compute) {
+        return &KeyWarps;
     }
     if is_softmax_sum(compute) {
         return &THREAD_PER_ROW;

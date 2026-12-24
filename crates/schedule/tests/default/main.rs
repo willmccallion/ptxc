@@ -265,11 +265,56 @@ fn half_precision_attention_whose_tiles_divide_it_takes_flash_attention() {
 
     assert_eq!(sketch.rule(), "flash_attention");
     assert_eq!(sketch.default_point(&target), ptxc_schedule::Point::new(vec![4, 32, 2]));
-    assert_eq!(rules(&half), ["flash_attention", "thread_per_row"]);
-    assert_eq!(ptxc_schedule::default_sketch(&odd, &target).rule(), "thread_per_row");
-    assert_eq!(rules(&single), ["thread_per_row"]);
+    assert_eq!(rules(&half), ["flash_attention", "key_warps", "thread_per_row"]);
+    assert_eq!(ptxc_schedule::default_sketch(&odd, &target).rule(), "key_warps");
+    assert_eq!(rules(&single), ["key_warps", "thread_per_row"]);
     let (_, launch) = scheduled(half);
     assert_eq!(launch_dims(launch), ([2, 1, 1], [32, 4, 1]));
+}
+
+/// The rule and point `rows` rows of f32 attention over `keys` keys of
+/// `size` elements take by default.
+fn default_choice([rows, keys, size]: [u64; 3]) -> (&'static str, Vec<u64>) {
+    let target = preset(SmVersion::SM_89).unwrap();
+    let extents = Attention { rows, keys, depth: size, width: size };
+    let sketch = ptxc_schedule::default_sketch(&attention(extents, false), &target);
+    (sketch.rule(), sketch.default_point(&target).values().to_vec())
+}
+
+#[test]
+fn few_rows_share_their_keys_between_warps_and_many_take_a_thread_each() {
+    assert_eq!(default_choice([1, 64, 64]), ("key_warps", vec![32, 2]));
+    assert_eq!(default_choice([33, 64, 64]), ("key_warps", vec![16, 2]));
+    assert_eq!(default_choice([4096, 64, 64]), ("key_warps", vec![4, 2]));
+    assert_eq!(default_choice([4097, 64, 64]).0, "thread_per_row");
+    // Elements and depth shorter than a warp leave lanes idle.
+    assert_eq!(default_choice([1, 64, 31]).0, "thread_per_row");
+    assert_eq!(default_choice([1, 0, 64]).0, "thread_per_row");
+}
+
+#[test]
+fn every_point_of_key_warps_computes_the_thread_per_row_result() {
+    let target = preset(SmVersion::SM_89).unwrap();
+    let extents = Attention { rows: 2, keys: 37, depth: 40, width: 33 };
+    let compute = attention(extents, false);
+    let inputs = AttentionInputs::new(extents, None).tensors(extents);
+    let sketches = ptxc_schedule::sketches(&compute, &target);
+    let [key_warps, per_row] = &sketches[..] else { panic!("{sketches:?}") };
+    let floats = |kernel: &ptxc_loop::LoweredKernel| -> Vec<f32> {
+        let outputs = ptxc_loop::run(kernel, &inputs).unwrap();
+        let ptxc_core::TensorData::F32(values) = outputs[0].data() else { panic!() };
+        values.clone()
+    };
+    let expected =
+        floats(&per_row.sketched(&per_row.default_point(&target), &target).unwrap().kernel);
+    for warps in [4, 8, 16, 32] {
+        for key_tile in [1, 2, 4, 8] {
+            let point = ptxc_schedule::Point::new(vec![warps, key_tile]);
+            let actual = floats(&key_warps.sketched(&point, &target).unwrap().kernel);
+            let close = actual.iter().zip(&expected).all(|(a, e)| (a - e).abs() <= 1e-5);
+            assert!(close, "{point}");
+        }
+    }
 }
 
 #[test]
@@ -279,7 +324,7 @@ fn every_point_of_flash_attention_computes_the_thread_per_row_result_or_is_rejec
     let compute = typed_attention(extents, false, DType::F16);
     let inputs = AttentionInputs::new(extents, None).half_tensors(extents);
     let sketches = ptxc_schedule::sketches(&compute, &target);
-    let [flash, per_row] = &sketches[..] else { panic!("{sketches:?}") };
+    let [flash, .., per_row] = &sketches[..] else { panic!("{sketches:?}") };
     let halves = |kernel: &ptxc_loop::LoweredKernel| -> Vec<f32> {
         let outputs = ptxc_loop::run(kernel, &inputs).unwrap();
         let ptxc_core::TensorData::F16(values) = outputs[0].data() else { panic!() };

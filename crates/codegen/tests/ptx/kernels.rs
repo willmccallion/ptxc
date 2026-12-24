@@ -14,7 +14,9 @@ use ptxc_loop::{
 };
 use ptxc_testkit::golden;
 use ptxc_testkit::row_reductions::{Rows, rows, warp_rows};
-use ptxc_testkit::softmax_sum::{Attention, at_key_steps, attention, flash, typed_attention};
+use ptxc_testkit::softmax_sum::{
+    Attention, Keys, at_key_steps, attention, flash, keyed_attention, typed_attention,
+};
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -94,6 +96,17 @@ fn a_softmax_sum_on_tensor_cores_assembles() {
 
     assemble(&module);
     golden::check("flash_attention.ptx", &module.to_string()).unwrap();
+}
+
+/// One query over a cache filled to a count read at run time: its keys
+/// shared between warps, whose lanes swap partial products by butterflies.
+#[test]
+fn a_softmax_sum_whose_warps_share_its_keys_assembles() {
+    let extents = Attention { rows: 1, keys: 64, depth: 32, width: 32 };
+    let module = emitted(keyed_attention(extents, (false, Keys::Filled), DType::Bf16));
+
+    assemble(&module);
+    golden::check("key_warps.ptx", &module.to_string()).unwrap();
 }
 
 #[test]

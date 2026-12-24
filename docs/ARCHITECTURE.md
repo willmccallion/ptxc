@@ -504,19 +504,25 @@ partial for each of their points, as a serial reduction does, and the lanes
 then combine each point's in turn, so a row read once feeds several
 outputs.
 A softmax sum is computed in one pass over its keys, as FlashAttention-2's
-online softmax does (D112): for each key, the logit's product is summed
-over its loops, then each row (a point of the spatial loops inside the keys
-that the logit reads) updates its maximum and its sum of exponentials, both
-scaled by `exp(old - new maximum)`, and each output element its weighted
-sum; the output is the weighted sum over the sum. The exponentials subtract
+online softmax does (D112): for each tile of keys, the innermost unrolled
+loops over them, each key's product is summed over its loops, then each row
+(a point of the spatial loops inside the keys that the logit reads) updates
+its maximum and its sum of exponentials, scaled once by `exp(old - new
+maximum)`, and each output element its weighted sum; the output is the
+weighted sum over the sum. A block's warps may share the keys: each makes
+the pass over its own, its lanes sharing the product's depth and then the
+elements, and the first warp adds up what they leave in shared memory
+(D162). The exponentials subtract
 0 while a row's maximum is negative infinity, so keys hidden before the
 first visible one add nothing. A tensorized softmax sum runs it a warp per
 16 rows on tensor cores, as FlashAttention-2 does (D115): `Tensorize` names
 the tile of its second product, `P · V`, and the scores, the rows'
 statistics and the output stay in registers, reduced and updated by the
 fragment statements of D114. A softmax sum's `visible` limit hides the
-keys after each output's: a thread skips their updates, and a warp skips
-each step of 16 keys hidden from all its rows and masks the rest (D119).
+keys after each output's: a tile hidden whole is skipped with its loads,
+and a warp skips each step of 16 keys hidden from all its rows; the rest are
+masked (D119). The limit may be loaded at run time, as a cache's filled
+length is.
 Arg-reductions combine (value, position) pairs by a rule that depends only
 on both, so any loop order or thread split gives the same position. A
 staged input's loop allocates its tile, and each iteration fills it between
@@ -658,9 +664,10 @@ and the GPU tests check them.
   In M2, `default_schedule` gives injective stages blocks of 256 threads and
   reductions a block per output row with a shared-memory tree (D49), or a
   thread per output for a reduction no longer than a warp (D73). A softmax
-  sum gives each row a thread, the keys serial and the row's output
-  elements inside them (D112), unless it is half-precision attention its
-  tiles divide, which FlashAttention-2's tiles take on tensor cores: a
+  sum of up to 4,096 rows gives each a block whose warps share its keys
+  (`key_warps`, D162), and one of more gives each row a thread, the keys
+  serial and the row's output elements inside them (D112), unless it is
+  half-precision attention its tiles divide, which FlashAttention-2's tiles take on tensor cores: a
   warp per 16 query rows, K and V tiles staged and pipelined, both
   products tensorized (`flash_attention`, D115, D116). In
   M3 it tiles a matrix product on CUDA cores, its operands staged in shared
@@ -701,6 +708,7 @@ and the GPU tests check them.
   traces.
   - elementwise, a thread per output, a block per row, a thread per
     softmax row: the block's threads;
+  - warps over keys: the block's warps and the keys each takes at a step;
   - flash attention: the block's warps of 16 query rows, the keys staged
     a step, and the stages wanted;
   - CUDA cores: threads and outputs a thread, by rows and columns, the
