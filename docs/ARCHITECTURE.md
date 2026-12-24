@@ -571,9 +571,10 @@ counts the padding against shared memory. Unlike a swizzle's, a padded
 tile's reads along a row stay a constant offset apart.
 
 A widened tile holds its input's 8-bit integers in the float type every
-load of them is cast to (D172). Its fill casts each element as it stores
-it, one element at a time, since an asynchronous copy moves bytes as they
-are; its loads then read the tile without their cast. `Widen` refuses an
+load of them is cast to (D172). An asynchronous copy moves bytes as they
+are, so a thread fills the tile by way of registers: 8 or 4 elements
+loaded as one access, cast, and stored as another, or one element where the
+rows hold no such run. The tile's loads then read it without their cast. `Widen` refuses an
 input whose loads are not all cast to one float type.
 
 `Tensorize` makes the innermost three loops of a product one `mma` tile per

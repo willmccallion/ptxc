@@ -1,5 +1,5 @@
-//! Vectorized loops that copy or clear runs of 8 or 16 bytes become one
-//! vector access, where their indices step by one from an aligned start;
+//! Vectorized loops that copy or clear runs of 4, 8 or 16 bytes become one
+//! access, where their indices step by one from an aligned start;
 //! every other vectorized loop stays serial.
 
 use crate::ptxas::assemble;
@@ -79,7 +79,7 @@ fn read_index(
 const COPY: Element = Element::Read { stride: 1, offset: 0, by_row: false };
 
 #[test]
-fn a_run_of_16_or_8_bytes_copies_as_one_vector_and_one_of_4_stays_serial() {
+fn a_run_of_16_or_8_bytes_copies_as_one_vector_and_one_of_4_as_a_word() {
     let quads = vectorized(DType::F32, 4, COPY);
     let pairs = vectorized(DType::F32, 2, COPY);
     let halves = vectorized(DType::F16, 4, COPY);
@@ -88,7 +88,8 @@ fn a_run_of_16_or_8_bytes_copies_as_one_vector_and_one_of_4_stays_serial() {
     assert!(quads.contains("ld.global.v4.b32") && quads.contains("st.global.v4.b32"));
     assert!(pairs.contains("ld.global.v2.b32") && pairs.contains("st.global.v2.b32"));
     assert!(halves.contains("ld.global.v2.b32") && halves.contains("st.global.v2.b32"));
-    assert!(!words.contains("ld.global.v") && !words.contains("st.global.v"), "{words}");
+    assert!(words.contains("ld.global.b32") && words.contains("st.global.b32"), "{words}");
+    assert!(!words.contains("ld.global.b16") && !words.contains("bra.uni"), "{words}");
 }
 
 #[test]

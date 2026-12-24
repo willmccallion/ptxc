@@ -23,6 +23,7 @@ mod source;
 mod substitute;
 mod tensorize;
 mod warp_reduce;
+mod widened_fill;
 
 use crate::compute::TensorExpr;
 use crate::schedule::{LoopAnnotation, LoopKind, LoopTree, Schedule, TensorTile, Validated};

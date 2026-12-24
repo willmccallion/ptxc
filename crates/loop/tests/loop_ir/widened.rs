@@ -188,6 +188,41 @@ fn bf16_rows_by_widened_byte_columns_multiply_on_tensor_cores() {
 }
 
 #[test]
+fn a_thread_widens_a_run_of_eight_bytes_where_the_rows_of_weights_hold_whole_ones() {
+    // `b`'s rows run along the depth: 40 holds runs of 8, and overhangs the
+    // third 16-deep step; 36 holds none of 8 but of 4, and 35 neither.
+    let runs = [40, 36, 35].map(|depth| {
+        let (compute, mut schedule) = byte_weights([32, 16, depth], ONE_TILE);
+        schedule.apply(Primitive::Widen { tensor: b() }).unwrap();
+        let kernel = print_kernel(&lower(schedule.clone()));
+        agrees_with_default(&compute, schedule);
+        vectorized_loop(&kernel, "b_run")
+    });
+
+    assert_eq!(runs, [Some(8), Some(4), None]);
+}
+
+#[test]
+fn a_thread_widens_four_bytes_at_once_into_a_tile_of_f32() {
+    let compute = byte_matmul([32, 32, 16]);
+    let mut schedule = held(&compute, 8);
+    schedule.apply(Primitive::Widen { tensor: b() }).unwrap();
+
+    let kernel = print_kernel(&lower(schedule.clone()));
+
+    // `b`'s rows run along its 32 columns, 16 of them a tile's.
+    assert_eq!(vectorized_loop(&kernel, "b_run"), Some(4), "{kernel}");
+    agrees_with_default(&compute, schedule);
+}
+
+/// The extent of the first vectorized loop over `var` in `kernel`.
+fn vectorized_loop(kernel: &str, var: &str) -> Option<u64> {
+    let loops = kernel.lines().map(str::trim).filter(|line| line.contains("vectorize"));
+    let mut over_var = loops.filter(|line| line.starts_with(&format!("for %{var} in ")));
+    over_var.next()?.split_whitespace().nth(3)?.parse().ok()
+}
+
+#[test]
 fn a_tile_left_in_bytes_is_not_an_operand_of_a_bf16_instruction() {
     let (_, schedule) = byte_weights([32, 16, 32], ONE_TILE);
 

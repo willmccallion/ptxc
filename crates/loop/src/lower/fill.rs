@@ -2,16 +2,17 @@
 //! barriers: run `r` of the tile's adjacent elements by thread `r mod T` in
 //! round `r div T`. A run is 16, 8 or 4 bytes where the tile and its input
 //! allow, started as one asynchronous copy that lands at a wait before the
-//! second barrier, zero outside the input (D63); and otherwise one element,
-//! loaded and stored.
+//! second barrier, zero outside the input (D63); of a widened tile, 8 or 4
+//! elements, cast in registers between a load and a store of them all
+//! (D172); and otherwise one element, loaded and stored.
 
 use super::cache::{Tile, tile_size};
 use super::context::Lowerer;
+use super::widened_fill::widened_runs;
 use crate::compute::{Scalar, TensorParamId, VarName};
 use crate::expr::{ExprId, Interval, VarId};
 use crate::schedule::{LoopAnnotation, LoopId, ThreadAxis};
 use crate::stmt::{BufferId, Condition, ForKind, KernelVar, Stmt, ValueExpr};
-use ptxc_core::float::Overflow;
 use ptxc_core::{Dim, Idx};
 
 /// The runs a thread copies at once where a tile allows, longest first:
@@ -19,11 +20,12 @@ use ptxc_core::{Dim, Idx};
 /// make.
 const RUN_BYTES: [u64; 3] = [16, 8, 4];
 
-/// How a thread copies its run: as one asynchronous copy, or, for one
-/// element shorter than any of `RUN_BYTES`, with a load and a store.
+/// How a thread copies its run: as one asynchronous copy; into a widened
+/// tile, by way of registers; or, for one element, with a load and a store.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RunCopy {
     Async,
+    Widened,
     Direct,
 }
 
@@ -85,38 +87,44 @@ impl Lowerer<'_, '_> {
         Stmt::For { var: round_var, extent: rounds, kind: ForKind::Serial, body: Box::new(copy) }
     }
 
-    /// How `tile` is copied: in the longest of `RUN_BYTES` whose length
-    /// divides the tile's innermost extent, its buffer's rows and its
-    /// origin's innermost coordinate, so a run lies in one row of the tile,
-    /// aligned, and whose
-    /// elements are adjacent in one row of the input, aligned; and one
-    /// element where none is, where the tile's padding is not zero, which
-    /// an asynchronous copy cannot fill, where the tile is widened, as such
-    /// a copy moves bytes as they are, or where the input is empty, so every
+    /// How `tile` is copied: in the longest of `RUN_BYTES`, or of
+    /// `widened_runs` where the tile is widened, as an asynchronous copy
+    /// moves bytes as they are, that its rows hold whole (`holds_runs`); and
+    /// one element where none is, where the tile's padding is not zero,
+    /// which a run does not fill, or where the input is empty, so every
     /// element is padding.
     pub(super) fn run(&self, tile: &Tile) -> Run {
         let dtype = self.compute.inputs()[tile.tensor].dtype;
         let nonzero_padding = tile.padding.is_some_and(|padding| padding != Scalar::zero(dtype));
-        let is_widened = tile.held != dtype;
-        if nonzero_padding || is_widened || self.empty_input(tile) {
-            return Run { length: 1, copy: RunCopy::Direct };
-        }
         let element = dtype.element_size().get();
-        let length = match (tile.extents.last(), tile.stored.last(), tile.origin.last()) {
-            (Some(extent), Some(row), Some(&origin)) => {
-                let fits = |run: u64| {
-                    extent.get().is_multiple_of(run)
-                        && row.get().is_multiple_of(run)
-                        && self.kernel.exprs.is_multiple_of(origin, run)
-                        && self.runs_in_input(tile, run)
-                };
-                RUN_BYTES.iter().map(|bytes| bytes / element).find(|&run| fits(run)).unwrap_or(1)
-            }
-            _ => 1,
+        let (length, copy) = if nonzero_padding || self.empty_input(tile) {
+            (None, RunCopy::Direct)
+        } else if tile.held == dtype {
+            let mut lengths = RUN_BYTES.iter().map(|bytes| bytes / element);
+            let length = lengths.find(|&run| self.holds_runs(tile, run)).unwrap_or(1);
+            (Some(length).filter(|run| RUN_BYTES.contains(&(run * element))), RunCopy::Async)
+        } else {
+            let length = widened_runs(tile.held).find(|&run| self.holds_runs(tile, run));
+            (length, RunCopy::Widened)
         };
-        let copy =
-            if RUN_BYTES.contains(&(length * element)) { RunCopy::Async } else { RunCopy::Direct };
-        Run { length, copy }
+        let single = Run { length: 1, copy: RunCopy::Direct };
+        length.map_or(single, |length| Run { length, copy })
+    }
+
+    /// Whether each run of `length` elements lies in one row of `tile`,
+    /// aligned, and is adjacent in one row of its input, aligned: the
+    /// length divides the tile's innermost extent, its buffer's rows and
+    /// its origin's innermost coordinate.
+    fn holds_runs(&self, tile: &Tile, length: u64) -> bool {
+        let (Some(extent), Some(row), Some(&origin)) =
+            (tile.extents.last(), tile.stored.last(), tile.origin.last())
+        else {
+            return false;
+        };
+        extent.get().is_multiple_of(length)
+            && row.get().is_multiple_of(length)
+            && self.kernel.exprs.is_multiple_of(origin, length)
+            && self.runs_in_input(tile, length)
     }
 
     /// Each thread's copy of its run of `tile` in `round` of `rounds`, into
@@ -154,6 +162,9 @@ impl Lowerer<'_, '_> {
                 run: Dim::new(run.length),
                 bounds: in_input,
             },
+            RunCopy::Widened => {
+                self.widened_run_copy(tile, run.length, (target_index, source), in_input)
+            }
             RunCopy::Direct => self.element_copy(tile, (target_index, source), in_input),
         };
         self.within(index, Dim::new(tile_size(&tile.extents) / run.length), copy)
@@ -183,15 +194,6 @@ impl Lowerer<'_, '_> {
         if self.empty_input(tile) { set } else { Stmt::Seq(vec![set, guarded]) }
     }
 
-    /// `element` of `tile`'s input in the type the tile holds.
-    fn widened(&self, tile: &Tile, element: ValueExpr) -> ValueExpr {
-        if tile.held == self.compute.inputs()[tile.tensor].dtype {
-            return element;
-        }
-        let value = Box::new(element);
-        ValueExpr::Cast { to: tile.held, overflow: Overflow::Saturate, value }
-    }
-
     /// Whether `tile`'s input has an empty axis, so holds no element.
     fn empty_input(&self, tile: &Tile) -> bool {
         self.compute.inputs()[tile.tensor].shape.dims().iter().any(|dim| dim.get() == 0)
@@ -208,7 +210,12 @@ impl Lowerer<'_, '_> {
 
     /// A new loop variable over `extent`, named for filling `tensor`'s
     /// tile and its `role`, and its expression.
-    fn fill_var(&mut self, tensor: TensorParamId, role: &str, extent: Dim) -> (VarId, ExprId) {
+    pub(super) fn fill_var(
+        &mut self,
+        tensor: TensorParamId,
+        role: &str,
+        extent: Dim,
+    ) -> (VarId, ExprId) {
         let name = VarName::new(format!("{}_{role}", self.compute.inputs()[tensor].name));
         let var = self.kernel.vars.push(KernelVar::Loop(name));
         if let Some(range) = Interval::of_loop(extent) {
@@ -367,7 +374,7 @@ const fn banked_rows(row_bytes: u64, extent: u64) -> u64 {
 }
 
 /// `body` inside an `If` for each of `conditions`, the first innermost.
-fn guarded_by(conditions: Vec<Condition>, body: Stmt) -> Stmt {
+pub(super) fn guarded_by(conditions: Vec<Condition>, body: Stmt) -> Stmt {
     conditions.into_iter().fold(body, |then, condition| Stmt::If {
         condition,
         then: Box::new(then),
