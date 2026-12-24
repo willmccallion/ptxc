@@ -243,6 +243,10 @@ uv run --project baselines ptxc-baselines reference --model qwen3 --inputs qwen3
 uv run --project baselines ptxc-baselines reference --tool torch --model qwen3-bf16 --inputs qwen3-batch1-sequence128-seed0
 ```
 
+The same bf16 reference checks the model's cached forms (D161): the sequence
+read in prompt runs, full and short of full, and single tokens, each run's
+logits against PyTorch's after that position of the whole sequence.
+
 The int8 QDQ models are quantized from the f32 exports with ONNX
 Runtime's quantizer, configured as TensorRT needs (D124), the FP8 ones
 with NVIDIA's max-scaled recipe (D122), both calibrated on ImageNetV2
