@@ -6,7 +6,7 @@ use ptxc_testkit::compare::{Tolerance, compare};
 use ptxc_testkit::data::{DataError, Export, Precision, workspace_root};
 use ptxc_testkit::reference::{
     ImageParts, ImageSource, InputSet, ReferenceError, SENTENCE, Seed, SentenceParts, TextWindows,
-    Tool, WINDOW, input_set_id, inputs, reference, reference_under,
+    Tool, WINDOW, cache_directory, input_set_id, inputs, reference, reference_under,
 };
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
@@ -396,4 +396,25 @@ fn a_sentence_part_s_labels_are_read_from_its_label_file() {
     let read = SST2_PARTS.labels(part.path()).unwrap();
 
     assert_eq!(compare(&read, &labels, Tolerance::Exact), Ok(()));
+}
+
+#[test]
+fn a_model_s_key_covers_the_weights_stored_beside_it() {
+    let root = tempfile::tempdir().unwrap();
+    let inputs = root.path().join("inputs");
+    std::fs::create_dir(&inputs).unwrap();
+    std::fs::write(inputs.join("input_0.pb"), b"input").unwrap();
+    let key = |name: &str, model: &[u8], weights: Option<&[u8]>| {
+        let path = root.path().join(name);
+        std::fs::write(&path, model).unwrap();
+        if let Some(weights) = weights {
+            std::fs::write(root.path().join(format!("{name}.data")), weights).unwrap();
+        }
+        cache_directory(Path::new(""), &path, &inputs).unwrap()
+    };
+
+    let apart = key("apart.onnx", b"graph", Some(b"weights"));
+
+    assert_eq!(apart, key("whole.onnx", b"graphweights", None));
+    assert_ne!(apart, key("other.onnx", b"graph", Some(b"others!")));
 }

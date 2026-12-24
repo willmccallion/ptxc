@@ -23,12 +23,23 @@ MANIFEST = "manifest.json"
 CASE_MODEL = "model.onnx"
 CASE_INPUTS = "inputs"
 
+#: Bytes of a weights file hashed at a time.
+HASHED_BLOCK = 1 << 24
+
 #: No graph rewrites, so ONNX Runtime computes the model as written.
 OPTIMIZATION = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
 
 
 def model_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    """SHA-256, in hex, over the model file and then, where its weights are
+    stored apart, `<path>.data`. `ptxc-testkit` computes the same."""
+    digest = hashlib.sha256(path.read_bytes())
+    weights = path.with_name(f"{path.name}.data")
+    if weights.is_file():
+        with weights.open("rb") as stream:
+            while block := stream.read(HASHED_BLOCK):
+                digest.update(block)
+    return digest.hexdigest()
 
 
 def tool_dir(model: Path, inputs: Path, tool: str) -> Path:

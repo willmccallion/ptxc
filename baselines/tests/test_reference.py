@@ -1,5 +1,6 @@
 """ONNX Runtime references: outputs, the cache layout, and the manifest."""
 
+import hashlib
 import json
 
 import numpy as np
@@ -105,3 +106,11 @@ def test_every_fuzz_case_is_cached_and_cases_without_a_kernel_are_listed(tmp_pat
     np.testing.assert_array_equal(
         read_output(reference.reference_dir(model, set_dir), 0), [0.0, 2.0]
     )
+
+
+def test_a_model_s_hash_covers_the_weights_stored_beside_it(tmp_path):
+    model = tmp_path / "model.onnx"
+    model.write_bytes(b"graph")
+    (tmp_path / "model.onnx.data").write_bytes(b"weights")
+
+    assert reference.model_sha256(model) == hashlib.sha256(b"graphweights").hexdigest()
