@@ -2,12 +2,13 @@ use crate::{add, compile_unfused, graph};
 use ptxc_compiler::{ArenaError, ArenaUse, arena_use, verify_arena};
 use ptxc_core::{ByteOffset, ByteSize, DType, ElementCount, Idx, IndexVec, KernelName};
 use ptxc_program::{
-    Buffer, BufferId, KernelId, KernelSpec, LaunchConfig, Location, Program, ProgramParts, Step,
+    Buffer, BufferId, KernelId, KernelSpec, LaunchConfig, Location, ParamAccess, Program,
+    ProgramParts, Step,
 };
 use ptxc_target::{BlockCount, SmVersion, ThreadsPerBlock};
 
 /// A program of arena buffers, each 16 f32s at its offset, run by `steps`,
-/// in an arena of `arena` bytes.
+/// in an arena of `arena` bytes. Kernel `i` writes its `i` buffers.
 fn arena_program(offsets: &[u64], steps: Vec<Step>, arena: u64) -> Program {
     let buffers: IndexVec<BufferId, Buffer> = offsets
         .iter()
@@ -19,10 +20,15 @@ fn arena_program(offsets: &[u64], steps: Vec<Step>, arena: u64) -> Program {
         .collect();
     let launch =
         LaunchConfig { grid: [BlockCount::new(1); 3], block: [ThreadsPerBlock::new(1); 3] };
-    let kernel = KernelSpec { name: KernelName::new("k"), ptx: String::new(), launch };
+    let writes = |params| KernelSpec {
+        name: KernelName::new("k"),
+        ptx: String::new(),
+        params: vec![ParamAccess::Write; params],
+        launch,
+    };
     Program::new(ProgramParts {
         target: SmVersion::SM_89,
-        kernels: std::iter::once(kernel).collect(),
+        kernels: (0..3).map(writes).collect(),
         constants: Vec::new(),
         arena: ByteSize::new(arena),
         buffers,
@@ -36,7 +42,7 @@ fn arena_program(offsets: &[u64], steps: Vec<Step>, arena: u64) -> Program {
 
 fn launch(args: &[usize]) -> Step {
     Step::Launch {
-        kernel: KernelId::new(0),
+        kernel: KernelId::new(args.len()),
         args: args.iter().map(|&a| BufferId::new(a)).collect(),
     }
 }
@@ -100,6 +106,25 @@ fn a_chain_reuses_the_bytes_of_values_it_no_longer_reads() {
         arena_use(&program),
         Ok(ArenaUse { size: ByteSize::new(276), lower_bound: ByteSize::new(40) })
     );
+}
+
+#[test]
+fn independent_steps_keep_their_buffers_apart_so_they_can_run_at_once() {
+    let program = compile_unfused(graph(|b, x, y| {
+        let [left, right] = [add(b, x, x), add(b, y, y)];
+        let [left, right] = [add(b, left, x), add(b, right, y)];
+        vec![add(b, left, right)]
+    }))
+    .unwrap();
+
+    let followed: Vec<Vec<usize>> = program
+        .dependencies()
+        .unwrap()
+        .iter()
+        .map(|steps| steps.iter().map(|step| step.index()).collect())
+        .collect();
+
+    assert_eq!(followed, [vec![], vec![], vec![0], vec![1], vec![3, 2]]);
 }
 
 #[test]

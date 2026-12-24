@@ -11,6 +11,7 @@
 
 use crate::compilation::Scheduled;
 use crate::error::CompileError;
+use crate::levels::by_level;
 use crate::memory_plan::{Place, Unplaced, place};
 use ptxc_codegen::generate;
 use ptxc_core::{ByteOffset, DType, HostTensor, Idx, IndexVec, Shape};
@@ -19,7 +20,7 @@ use ptxc_loop::{Access, LoweredKernel};
 use ptxc_lower::{Binding, IntermediateId, KernelBindings, LoweredGroup, View};
 use ptxc_program::{
     BUFFER_ALIGNMENT, BufferId, InputIndex, IoBinding, KernelId, KernelSpec, LaunchConfig,
-    Location, OutputIndex, Program, ProgramParts, StateIndex, Step,
+    Location, OutputIndex, ParamAccess, Program, ProgramParts, StateIndex, Step,
 };
 use ptxc_target::Target;
 use std::collections::HashMap;
@@ -70,14 +71,15 @@ impl<'g> Emitter<'g> {
 
     /// The program's parts, with the arena planned.
     fn finish(self, target: &Target) -> Result<ProgramParts, CompileError> {
-        let (buffers, arena) = place(self.buffers, &self.steps)?;
+        let levelled = by_level(self.steps, &self.kernels);
+        let (buffers, arena) = place(self.buffers, &levelled)?;
         Ok(ProgramParts {
             target: target.sm(),
             kernels: self.kernels,
             constants: self.constants,
             arena,
             buffers,
-            steps: self.steps,
+            steps: levelled.steps,
             inputs: self.inputs,
             outputs: self.outputs,
             states: self.states,
@@ -265,9 +267,17 @@ impl<'g> Emitter<'g> {
             }
             let launch = LaunchConfig { grid: kernel.launch().grid, block: kernel.launch().block };
             let ptx = generate(kernel, target)?.to_string();
-            let spec = KernelSpec { name: kernel.name().clone(), ptx, launch };
+            let params = kernel.params().iter().map(|param| param_access(param.access)).collect();
+            let spec = KernelSpec { name: kernel.name().clone(), ptx, params, launch };
             self.steps.push(Step::Launch { kernel: self.kernels.push(spec), args });
         }
         Ok(())
+    }
+}
+
+const fn param_access(access: Access) -> ParamAccess {
+    match access {
+        Access::Read => ParamAccess::Read,
+        Access::Write => ParamAccess::Write,
     }
 }

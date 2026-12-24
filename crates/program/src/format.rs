@@ -3,7 +3,7 @@
 //! integers, a JSON header, then the raw constant blob.
 
 use crate::buffer_plan::{Buffer, BufferId, InputIndex, Location, OutputIndex, StateIndex};
-use crate::kernel::{KernelId, KernelSpec, LaunchConfig};
+use crate::kernel::{KernelId, KernelSpec, LaunchConfig, ParamAccess};
 use crate::program::{IoBinding, Program, ProgramError, ProgramParts};
 use crate::step::Step;
 use ptxc_core::{ByteOffset, ByteSize, DType, Dim, ElementCount, Idx, KernelName, Layout, Shape};
@@ -15,7 +15,7 @@ use thiserror::Error;
 const MAGIC: [u8; 4] = *b"PTXC";
 
 /// The format this crate writes and reads.
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 
 /// The magic, the version and the header length.
 const PREAMBLE_BYTES: usize = 16;
@@ -67,8 +67,35 @@ struct Header {
 struct KernelEntry {
     name: String,
     ptx: String,
+    params: Vec<AccessEntry>,
     grid: [u32; 3],
     block: [u32; 3],
+}
+
+/// How a kernel uses a parameter's buffer, by name.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AccessEntry {
+    Read,
+    Write,
+}
+
+impl From<ParamAccess> for AccessEntry {
+    fn from(access: ParamAccess) -> Self {
+        match access {
+            ParamAccess::Read => Self::Read,
+            ParamAccess::Write => Self::Write,
+        }
+    }
+}
+
+impl From<AccessEntry> for ParamAccess {
+    fn from(entry: AccessEntry) -> Self {
+        match entry {
+            AccessEntry::Read => Self::Read,
+            AccessEntry::Write => Self::Write,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -180,6 +207,7 @@ fn kernel_entry(kernel: &KernelSpec) -> KernelEntry {
     KernelEntry {
         name: kernel.name.as_str().to_owned(),
         ptx: kernel.ptx.clone(),
+        params: kernel.params.iter().copied().map(AccessEntry::from).collect(),
         grid: kernel.launch.grid.map(BlockCount::get),
         block: kernel.launch.block.map(ThreadsPerBlock::get),
     }
@@ -235,7 +263,8 @@ fn kernel_spec(entry: KernelEntry) -> KernelSpec {
         grid: entry.grid.map(BlockCount::new),
         block: entry.block.map(ThreadsPerBlock::new),
     };
-    KernelSpec { name: KernelName::new(entry.name), ptx: entry.ptx, launch }
+    let params = entry.params.into_iter().map(ParamAccess::from).collect();
+    KernelSpec { name: KernelName::new(entry.name), ptx: entry.ptx, params, launch }
 }
 
 fn buffer(entry: BufferEntry) -> Result<Buffer, FormatError> {

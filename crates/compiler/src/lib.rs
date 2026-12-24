@@ -3,6 +3,7 @@
 mod compilation;
 mod emit;
 mod error;
+mod levels;
 mod memory_plan;
 mod options;
 mod tuning_db;

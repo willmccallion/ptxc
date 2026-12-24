@@ -4,6 +4,7 @@
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code: a panic is a test failure")]
 
 mod checks;
+mod dependencies;
 mod format;
 
 use ptxc_core::{
@@ -11,7 +12,7 @@ use ptxc_core::{
 };
 use ptxc_program::{
     Buffer, BufferId, InputIndex, IoBinding, KernelId, KernelSpec, LaunchConfig, Location,
-    OutputIndex, ProgramParts, StateIndex, Step,
+    OutputIndex, ParamAccess, ProgramParts, StateIndex, Step,
 };
 use ptxc_target::{BlockCount, SmVersion, ThreadsPerBlock};
 
@@ -33,7 +34,9 @@ pub(crate) fn sample() -> ProgramParts {
         grid: [BlockCount::new(1); 3],
         block: [ThreadsPerBlock::new(4), ThreadsPerBlock::new(1), ThreadsPerBlock::new(1)],
     };
-    let kernel = KernelSpec { name: KernelName::new("k"), ptx: ".version 8.4\n".into(), launch };
+    let params = vec![ParamAccess::Read, ParamAccess::Read, ParamAccess::Write];
+    let (name, ptx) = (KernelName::new("k"), ".version 8.4\n".into());
+    let kernel = KernelSpec { name, ptx, params, launch };
     let shape = Shape::new(vec![Dim::new(2), Dim::new(2)]).unwrap();
     let binding = |name: &str, buffer| IoBinding {
         name: name.into(),
