@@ -954,6 +954,7 @@ dependencies = [
 name = "ptxc-graph-opt"
 version = "0.3.0"
 dependencies = [
+ "proptest",
  "ptxc-core",
  "ptxc-graph",
  "ptxc-interp",

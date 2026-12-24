@@ -21,4 +21,5 @@ ptxc-interp.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 ptxc-testkit.workspace = true
