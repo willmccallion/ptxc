@@ -21,8 +21,8 @@ before changing a stage.
 
 - The compiler path never uses cuBLAS, cuDNN, CUTLASS or NVRTC. Only
   `ptxc-bench` loads cuBLAS.
-- Crates other than `cuda`, `runtime`, `autotune` and `bench` never depend
-  on a GPU. `cargo xtask check-deps` enforces the rules in ARCHITECTURE.md.
+- Only `cuda`, `runtime`, `autotune`, `bench` and `cli` may depend on a GPU.
+  `cargo xtask check-deps` enforces the rules in ARCHITECTURE.md.
 - Only `ptxc-cuda`, and `ptxc-bench`'s cuBLAS bindings in
   `crates/bench/src/cublas/sys/`, contain unsafe code (D55). Every unsafe
   block has a `// SAFETY:` line naming its invariant.
@@ -35,18 +35,18 @@ before changing a stage.
   carrying a meaning.
   - Ids come from `define_index!` (`NodeId`, `ValueId`, `ExprId`,
     `BufferId`, ...).
-  - Sizes and offsets are `ElementCount`, `ByteSize`, `ByteOffset`, and
-    `SmemOffset` separate from `GlobalOffset`.
+  - Sizes and offsets are `ElementCount`, `ByteSize` and `ByteOffset`.
   - Tensor geometry uses `Dim`, `Axis` and `Rank`.
   - The target uses `SmVersion`, `PtxIsaVersion`, `ThreadsPerBlock`,
-    `SmemBytes`; tiles use `BlockTile`, `WarpTile`, `MmaShape`.
+    `SmemBytes`; tiles use `BlockTile`, `TensorCoreTile`, `MmaShape`.
   - Quantization uses `Scale` and `ZeroPoint`; time uses `Microseconds`.
 - Conversions between units are methods on the newtypes, never casts at call
   sites. Cast lints stay denied.
 - Phases the code drives are typestates: `Compilation<S>`, `Schedule<S>`,
-  `GraphCapture<S>`, `Executor<S>`, the launch builder.
+  `Executor<S>`, the launch builder.
   - When a phase changes the data's shape, it gets a distinct type
-    (`Graph` → `Partitioned`, `ComputeDef` → `LoweredKernel`).
+    (`Graph` → `Partitioned`, `ComputeDef` → `LoweredKernel`,
+    `GraphCapture` → `CapturedGraph` → `GraphExec`).
   - State known only at runtime is an enum.
 - Absence is `Option`; one-of-N is an enum, never a bool pair or a flag
   argument.
@@ -89,9 +89,10 @@ before changing a stage.
 
 ## Measuring
 
-- The GPU and CPU are shared with other timing runs. Ask before builds,
-  benchmarks, fuzzing campaigns or anything else heavy, and never run GPU
-  work during someone else's timing series.
+- The GPU and CPU are shared with other timing runs. Build and run
+  `p check` without asking. Ask before benchmarks, fuzzing campaigns or
+  anything else heavy, and never run GPU work during someone else's timing
+  series.
 - Never `pkill -f`. Stop only processes you started, by PID.
 - Published benchmark series follow docs/BENCHMARKING.md: locked clocks,
   warmup, median with p10 and p90, clocks recorded before and after.
