@@ -61,6 +61,10 @@ pub(crate) type CuStreamCaptureMode = c_int;
 /// and calls are left alone.
 pub(crate) const CU_STREAM_CAPTURE_MODE_THREAD_LOCAL: CuStreamCaptureMode = 1;
 
+/// `CU_STREAM_SET_CAPTURE_DEPENDENCIES`: the nodes given replace those the
+/// stream's next work follows.
+pub(crate) const CU_STREAM_SET_CAPTURE_DEPENDENCIES: c_uint = 1;
+
 macro_rules! handles {
     ($($(#[$doc:meta])* $name:ident),* $(,)?) => {$(
         $(#[$doc])*
@@ -99,3 +103,9 @@ handles! {
     /// `CUgraphExec`.
     CuGraphExec,
 }
+
+/// `CUgraphNode`. Only the thread recording a graph uses its nodes, so
+/// unlike the other handles it stays on one thread.
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CuGraphNode(*mut c_void);

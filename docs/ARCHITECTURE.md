@@ -860,10 +860,13 @@ Memory planning is part of compilation, as in XLA's BufferAssignment.
 
 - Buffers are the outputs of fused groups that are neither graph inputs nor
   graph outputs, and each group's intermediates.
-- `lifetime.rs` computes each buffer's live range over the step order, from
-  the first step touching it to the last, both included: buffers one step
-  touches are never shared.
-- The lower bound on the arena is the most bytes live at any one step;
+- `levels.rs` sorts the steps by level, one past the highest of the steps
+  whose buffers a step needs, so steps that could run at once come together
+  (D164).
+- `lifetime.rs` computes each buffer's live range over the levels, from the
+  first with a step touching it to the last, both included: buffers one
+  level touches are never shared.
+- The lower bound on the arena is the most bytes live at any one level;
   `arena_use` reports a program's arena against it.
 - A `MemoryPlanner` assigns byte offsets in a single arena so that buffers
   whose live ranges overlap never overlap in memory. Emission places the
@@ -917,6 +920,8 @@ kernel.launch()
   non-blocking and every host copy is queued on one, so threads sharing
   the context keep allocating and copying while another captures (D87),
   and a capture dropped unended ends itself.
+  `record_after` records work to follow only the work it names, so a
+  replay runs independent kernels at once (D164).
 - `unsafe_code` is denied workspace-wide and allowed only in `ptxc-cuda`
   and in `ptxc-bench`'s cuBLAS bindings (D55); `cargo xtask check-deps`
   enforces both.

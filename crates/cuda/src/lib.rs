@@ -29,7 +29,7 @@ pub use device::{ComputeCapability, Device, DeviceOrdinal, DeviceSpecs};
 pub use driver::Driver;
 pub use error::CudaError;
 pub use event::Event;
-pub use graph::{CapturedGraph, GraphCapture, GraphExec};
+pub use graph::{CapturedGraph, GraphCapture, GraphExec, RecordedId};
 pub use launch::{BlockDim, GridDim, KernelArg, Launch, Unset};
 pub use memory::{DeviceAddress, DeviceBuffer, DeviceSlice};
 pub use module::{Function, Module};
