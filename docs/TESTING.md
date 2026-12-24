@@ -187,7 +187,8 @@ than ONNX Runtime's run of the same QDQ file, within 25% (D121).
 - Outputs are written as ONNX `TensorProto` `.pb` files, so Rust reads them
   with the importer it already has.
 - Cache key: `data/reference/<sha256 of model>/<input set id>/<tool>-<tool version>/`,
-  plus `manifest.json` (tool versions, device, command line). A changed
+  plus `manifest.json` (tool versions, device, command line). A model whose
+  weights pass protobuf's 2 GB is hashed with its `.data` file. A changed
   model, input set or tool version is a cache miss, never a stale hit.
 - An input set's id is the SHA-256, in hex, over each `input_k.pb` in
   order: its length as 8 little-endian bytes, then its bytes. Python and

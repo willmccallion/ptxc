@@ -6,7 +6,8 @@ use crate::onnx_tests::{LoadError, tensors};
 use ptxc_core::{Dim, HostTensor};
 use ptxc_onnx::ImportOptions;
 use sha2::{Digest, Sha256};
-use std::io;
+use std::fs::File;
+use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
@@ -272,6 +273,9 @@ pub fn reference_root() -> Result<PathBuf, ReferenceError> {
     Ok(workspace_root()?.join("data").join("reference"))
 }
 
+/// Bytes of a model file hashed at a time.
+const HASHED_BLOCK: usize = 1 << 24;
+
 /// Where the outputs for `model` on the input set in `inputs` are cached
 /// under `root`, one directory per tool: `root/<model sha256>/<input set
 /// id>/`.
@@ -280,9 +284,38 @@ pub fn cache_directory(
     model: &Path,
     inputs: &Path,
 ) -> Result<PathBuf, ReferenceError> {
-    let bytes = std::fs::read(model)
-        .map_err(|source| ReferenceError::Io { path: model.to_path_buf(), source })?;
-    Ok(root.join(hex(&Sha256::digest(&bytes))).join(input_set_id(inputs)?))
+    Ok(root.join(model_sha256(model)?).join(input_set_id(inputs)?))
+}
+
+/// SHA-256, in hex, over the file at `model` and then, where its weights
+/// are stored apart, `<model>.data`, as `ptxc-baselines` computes it.
+fn model_sha256(model: &Path) -> Result<String, ReferenceError> {
+    let mut weights = model.as_os_str().to_owned();
+    weights.push(".data");
+    let weights = PathBuf::from(weights);
+    let mut digest = Sha256::new();
+    hash_file(&mut digest, model)?;
+    if weights.is_file() {
+        hash_file(&mut digest, &weights)?;
+    }
+    Ok(hex(&digest.finalize()))
+}
+
+/// Adds the bytes of the file at `path` to `digest`, a block at a time, as
+/// weights can pass what is worth holding at once.
+fn hash_file(digest: &mut Sha256, path: &Path) -> Result<(), ReferenceError> {
+    let failed = |source| ReferenceError::Io { path: path.to_path_buf(), source };
+    let file = File::open(path).map_err(failed)?;
+    let mut reader = BufReader::with_capacity(HASHED_BLOCK, file);
+    loop {
+        let block = reader.fill_buf().map_err(failed)?;
+        if block.is_empty() {
+            return Ok(());
+        }
+        digest.update(block);
+        let hashed = block.len();
+        reader.consume(hashed);
+    }
 }
 
 /// `tool`'s cached outputs for `model` on the input set in `inputs`, from
