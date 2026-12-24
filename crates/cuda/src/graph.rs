@@ -5,8 +5,18 @@
 use crate::context::Context;
 use crate::error::CudaError;
 use crate::stream::Stream;
-use crate::sys::{CU_STREAM_CAPTURE_MODE_THREAD_LOCAL, CuGraph, CuGraphExec};
+use crate::sys::{
+    CU_STREAM_CAPTURE_MODE_THREAD_LOCAL, CU_STREAM_SET_CAPTURE_DEPENDENCIES, CuGraph, CuGraphExec,
+    CuGraphNode,
+};
+use ptxc_core::{Idx, IndexVec, define_index};
 use std::mem::ManuallyDrop;
+
+define_index!(
+    /// Work a capture recorded with `GraphCapture::record_after`, by
+    /// position.
+    pub RecordedId
+);
 
 /// A stream recording the work queued on it, rather than running it,
 /// until `end`. Dropping it ends the capture and discards what it
@@ -15,6 +25,7 @@ use std::mem::ManuallyDrop;
 #[must_use = "a capture records nothing usable unless ended"]
 pub struct GraphCapture<'s> {
     stream: &'s Stream,
+    recorded: IndexVec<RecordedId, Vec<CuGraphNode>>,
 }
 
 impl Stream {
@@ -29,7 +40,7 @@ impl Stream {
             // SAFETY: the stream is live in this context.
             unsafe { (api.stream_begin_capture)(self.raw(), CU_STREAM_CAPTURE_MODE_THREAD_LOCAL) }
         })?;
-        Ok(GraphCapture { stream: self })
+        Ok(GraphCapture { stream: self, recorded: IndexVec::new() })
     }
 }
 
@@ -37,6 +48,70 @@ impl<'s> GraphCapture<'s> {
     /// The stream being recorded: work queued on it is recorded, not run.
     pub const fn stream(&self) -> &'s Stream {
         self.stream
+    }
+
+    /// Records the work `queue` queues on the stream so that a replay runs
+    /// it once the work of `after` is done, and otherwise whenever it likes:
+    /// work neither of which follows the other may run at the same time.
+    ///
+    /// Work queued on the stream outside this call follows whatever was
+    /// recorded last.
+    pub fn record_after<E: From<CudaError>>(
+        &mut self,
+        after: &[RecordedId],
+        queue: impl FnOnce(&Stream) -> Result<(), E>,
+    ) -> Result<RecordedId, E> {
+        let mut nodes = Vec::new();
+        for &id in after {
+            nodes.extend(self.recorded.get(id).ok_or_else(|| CudaError::NotRecorded(id.index()))?);
+        }
+        self.follow(&mut nodes)?;
+        queue(self.stream)?;
+        let recorded = self.frontier()?;
+        Ok(self.recorded.push(recorded))
+    }
+
+    /// Makes the stream's next work follow `nodes` alone.
+    fn follow(&self, nodes: &mut [CuGraphNode]) -> Result<(), CudaError> {
+        self.stream.context().call("cuStreamUpdateCaptureDependencies", |api| {
+            // SAFETY: the stream is capturing, from `begin_capture`, and
+            // `nodes` are nodes of the graph it is recording, which lives
+            // until the capture ends.
+            unsafe {
+                (api.stream_update_capture_dependencies)(
+                    self.stream.raw(),
+                    nodes.as_mut_ptr(),
+                    nodes.len(),
+                    CU_STREAM_SET_CAPTURE_DEPENDENCIES,
+                )
+            }
+        })
+    }
+
+    /// The nodes the stream's next work would follow: those just recorded.
+    fn frontier(&self) -> Result<Vec<CuGraphNode>, CudaError> {
+        let (mut status, mut id, mut graph) = (0, 0, CuGraph::null());
+        let (mut nodes, mut count) = (std::ptr::null(), 0);
+        self.stream.context().call("cuStreamGetCaptureInfo", |api| {
+            // SAFETY: the stream is live in this context, and every pointer
+            // is a valid place for the driver to write.
+            unsafe {
+                (api.stream_get_capture_info)(
+                    self.stream.raw(),
+                    &raw mut status,
+                    &raw mut id,
+                    &raw mut graph,
+                    &raw mut nodes,
+                    &raw mut count,
+                )
+            }
+        })?;
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+        // SAFETY: the driver wrote an array of `count` nodes, valid until
+        // the next call on the stream, which only this thread makes.
+        Ok(unsafe { std::slice::from_raw_parts(nodes, count) }.to_vec())
     }
 
     /// Ends the capture: the graph of the work queued while it ran.

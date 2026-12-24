@@ -4332,3 +4332,39 @@ the old one.
   channels-last constants already go through, made to walk strides rather
   than multi-indices, and a program compiles in 2 to 3 s. Its tests compare
   the rewritten graph's outputs with the original's.
+
+## D164. A replayed program runs its independent kernels at once
+
+- **Context:** a token of Qwen3-0.6B launches 454 kernels, many of them a
+  few microseconds long (#394). The captured graph was one chain, so each
+  waited for the one before, though a layer's query, key and value products
+  need nothing of each other, nor do the norms and rotary embeddings after
+  them.
+- **Options:**
+  - fuse independent products into one kernel, as XLA's horizontal fusion
+    does: it needs one kernel shape for all of them, and a split after;
+  - several streams with events between them, for eager runs too;
+  - record in the graph what each step really waits for, as XLA records its
+    command buffers.
+- **Choice:** the last.
+  - `Program::dependencies` finds the earlier steps whose bytes a step
+    conflicts with. Kernels say which parameters they write, which is
+    program format 4. It works from the bytes, so no plan of the arena can
+    make a replay race.
+  - `GraphCapture::record_after` sets what each step follows with
+    `cuStreamUpdateCaptureDependencies`, so launches are recorded as they
+    were.
+  - **The arena is planned by level.** Reusing the bytes of the last step's
+    operand had made 423 levels of the 454 steps. A step's level is one past
+    the highest it depends on; steps run in level order, and buffers live at
+    one level never share a byte. Reuse then only makes a higher level wait
+    for a lower one, which it already runs after, so it never deepens the
+    graph: 311 levels.
+- **Eager runs** keep one stream, in the same order.
+- **Result:** a token after 128, 512 and 2,048 went from 5.34, 5.50 and
+  6.15 ms to 5.20, 5.36 and 6.01 on the RTX 4060 Ti at a locked 2295 MHz.
+  ResNet-50's, BERT-base's and GPT-2's arenas at a batch of 8 still take no
+  more than the most bytes live at once.
+- **Other models,** all of #394 against the tree before it: BERT-base is 4
+  to 10% faster at a batch of 1, 2 to 3% at 8 and up to 1.5% at 32, ResNet-50
+  up to 2% and GPT-2 unchanged. Nothing is slower by more than 0.2%.

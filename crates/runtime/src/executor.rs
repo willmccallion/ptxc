@@ -5,9 +5,11 @@ use crate::arena::Memory;
 use crate::error::RuntimeError;
 use crate::io::{download, input_buffers, output_buffers, stage, upload};
 use crate::load::LoadedProgram;
-use ptxc_core::{HostTensor, Microseconds};
-use ptxc_cuda::{BlockDim, DeviceBuffer, Event, GraphExec, GridDim, Stream};
-use ptxc_program::Step;
+use ptxc_core::{HostTensor, IndexVec, Microseconds};
+use ptxc_cuda::{
+    BlockDim, DeviceBuffer, Event, GraphCapture, GraphExec, GridDim, RecordedId, Stream,
+};
+use ptxc_program::{Step, StepIndex};
 use ptxc_target::{BlockCount, ThreadsPerBlock};
 
 /// Launches each step as it comes.
@@ -116,8 +118,8 @@ impl Executor<Eager> {
         let inputs = input_buffers(context, program)?;
         let outputs = output_buffers(context, program)?;
         let stream = context.stream()?;
-        let capture = stream.begin_capture()?;
-        enqueue(&self.loaded, capture.stream(), &memory(&self.loaded, &inputs, &outputs))?;
+        let mut capture = stream.begin_capture()?;
+        record(&self.loaded, &mut capture, &memory(&self.loaded, &inputs, &outputs))?;
         let graph = capture.end()?.instantiate()?;
         Ok(Executor { loaded: self.loaded, state: Graphed { stream, inputs, outputs, graph } })
     }
@@ -184,6 +186,24 @@ fn enqueue(
 ) -> Result<(), RuntimeError> {
     for step in loaded.program.steps() {
         queue_step(loaded, stream, memory, step)?;
+    }
+    Ok(())
+}
+
+/// Records `loaded`'s steps in `capture`, each to run once those it depends
+/// on are done, so a replay runs independent ones together.
+fn record(
+    loaded: &LoadedProgram,
+    capture: &mut GraphCapture<'_>,
+    memory: &Memory<'_>,
+) -> Result<(), RuntimeError> {
+    let program = &loaded.program;
+    let mut recorded: IndexVec<StepIndex, RecordedId> = IndexVec::new();
+    let dependencies = program.dependencies().map_err(|_| RuntimeError::TooLarge)?;
+    for (step, earlier) in program.steps().iter().zip(dependencies.iter()) {
+        let after: Vec<RecordedId> = earlier.iter().map(|&step| recorded[step]).collect();
+        let id = capture.record_after(&after, |stream| queue_step(loaded, stream, memory, step))?;
+        let _step: StepIndex = recorded.push(id);
     }
     Ok(())
 }

@@ -1,6 +1,6 @@
 //! Launching the vector add and timing it.
 
-use crate::{SPIN, VECTOR_ADD, context, f32_bytes, from_f32_bytes};
+use crate::{SPIN, VECTOR_ADD, context, f32_bytes, from_f32_bytes, spin};
 use ptxc_core::{ByteOffset, ByteSize, KernelName};
 use ptxc_cuda::{BlockDim, Context, CudaError, Event, GridDim, Module, Stream};
 use std::time::{Duration, Instant};
@@ -61,9 +61,6 @@ fn arguments_that_do_not_match_the_parameters_are_rejected() {
     assert!(matches!(narrow, CudaError::ArgumentSize { index: 3, .. }), "{narrow}");
 }
 
-/// At least 64 ms even at the RTX 4060 Ti's highest clock (3.1 GHz).
-const SPIN_CYCLES: u64 = 200_000_000;
-
 /// Below the spin's shortest possible time, so a wait that returns sooner
 /// cannot have waited for the kernel.
 const SPIN_LOWER_BOUND: Duration = Duration::from_millis(50);
@@ -78,13 +75,7 @@ fn spin_between(context: &Context) -> (Module, Stream, Event, Event, Instant) {
     let (start, end) = (context.event().unwrap(), context.event().unwrap());
     let queued = Instant::now();
     start.record(&stream).unwrap();
-    kernel
-        .launch()
-        .grid(GridDim::new(1, 1, 1))
-        .block(BlockDim::new(1, 1, 1))
-        .arg(SPIN_CYCLES)
-        .launch(&stream)
-        .unwrap();
+    spin(&kernel, &stream);
     end.record(&stream).unwrap();
     drop(kernel);
     (module, stream, start, end, queued)

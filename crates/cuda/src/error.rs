@@ -73,6 +73,9 @@ pub enum CudaError {
         /// The argument's size.
         actual: ByteSize,
     },
+    /// Work told to follow work the capture did not record.
+    #[error("the capture recorded no work numbered {0}")]
+    NotRecorded(usize),
     /// A buffer, stream or event used with a context it does not belong to.
     #[error("{0} belongs to a different context")]
     ForeignContext(&'static str),

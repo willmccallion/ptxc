@@ -5,8 +5,8 @@
 
 use super::library::Library;
 use super::types::{
-    CuContext, CuDevice, CuDevicePtr, CuEvent, CuFunction, CuGraph, CuGraphExec, CuJitOption,
-    CuModule, CuResult, CuStream, CuStreamCaptureMode,
+    CuContext, CuDevice, CuDevicePtr, CuEvent, CuFunction, CuGraph, CuGraphExec, CuGraphNode,
+    CuJitOption, CuModule, CuResult, CuStream, CuStreamCaptureMode,
 };
 use std::ffi::{c_char, c_int, c_uint, c_ulonglong, c_void};
 
@@ -85,6 +85,19 @@ api! {
     stream_synchronize = c"cuStreamSynchronize": fn(CuStream);
     /// `cuStreamBeginCapture`.
     stream_begin_capture = c"cuStreamBeginCapture_v2": fn(CuStream, CuStreamCaptureMode);
+    /// `cuStreamGetCaptureInfo`, without edge data: the null pointers skip
+    /// what ptxc does not ask for.
+    stream_get_capture_info = c"cuStreamGetCaptureInfo_v2": fn(
+        CuStream,
+        *mut c_int,
+        *mut c_ulonglong,
+        *mut CuGraph,
+        *mut *const CuGraphNode,
+        *mut usize,
+    );
+    /// `cuStreamUpdateCaptureDependencies`, without edge data.
+    stream_update_capture_dependencies = c"cuStreamUpdateCaptureDependencies":
+        fn(CuStream, *mut CuGraphNode, usize, c_uint);
     /// `cuStreamEndCapture`.
     stream_end_capture = c"cuStreamEndCapture": fn(CuStream, *mut CuGraph);
     /// `cuGraphInstantiate`.
