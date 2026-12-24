@@ -3,8 +3,9 @@
 
 use crate::error::QuantizeError;
 use crate::weights::quantize_on;
+use ptxc_core::float::{Bf16, F16};
 use ptxc_core::{
-    Affine, Dim, Granularity, HostTensor, QuantDType, QuantParams, Scale, Shape, TensorData,
+    Affine, DType, Dim, Granularity, HostTensor, QuantDType, QuantParams, Scale, Shape, TensorData,
     ZeroPoint,
 };
 use ptxc_graph::ValueName;
@@ -59,7 +60,7 @@ pub(crate) struct Added {
 
 impl Added {
     /// The constant `weights`, called `name`, quantized on the grids of
-    /// `params`.
+    /// `params` and read back in the type they have.
     pub(crate) fn add_weights(
         &mut self,
         name: &ValueName,
@@ -67,7 +68,7 @@ impl Added {
         params: &QuantParams,
     ) -> Result<(), QuantizeError> {
         let names = TensorNames::of(name.as_str());
-        self.initializers.extend(grid_initializers(params, &names)?);
+        self.initializers.extend(grid_initializers(params, &names, weights.dtype())?);
         self.initializers.push(tensor_to_proto(&quantize_on(weights, params)?, &names.quantized)?);
         self.weights.push(dequantize_node(params, &names, &names.dequantized));
         let _ = self.float_weights.insert(name.as_str().to_owned());
@@ -94,7 +95,7 @@ impl Added {
         } else {
             (tensor.clone(), names.dequantized.clone())
         };
-        self.initializers.extend(grid_initializers(&params, &names)?);
+        self.initializers.extend(grid_initializers(&params, &names, DType::F32)?);
         let inputs = vec![source, names.scale.clone(), names.zero_point.clone()];
         let quantize = node("QuantizeLinear", inputs, &names.quantized);
         let dequantize = dequantize_node(&params, &names, &dequantized);
@@ -195,10 +196,12 @@ impl Added {
 }
 
 /// The scale and zero point initializers of `params`: scalars for a
-/// per-tensor grid, vectors for a per-channel one.
+/// per-tensor grid, vectors for a per-channel one. The scales are
+/// `dequantized`, the type ONNX gives the values read back on them.
 fn grid_initializers(
     params: &QuantParams,
     names: &TensorNames,
+    dequantized: DType,
 ) -> Result<[TensorProto; 2], QuantizeError> {
     let (maps, shape): (&[Affine], Shape) = match params.granularity() {
         Granularity::PerTensor(map) => (std::slice::from_ref(map), Shape::scalar()),
@@ -207,7 +210,12 @@ fn grid_initializers(
             (maps, Shape::vector(Dim::new(channels)))
         }
     };
-    let scales = TensorData::F32(maps.iter().map(|map| map.scale.get()).collect());
+    let scales = maps.iter().map(|map| map.scale.get());
+    let scales = match dequantized {
+        DType::F16 => TensorData::F16(scales.map(F16::from_f32).collect()),
+        DType::Bf16 => TensorData::Bf16(scales.map(Bf16::from_f32).collect()),
+        _ => TensorData::F32(scales.collect()),
+    };
     let zero_points = TensorData::I8(vec![0; maps.len()]);
     let tensor = |data| HostTensor::new(shape.clone(), data).map_err(QuantizeError::from);
     Ok([

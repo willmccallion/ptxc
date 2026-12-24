@@ -66,7 +66,7 @@ fn fit_bias(
     thresholds: &Thresholds,
 ) -> Result<(), QuantizeError> {
     let TensorData::F32(values) = values.data() else {
-        return Err(QuantizeError::NotF32(values.dtype()));
+        return Err(QuantizeError::NotFloat(values.dtype()));
     };
     raise_for_bias(scales, activation_scale(thresholds, &bias.input)?, values);
     Ok(())

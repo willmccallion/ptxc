@@ -68,6 +68,16 @@ pub(crate) fn with_int(mut node: NodeProto, name: &str, value: i64) -> NodeProto
     node
 }
 
+pub(crate) fn with_ints(mut node: NodeProto, name: &str, values: &[i64]) -> NodeProto {
+    node.attribute.push(AttributeProto {
+        name: Some(name.to_owned()),
+        r#type: Some(AttributeType::Ints as i32),
+        ints: values.to_vec(),
+        ..AttributeProto::default()
+    });
+    node
+}
+
 pub(crate) struct Model {
     pub(crate) inputs: Vec<ValueInfoProto>,
     pub(crate) nodes: Vec<NodeProto>,

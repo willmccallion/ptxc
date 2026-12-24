@@ -1,4 +1,5 @@
-//! `ptxc quantize` on the MLP, calibrated on one batch of its input.
+//! `ptxc quantize` on the MLP, calibrated on one batch of its input or
+//! with its weights alone quantized.
 
 use crate::{ptxc, write_model};
 
@@ -20,6 +21,53 @@ fn quantize_reports_a_missing_calibration_set_before_using_the_gpu() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("missing"), "{stderr}");
+}
+
+#[test]
+fn weights_only_quantizes_without_calibration_and_the_model_compiles() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = crate::batched_with_external_weights(dir.path());
+    let elsewhere = tempfile::tempdir().unwrap();
+    let out = elsewhere.path().join("mlp-int8.onnx");
+
+    let output = ptxc(&[
+        "quantize".as_ref(),
+        model.as_os_str(),
+        "--weights-only".as_ref(),
+        "int8".as_ref(),
+        "-o".as_ref(),
+        out.as_os_str(),
+    ]);
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let reported = stderr.lines().find(|line| line.contains("Weights only"));
+    assert!(reported.is_some_and(|line| line.trim_end().ends_with("int8")), "{stderr}");
+    let compiled = ptxc(&[
+        "compile".as_ref(),
+        out.as_os_str(),
+        "-o".as_ref(),
+        elsewhere.path().join("mlp-int8.ptxc").as_os_str(),
+        "--dim".as_ref(),
+        "batch=2".as_ref(),
+    ]);
+    assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+}
+
+#[test]
+fn quantize_takes_calibration_data_or_weights_only_but_not_both() {
+    let quantize = |mode: &[&str]| {
+        let mut args: Vec<&std::ffi::OsStr> =
+            vec!["quantize".as_ref(), "none.onnx".as_ref(), "-o".as_ref(), "out.onnx".as_ref()];
+        args.extend(mode.iter().map(std::ffi::OsStr::new));
+        String::from_utf8_lossy(&ptxc(&args).stderr).into_owned()
+    };
+
+    assert!(quantize(&[]).contains("--calibration"));
+    for option in [["--calibration", "dir"], ["--method", "mse"], ["--dim", "batch=2"]] {
+        let stderr = quantize(&[&["--weights-only", "int8"], &option[..]].concat());
+        assert!(stderr.contains("cannot be used with"), "{option:?}: {stderr}");
+    }
 }
 
 #[cfg(feature = "gpu")]

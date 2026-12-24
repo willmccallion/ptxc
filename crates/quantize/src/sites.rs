@@ -143,8 +143,13 @@ fn channel_axis(node: &NodeProto, graph: &GraphProto, name: &str) -> Result<Axis
     }
 }
 
-fn int_attribute(node: &NodeProto, name: &str) -> Option<i64> {
+pub(crate) fn int_attribute(node: &NodeProto, name: &str) -> Option<i64> {
     node.attribute.iter().find(|attribute| attribute.name.as_deref() == Some(name))?.i
+}
+
+pub(crate) fn ints_attribute<'n>(node: &'n NodeProto, name: &str) -> Option<&'n [i64]> {
+    let attribute = node.attribute.iter().find(|attribute| attribute.name.as_deref() == Some(name));
+    attribute.map(|attribute| attribute.ints.as_slice())
 }
 
 fn float_attribute(node: &NodeProto, name: &str) -> Option<f32> {

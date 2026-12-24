@@ -46,12 +46,16 @@ pub(crate) enum Command {
 /// `ptxc quantize`'s arguments.
 #[derive(Debug, clap::Args)]
 pub(crate) struct QuantizeArgs {
-    /// The f32 ONNX model.
+    /// The float ONNX model.
     pub(crate) model: PathBuf,
     /// The calibration data: an input set, or a directory of them in
     /// `part-<k>/`, each a batch of the model's inputs.
-    #[arg(long, value_name = "DIR")]
-    pub(crate) calibration: PathBuf,
+    #[arg(long, value_name = "DIR", required_unless_present = "weights_only")]
+    pub(crate) calibration: Option<PathBuf>,
+    /// Quantizes only the weight matrices and embeddings, to this type,
+    /// which needs no calibration data and no GPU.
+    #[arg(long, value_enum, value_name = "TYPE", conflicts_with_all = ["calibration", "method", "dims"])]
+    pub(crate) weights_only: Option<WeightType>,
     /// The QDQ model to write.
     #[arg(short, long)]
     pub(crate) out: PathBuf,
@@ -62,6 +66,22 @@ pub(crate) struct QuantizeArgs {
     /// How each activation's threshold is picked from its values.
     #[arg(long, value_enum, default_value_t = Method::Mse)]
     pub(crate) method: Method,
+}
+
+/// A type `ptxc quantize --weights-only` stores weights in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub(crate) enum WeightType {
+    /// One scale for each output channel of a matrix or row of an embedding.
+    Int8,
+}
+
+impl WeightType {
+    /// The type's name on the command line.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Int8 => "int8",
+        }
+    }
 }
 
 /// A calibration method `ptxc quantize` picks thresholds by.
