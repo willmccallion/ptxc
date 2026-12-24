@@ -4,8 +4,8 @@ use crate::stage::{Binding, IntermediateId, LoweredGroup, Stage, TableId};
 use ptxc_core::{DType, Dim, HostTensor, IndexVec, Shape};
 use ptxc_graph::{Graph, Layout, TensorType, ValueId};
 use ptxc_loop::{
-    ComputeBuilder, ComputeError, ComputeName, ExprArena, ExprId, IterVarId, Scalar, TensorExpr,
-    TensorName, TensorParamId, VarName,
+    ComputeBuilder, ComputeError, ComputeName, Destination, ExprArena, ExprId, IterVarId, Scalar,
+    TensorExpr, TensorName, TensorParamId, VarName,
 };
 use std::sync::Arc;
 
@@ -195,6 +195,19 @@ impl<'g> StageBuilder<'g> {
     pub(crate) fn output(&mut self, binding: Binding, expr: TensorExpr) {
         let name = TensorName::new(format!("out{}", self.outputs.len()));
         self.compute.output(name, expr);
+        self.outputs.push(binding);
+    }
+
+    /// Adds an output computing the part of `binding` that `destination`
+    /// places as `expr`.
+    pub(crate) fn output_into(
+        &mut self,
+        binding: Binding,
+        expr: TensorExpr,
+        destination: Destination,
+    ) {
+        let name = TensorName::new(format!("out{}", self.outputs.len()));
+        self.compute.output_into(name, expr, destination);
         self.outputs.push(binding);
     }
 

@@ -72,6 +72,21 @@ pub fn run_partitioned<E>(
     inputs: &[HostTensor],
     mut run_stage: impl FnMut(&LoweredKernel, &[HostTensor]) -> Result<Vec<HostTensor>, E>,
 ) -> Result<Vec<HostTensor>, LoweredError<E>> {
+    run_with_states(partitioned, inputs, |kernel, arguments, _| run_stage(kernel, arguments))
+}
+
+/// As `run_partitioned`, for a graph that keeps tensors between runs: a
+/// kernel updating one also gets what its output held before, which it
+/// writes only part of.
+pub fn run_with_states<E>(
+    partitioned: &Partitioned,
+    inputs: &[HostTensor],
+    mut run_stage: impl FnMut(
+        &LoweredKernel,
+        &[HostTensor],
+        Option<HostTensor>,
+    ) -> Result<Vec<HostTensor>, E>,
+) -> Result<Vec<HostTensor>, LoweredError<E>> {
     let groups = ptxc_lower::lower(partitioned)?;
     let graph = partitioned.graph();
     let target = preset(SmVersion::SM_89)?;
@@ -103,7 +118,8 @@ pub fn run_partitioned<E>(
                     .iter()
                     .map(|&binding| tensors.read(binding))
                     .collect::<Result<Vec<_>, _>>()?;
-                let outputs = run_stage(&kernel, &arguments).map_err(LoweredError::Stage)?;
+                let held = bindings.writes.first().and_then(|&binding| tensors.held(binding));
+                let outputs = run_stage(&kernel, &arguments, held).map_err(LoweredError::Stage)?;
                 for (&binding, flat) in bindings.writes.iter().zip(outputs) {
                     tensors.write(&group, binding, flat)?;
                 }
@@ -145,6 +161,15 @@ impl Tensors<'_> {
             Binding::Intermediate(id) => self.intermediates.get(&id).cloned().ok_or_else(missing),
             Binding::Table(id) => self.tables.get(id.index()).cloned().ok_or_else(missing),
         }
+    }
+
+    /// What the state whose output is `binding` held before the run, if
+    /// `binding` is one's.
+    fn held(&self, binding: Binding) -> Option<HostTensor> {
+        let Binding::Value(value) = binding else { return None };
+        let mut states = self.graph.states().iter();
+        let state = states.find(|state| self.graph.outputs()[state.output] == value)?;
+        self.values.get(&self.graph.inputs()[state.input]).cloned()
     }
 
     /// Stores `view`'s output: its input's elements, in the same order,

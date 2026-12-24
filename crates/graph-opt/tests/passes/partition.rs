@@ -349,3 +349,25 @@ fn a_loop_holds_at_most_four_of_a_chain_of_slices() {
     let most = found.iter().map(|group| group.iter().filter(is_slice).count()).max();
     assert_eq!(most, Some(4), "{found:?}");
 }
+
+/// A graph writing `%rows` negated into `%cache` at `%at` moved by one,
+/// `kept` between runs or not.
+fn cache_update(kept: &str) -> String {
+    format!(
+        "\
+graph(%cache: f32[2, 9, 4], %rows: f32[2, 1, 4], %at: i64[2], %one: i64[2]) {{
+  %0 = neg %rows : f32[2, 1, 4]
+  %1 = add %at, %one : i64[2]
+  %2 = tensor_scatter<axis=1, mode=linear> %cache, %0, %1 : f32[2, 9, 4]
+  %3 = neg %2 : f32[2, 9, 4]
+  return %2{kept}, %3
+}}
+"
+    )
+}
+
+#[test]
+fn an_update_in_place_takes_in_what_it_stores_but_not_where_nor_its_readers() {
+    assert_eq!(groups(&cache_update(" into %cache")), [vec![1], vec![0, 2], vec![3]]);
+    assert_eq!(groups(&cache_update("")), [vec![0], vec![1], vec![2], vec![3]]);
+}

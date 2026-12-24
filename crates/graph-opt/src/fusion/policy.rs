@@ -25,6 +25,10 @@ pub(super) enum Role {
     /// It joins two inputs: fused into the reads of elementwise ops, each
     /// element choosing which input it comes from.
     Join,
+    /// It writes its update into a tensor kept between runs, storing the
+    /// update's elements and no others: a loop over them, which takes in
+    /// what computes them and is read by nothing in its group.
+    Update,
     /// It stays a group of its own: gathers, which read loaded indices,
     /// views, the other data movement, and ops of several outputs.
     Apart,
@@ -59,7 +63,7 @@ const JOINED_INPUTS: usize = 2;
 /// chain of them would grow its kernel exponentially.
 const MAX_PICKS: usize = 4;
 
-/// `node`'s role in fusion.
+/// `node`'s role in fusion, where it updates no state.
 pub(super) const fn role(node: &Node) -> Role {
     match node.op() {
         Op::MatMul | Op::Gemm(_) | Op::MatMulInteger(_) | Op::QMatMul(_) => {
@@ -127,12 +131,17 @@ impl Host {
 }
 
 /// Whether a group of ops with these `roles`, no anchor among them, may be
-/// inlined into the reads of `reader`, a node of a group built on `host`.
-pub(super) fn takes_into_reads(reader: &Node, host: Host, roles: &[Role]) -> bool {
+/// inlined into the reads of `reader`, a node of role `reader_role` in a
+/// group built on `host`.
+pub(super) fn takes_into_reads(
+    (reader, reader_role): (&Node, Role),
+    host: Host,
+    roles: &[Role],
+) -> bool {
     let only_moves = roles.iter().all(|role| matches!(role, Role::Movement | Role::Region));
     let picks = roles.iter().filter(|role| role.picks()).count();
     let reshapes = roles.contains(&Role::Movement);
-    match role(reader) {
+    match reader_role {
         Role::Anchor(Anchor::Product) => roles.iter().all(|&role| role == Role::Transpose),
         Role::Anchor(Anchor::Window) | Role::Apart => false,
         Role::Anchor(Anchor::Reduction) if matches!(reader.op(), Op::Attention(_)) => only_moves,
@@ -142,6 +151,7 @@ pub(super) fn takes_into_reads(reader: &Node, host: Host, roles: &[Role]) -> boo
         | Role::Region
         | Role::Join
         | Role::Elementwise
+        | Role::Update
         | Role::Transpose => !reshapes && host.picks_more(picks),
     }
 }
