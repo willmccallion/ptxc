@@ -30,7 +30,7 @@ cargo test --release -p ptxc-loop --test math -- --ignored every_sin   # one mat
 cargo test --release -p ptxc-runtime --features gpu -- --ignored  # every ResNet-50 conv layer on tensor cores
 PROPTEST_CASES=200000 cargo test --release -p ptxc-loop   # longer property-test runs
 cargo xtask fetch onnx-tests                 # pinned ONNX node tests into data/onnx/
-cargo xtask fetch wikitext2                  # WikiText-2's test split, for GPT-2's perplexity
+cargo xtask fetch wikitext2                  # WikiText-2's test split, for the language models' perplexity
 ptxc conformance --backend interp            # M1
 ptxc conformance --backend gpu               # M2 onwards
 ptxc fuzz --backend gpu --seed 1 --cases 10000
@@ -177,6 +177,7 @@ A tolerance is never loosened to make a single test pass.
 | ResNet-50 | ImageNet validation subset (fixed list of 5,000 images) | top-1 | PyTorch, same weights and preprocessing | within 0.1 points (f16); quantized: see below |
 | BERT-base | fixed set of 256 sequences | final hidden states and pooled output | PyTorch | per-dtype tolerance |
 | GPT-2 124M | WikiText-2 test split | perplexity | PyTorch | within 0.5% |
+| Qwen3-0.6B | WikiText-2 test split | perplexity | PyTorch (bf16) | bf16 within 0.5%, int8 weights within 1% |
 | Qwen3-0.6B | one random sequence of 128 tokens | every position's logits | ORT (f32), PyTorch (bf16) | per-dtype tolerance |
 | MLP | random inputs | outputs | interpreter and PyTorch | per-dtype tolerance |
 
@@ -325,6 +326,9 @@ D123):
   1024 tokens in parts of 4, within 0.5% of PyTorch's on the same windows.
   Each next token's log-probability is taken in f64 from ptxc's logits as
   each part runs, and PyTorch's are cached.
+- **Qwen3-0.6B:** the same in 292 windows of its own tokens (D173): in bf16
+  within 0.5% of PyTorch's, and with int8 weights within 1% of PyTorch's
+  bf16 model, which is what quantizing them costs.
 
 The validation images come from Hugging Face's `ILSVRC/imagenet-1k`
 (accept ImageNet's terms there first), downloaded into
@@ -358,6 +362,9 @@ cargo xtask fetch wikitext2                                            # data/da
 uv run --project baselines ptxc-baselines wikitext --batch 4
 uv run --project baselines ptxc-baselines reference --tool torch-log-probs --model gpt2-f16 --inputs wikitext-2-test-window1024-batch4
 cargo run --release -p ptxc-cli -- check-model gpt2 --dtype f16
+uv run --project baselines ptxc-baselines wikitext --model qwen3 --batch 4
+uv run --project baselines ptxc-baselines reference --tool torch-log-probs --model qwen3-bf16 --inputs wikitext-2-test-qwen3-window1024-batch4
+cargo run --release -p ptxc-cli -- check-model qwen3 --dtype bf16      # also --dtype bf16-int8
 ```
 
 The fuzz cases are checked against ONNX Runtime the same way:

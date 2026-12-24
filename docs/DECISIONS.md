@@ -4537,3 +4537,24 @@ the old one.
 - **Cost:** a widened tile takes the shared memory of its float type, and a
   register for every 4 bytes a thread carries across a step; a loop that is
   not pipelined still waits for its bytes.
+
+## D173. Quantized Qwen3 is scored against PyTorch's bf16 perplexity
+
+- **Context:** M9's exit holds bf16 Qwen3's perplexity within 0.5% of
+  PyTorch's and publishes what int8 and int4 weights lose (#396). PyTorch
+  runs no form of ptxc's weights-only files.
+- **Options:**
+  - for the windows: D123's 1024 tokens; or longer ones, as Qwen3's context
+    is 40,960;
+  - for a quantized model's reference: ONNX Runtime on the same file, which
+    has no bf16 `DequantizeLinear` on the CPU; or PyTorch's bf16 model.
+- **Choice:**
+  - D123's text and windows, tokenized by Qwen3's own tokenizer: 292 whole
+    windows, the last 70 tokens dropped.
+  - Every form is scored against the float export it was made from, in
+    PyTorch. A weights-only model must stay within 1% of it.
+- **Reason:** one reference for all forms makes each difference what
+  quantizing cost, the number M9 publishes. That the kernels compute a
+  quantized model rightly is checked apart, against its weights dequantized
+  first (D171). The 1% catches a quantizer or a rewrite that went wrong; it
+  is not a claim about the loss.

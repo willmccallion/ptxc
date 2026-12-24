@@ -1,7 +1,7 @@
 //! A language model's likelihood of a text: the log-probability its logits
 //! give each next token, and the perplexity those make (D123).
 
-use ptxc_core::float::F16;
+use ptxc_core::float::{Bf16, F16};
 use ptxc_core::{DType, HostTensor, TensorData};
 use std::fmt;
 
@@ -137,6 +137,9 @@ pub(crate) fn next_token_log_probs(
     match logits.data() {
         TensorData::F32(values) => scored(values, tokens, (length, vocabulary), f64::from),
         TensorData::F16(values) => scored(values, tokens, (length, vocabulary), F16::to_f64),
+        TensorData::Bf16(values) => {
+            scored(values, tokens, (length, vocabulary), |value: Bf16| f64::from(value.to_f32()))
+        }
         other => Err(LikelihoodError::NotFloat(other.dtype())),
     }
 }
@@ -210,7 +213,7 @@ mod tests {
         CrossEntropy, LikelihoodError, LogProb, RelativeDifference, cached_log_probs,
         next_token_log_probs,
     };
-    use ptxc_core::float::F16;
+    use ptxc_core::float::{Bf16, F16};
     use ptxc_core::{DType, Dim, HostTensor, Shape, TensorData};
 
     fn tensor(dims: &[u64], data: TensorData) -> HostTensor {
@@ -250,12 +253,15 @@ mod tests {
     #[test]
     fn half_precision_logits_are_widened_before_the_log_softmax() {
         let (logits, ids) = favouring_one();
-        let halves = logits.iter().map(|&value| F16::from_f32(value)).collect();
-        let logits = tensor(&[1, 3, 2], TensorData::F16(halves));
+        let f16s = logits.iter().map(|&value| F16::from_f32(value)).collect();
+        let bf16s = logits.iter().map(|&value| Bf16::from_f32(value)).collect();
 
-        let log_probs = next_token_log_probs(&logits, &ids).unwrap();
+        for (halves, tolerance) in [(TensorData::F16(f16s), 1e-3), (TensorData::Bf16(bf16s), 1e-2)]
+        {
+            let log_probs = next_token_log_probs(&tensor(&[1, 3, 2], halves), &ids).unwrap();
 
-        assert_close(&values(&log_probs), &[0.75_f64.ln(), 0.25_f64.ln()], 1e-3);
+            assert_close(&values(&log_probs), &[0.75_f64.ln(), 0.25_f64.ln()], tolerance);
+        }
     }
 
     #[test]

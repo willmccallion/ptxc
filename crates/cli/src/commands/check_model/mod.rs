@@ -20,6 +20,7 @@ use ptxc_cuda::{DeviceOrdinal, Driver};
 use ptxc_onnx::ImportOptions;
 use ptxc_runtime::{Eager, Executor, load};
 use ptxc_testkit::data::Precision;
+use ptxc_testkit::reference::LanguageModel;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -32,12 +33,15 @@ pub(crate) fn run(args: &CheckModelArgs) -> anyhow::Result<ExitCode> {
     let precision = match args.dtype {
         ModelPrecision::F32 => Precision::F32,
         ModelPrecision::F16 => Precision::F16,
+        ModelPrecision::Bf16 => Precision::Bf16,
+        ModelPrecision::Bf16Int8 => Precision::Bf16Int8,
     };
     let passed = match args.model {
         TargetModel::Resnet50 => imagenet::check(precision)?,
         TargetModel::BertBase => outputs::check(precision)?,
         TargetModel::BertSst2 => sentiment::check(precision)?,
-        TargetModel::Gpt2 => perplexity::check(precision)?,
+        TargetModel::Gpt2 => perplexity::check(LanguageModel::Gpt2, precision)?,
+        TargetModel::Qwen3 => perplexity::check(LanguageModel::Qwen3, precision)?,
     };
     ui::stat("Result", if passed { "PASS" } else { "FAIL" });
     Ok(if passed { ExitCode::SUCCESS } else { ExitCode::from(OUTSIDE_BOUNDS) })
