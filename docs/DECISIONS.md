@@ -4413,3 +4413,28 @@ the old one.
 - **Reason:** in development timings of heads of 256, four warps and 16
   keys, the choice, beat two warps with 16 or 32. Heads of 512 fit one warp
   and 16 keys alone.
+
+## D168. A prompt is read by the cheapest mix of fixed chunks
+
+- **Context:** a prompt program reads a fixed number of tokens a run (D3,
+  D161). One of 2,048 computes 1,920 fillers for a prompt of 128; one of 128
+  reads a prompt of 2,048 in 16 runs, which keeps fewer blocks on the GPU at
+  once and computes an output row in each (#395).
+- **Options:**
+  - one chunk of a middling size, slow at both ends;
+  - a size chosen by the user, who must then know the prompts to come;
+  - dynamic shapes, as TensorRT-LLM's one engine takes any length;
+  - several programs, each prompt read by a mix of them.
+- **Choice:** the last. `Decoder` holds programs of different chunks beside
+  each other, one of them a single token's, on one cache and one copy of the
+  weights on the GPU.
+  - **The mix is planned by dynamic programming** over the tokens left:
+    each run costs its chunk, filler included, and a fixed overhead of 128
+    tokens' worth, which orders the mixes of Qwen3-0.6B tried as their
+    timings do. An estimate rather than a timing, so one prompt always takes
+    the same runs and gives the same logits.
+  - **Only the last run has filler,** since a run short of its chunk ends
+    the plan. No run may reach past the context, so near its end shorter
+    ones finish.
+- **Cost:** a program adds its own kernels and arena on the GPU, and its
+  copy of the weights in host memory.
