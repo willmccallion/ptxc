@@ -944,6 +944,10 @@ kernel.launch()
   outputs. Each run then copies the inputs into those buffers, launches
   the graph once and reads the outputs back; it takes `&mut self`, since
   runs share the buffers. `ptxc run --executor graphed` runs a model so.
+- `Decoder` reads tokens into a language model's cache with several of its
+  `cached` programs, each of a fixed number of tokens a run, loaded beside
+  each other and recorded as CUDA graphs (D168). `decoder/plan.rs` chooses
+  the runs for a prompt, `decoder/reader.rs` makes one.
 - `Target::from_device` is built here from device attributes (SM count,
   shared memory per block when opted in, L2 size) on top of the preset for
   the device's SM version.
