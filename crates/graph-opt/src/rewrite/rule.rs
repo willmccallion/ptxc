@@ -2,6 +2,7 @@
 
 use super::grids::GridGuard;
 use super::pattern::{Bindings, Capture, Pattern};
+use super::producers::{is_last_axis_mean, producer_op};
 use super::template::Template;
 use ptxc_core::convert::f64_to_f32;
 use ptxc_core::float::{Bf16, F16};
@@ -64,6 +65,11 @@ pub(crate) enum Guard {
     /// The value is an `Attention` of 4-D operands with no past or present
     /// key and value, no lengths and no extra output.
     PlainHeadsAttention(Capture),
+    /// The value has this element type.
+    ElementType(Capture, DType),
+    /// The value is a `ReduceMean` over its operand's last axis alone, which
+    /// it keeps.
+    LastAxisMean(Capture),
     /// A condition on the grids of quantization nodes.
     Grid(GridGuard),
     /// Every guard holds.
@@ -137,6 +143,12 @@ impl Guard {
             Self::PlainHeadsAttention(capture) => {
                 value(capture).is_some_and(|attended| is_plain_heads(graph, attended))
             }
+            Self::ElementType(capture, dtype) => {
+                value(capture).is_some_and(|typed| graph.value(typed).ty().dtype() == *dtype)
+            }
+            Self::LastAxisMean(capture) => {
+                value(capture).is_some_and(|mean| is_last_axis_mean(graph, mean))
+            }
             Self::Grid(grid) => grid.holds(graph, bindings),
             Self::All(guards) => guards.iter().all(|guard| guard.holds(graph, bindings)),
         }
@@ -185,11 +197,6 @@ fn is_rounded(data: &TensorData, real: Real) -> bool {
         | TensorData::I64(_)
         | TensorData::Bool(_) => false,
     }
-}
-
-/// The op of the node that gives `value`.
-fn producer_op(graph: &Graph, value: ValueId) -> Option<&Op> {
-    Some(graph.node(graph.producer(value)?)?.op())
 }
 
 /// Whether `value` is the output of a transpose by `permutation`.

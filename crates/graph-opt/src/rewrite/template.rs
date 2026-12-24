@@ -4,12 +4,12 @@ mod quantized;
 mod replacement;
 
 use super::pattern::{Bindings, Capture};
-use crate::attention::{fused_attention, score_scale};
+use crate::attention::{constant_scalar, fused_attention};
 use ptxc_core::float::{Bf16, F16, Overflow};
 use ptxc_core::{Axis, DType, Dim, HostTensor, Shape, TensorData};
 use ptxc_graph::{
-    AttentionAttrs, AttentionLayout, AttentionMask, Graph, Layout, Op, QuantizeAttrs, TensorType,
-    TransposeAttrs, ValueDef,
+    AttentionAttrs, AttentionLayout, AttentionMask, Graph, LayerNormAttrs, LayerNormKind, Layout,
+    Op, QuantizeAttrs, StashType, TensorType, TransposeAttrs, ValueDef,
 };
 use ptxc_interp::evaluate_op;
 
@@ -93,6 +93,12 @@ pub(crate) enum OpTemplate {
         scale: Capture,
         /// The mask operand.
         mask: AttentionMask,
+    },
+    /// RMS normalisation of the first operand over its last axis, its
+    /// statistics in f32, adding the constant `epsilon` holds.
+    RmsNorm {
+        /// What is added to the mean square.
+        epsilon: Capture,
     },
 }
 
@@ -188,8 +194,17 @@ impl OpTemplate {
                 Some(Op::Attention(AttentionAttrs { layout, ..*attrs }))
             }
             Self::Attention { scale, mask } => {
-                let scale = score_scale(graph, *bindings.get(scale)?)?;
+                let scale = constant_scalar(graph, *bindings.get(scale)?)?;
                 Some(Op::Attention(fused_attention(scale, *mask)))
+            }
+            Self::RmsNorm { epsilon } => {
+                let last = types.first()?.shape().dims().len().checked_sub(1)?;
+                Some(Op::LayerNorm(LayerNormAttrs {
+                    kind: LayerNormKind::Rms,
+                    axis: Axis::new(last),
+                    epsilon: constant_scalar(graph, *bindings.get(epsilon)?)?,
+                    stash: StashType::F32,
+                }))
             }
         }
     }

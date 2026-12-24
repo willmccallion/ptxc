@@ -27,6 +27,7 @@ const OUTPUT: Capture = Capture("y");
 /// - a `Gemm` between reshapes flattening and restoring its input's
 ///   leading axes is a batched `MatMul`;
 /// - GELU's tanh approximation, written out, is one `Gelu`;
+/// - RMS normalisation, written out, is one `RMSNormalization`;
 /// - attention of operands transposed from the sequence-major layout, its
 ///   output transposed back, is attention in that layout.
 pub(crate) fn algebraic() -> Vec<RewriteRule> {
@@ -52,6 +53,7 @@ pub(crate) fn algebraic() -> Vec<RewriteRule> {
     rules.push(merged("reshape-of-reshape", "reshape", OpTemplate::Of(OUTPUT)));
     rules.extend(super::unflattened_gemm::unflattened_gemm());
     rules.push(super::gelu::gelu_tanh());
+    rules.extend(super::rms_norm::rms_norm());
     rules.extend(super::sequence_major::sequence_major());
     rules
 }

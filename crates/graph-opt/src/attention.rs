@@ -24,14 +24,13 @@ pub(crate) const fn fused_attention(scale: F32Attr, mask: AttentionMask) -> Atte
     }
 }
 
-/// The factor a `Mul` scales attention's scores by: the value of `factor`
-/// if it is a constant holding one float element (f32, f16 or bf16), of any
-/// shape that holds one, such as `[]` or `[1, 1, 1, 1]`, as exports
-/// broadcast a scalar; else `None`.
+/// The value of `factor` if it is a constant holding one float element (f32,
+/// f16 or bf16), of any shape that holds one, such as `[]` or `[1, 1, 1,
+/// 1]`, as exports broadcast a scalar; else `None`.
 ///
 /// BERT's export scales `Q * K^T` by `1/√64` this way, and the fused op
-/// takes the factor as its `scale`.
-pub(crate) fn score_scale(graph: &Graph, factor: ValueId) -> Option<F32Attr> {
+/// takes the factor as its `scale`; an RMS norm's epsilon is one too.
+pub(crate) fn constant_scalar(graph: &Graph, factor: ValueId) -> Option<F32Attr> {
     let ValueDef::Constant(constant) = graph.value(factor).def() else { return None };
     let value = match graph.constant(constant).data() {
         TensorData::F32(values) => only(values)?,
@@ -52,7 +51,7 @@ const fn only<T: Copy>(values: &[T]) -> Option<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::score_scale;
+    use super::constant_scalar;
     use ptxc_graph::text::parse;
     use ptxc_graph::{F32Attr, Graph, ValueId};
 
@@ -76,14 +75,14 @@ mod tests {
     fn a_scalar_f32_constant_is_the_scale() {
         let (graph, factor) = factor_of(&scaled_by("const f32[] [0.125]", "f32"));
 
-        assert_eq!(score_scale(&graph, factor), Some(F32Attr::new(0.125)));
+        assert_eq!(constant_scalar(&graph, factor), Some(F32Attr::new(0.125)));
     }
 
     #[test]
     fn a_constant_of_one_element_in_any_shape_is_the_scale() {
         let (graph, factor) = factor_of(&scaled_by("const f32[1, 1] [0.125]", "f32"));
 
-        assert_eq!(score_scale(&graph, factor), Some(F32Attr::new(0.125)));
+        assert_eq!(constant_scalar(&graph, factor), Some(F32Attr::new(0.125)));
     }
 
     #[test]
@@ -91,7 +90,7 @@ mod tests {
         for dtype in ["f16", "bf16"] {
             let (graph, factor) = factor_of(&scaled_by(&format!("const {dtype}[] [0.125]"), dtype));
 
-            assert_eq!(score_scale(&graph, factor), Some(F32Attr::new(0.125)), "{dtype}");
+            assert_eq!(constant_scalar(&graph, factor), Some(F32Attr::new(0.125)), "{dtype}");
         }
     }
 
@@ -99,7 +98,7 @@ mod tests {
     fn a_constant_of_several_elements_is_no_scale() {
         let (graph, factor) = factor_of(&scaled_by("const f32[2] [0.125, 0.125]", "f32"));
 
-        assert_eq!(score_scale(&graph, factor), None);
+        assert_eq!(constant_scalar(&graph, factor), None);
     }
 
     #[test]
@@ -108,6 +107,6 @@ mod tests {
             "graph(%x: f32[2, 2], %s: f32[]) {\n  %0 = mul %x, %s : f32[2, 2]\n  return %0\n}\n",
         );
 
-        assert_eq!(score_scale(&graph, factor), None);
+        assert_eq!(constant_scalar(&graph, factor), None);
     }
 }

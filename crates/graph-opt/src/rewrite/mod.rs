@@ -4,6 +4,7 @@ mod engine;
 mod greedy;
 mod grids;
 mod pattern;
+mod producers;
 mod rule;
 mod rules;
 mod template;
