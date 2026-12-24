@@ -196,6 +196,13 @@ pub enum Primitive {
         /// The elements after each row.
         padding: RowPadding,
     },
+    /// Holds an input's staged tile of 8-bit integers in the float type its
+    /// loads are cast to, each element converted as the tile is filled, so
+    /// an `mma`, whose multiplicands are of one type, multiplies them.
+    Widen {
+        /// The staged input.
+        tensor: TensorParamId,
+    },
     /// Fills the tiles staged at a serial loop `stages - 1` iterations
     /// ahead, as CUTLASS's multistage mainloop does: shared memory holds
     /// `stages` iterations' tiles, and an iteration computes on its own

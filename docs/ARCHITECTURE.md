@@ -390,6 +390,7 @@ pub enum Primitive {                                    // compute-at and layout
     Pipeline { loop_: LoopId, stages: StageCount },     // the tiles staged at `loop_` filled `stages - 1` ahead
     Swizzle { tensor: TensorParamId, swizzle: Swizzle }, // the staged tile's bytes XOR-permuted
     PadRows { tensor: TensorParamId, padding: RowPadding }, // unused elements after each of its rows (D93)
+    Widen { tensor: TensorParamId },                    // the tile's bytes held as the floats they are read as (D172)
     Reindex { tensor: TensorParamId, groups: Vec<Vec<IterVarId>> }, // the tile a box in the iteration space (D70)
 }
 ```
@@ -568,11 +569,17 @@ fill's runs divide the padded rows so each lands aligned, and validation
 counts the padding against shared memory. Unlike a swizzle's, a padded
 tile's reads along a row stay a constant offset apart.
 
+A widened tile holds its input's 8-bit integers in the float type every
+load of them is cast to (D172). Its fill casts each element as it stores
+it, one element at a time, since an asynchronous copy moves bytes as they
+are; its loads then read the tile without their cast. `Widen` refuses an
+input whose loads are not all cast to one float type.
+
 `Tensorize` makes the innermost three loops of a product one `mma` tile per
 warp, the block's `threadIdx.x` its 32 lanes (D58). Validation checks the
 loops are innermost inside a reduction step, the definition sums the
-product of two loads of the instruction's types, over one axis or, as a
-convolution does, several, and both operands are staged outside the tile.
+product of two loads of the instruction's types, or cast to them by a
+widened tile, over one axis or, as a convolution does, several, and both operands are staged outside the tile.
 The operand whose tile steps with the tile's rows is the left. Each
 holds its tile as rows a fixed distance apart, with adjacent
 elements along its rows or its columns, and reading none of the third tile

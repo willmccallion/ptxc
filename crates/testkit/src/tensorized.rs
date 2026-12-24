@@ -74,23 +74,39 @@ fn shape(dims: &[u64]) -> Shape {
 /// accumulator's.
 pub fn product(
     instruction: MmaInstruction,
+    extents: [u64; 3],
+    operands: Operands,
+) -> Arc<ComputeDef> {
+    stored_product(instruction, [instruction.multiplicands; 2], extents, operands)
+}
+
+/// `product` of `a` and `b` in the types `stored`, one of another type than
+/// `instruction`'s multiplicands cast to it as it is loaded.
+pub fn stored_product(
+    instruction: MmaInstruction,
+    stored: [DType; 2],
     [rows, columns, depth]: [u64; 3],
     operands: Operands,
 ) -> Arc<ComputeDef> {
     let mut compute = ComputeBuilder::new(ComputeName::new("product"));
     let [a_shape, b_shape] = &operands.shapes;
-    let multiplicands = instruction.multiplicands;
-    let inputs = [("a", a_shape), ("b", b_shape)]
-        .map(|(name, dims)| compute.input(TensorName::new(name), multiplicands, shape(dims)));
+    let [a_dtype, b_dtype] = stored;
+    let inputs = [("a", a_dtype, a_shape), ("b", b_dtype, b_shape)]
+        .map(|(name, dtype, dims)| compute.input(TensorName::new(name), dtype, shape(dims)));
     let (_, row) = compute.spatial(VarName::new("i"), Dim::new(rows));
     let (_, column) = compute.spatial(VarName::new("j"), Dim::new(columns));
     let (k_axis, k) = compute.reduce_axis(VarName::new("k"), Dim::new(depth));
+    let widened = |to: DType, value: TensorExpr| TensorExpr::Cast {
+        to,
+        overflow: Overflow::Saturate,
+        value: Box::new(value),
+    };
     let [x, y] = (operands.loads)(&mut compute, inputs, [row, column, k]).map(|(tensor, index)| {
-        Box::new(TensorExpr::Cast {
-            to: instruction.accumulator,
-            overflow: Overflow::Saturate,
-            value: Box::new(TensorExpr::load(tensor, index)),
-        })
+        let read = TensorExpr::load(tensor, index);
+        let is_multiplicand = stored[tensor.index()] == instruction.multiplicands;
+        let multiplicand =
+            if is_multiplicand { read } else { widened(instruction.multiplicands, read) };
+        Box::new(widened(instruction.accumulator, multiplicand))
     });
     let body = Box::new(TensorExpr::Binary(BinaryOp::Mul, x, y));
     let sum = TensorExpr::Reduce { op: ReduceOp::Sum, axes: vec![k_axis], body };

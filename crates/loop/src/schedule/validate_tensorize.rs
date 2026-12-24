@@ -12,7 +12,7 @@ use crate::expr::VarId;
 use crate::lower::{operand_layout, tile_steps_with};
 use crate::stmt::TileOrder;
 use ptxc_core::{Dim, Idx};
-use ptxc_target::ThreadsPerBlock;
+use ptxc_target::{MmaInstruction, ThreadsPerBlock};
 
 /// A tensorized product as validation found it.
 #[derive(Clone, Debug)]
@@ -50,7 +50,7 @@ pub(super) fn check_tensorized(
     let [m, n, k] = tile.loops.map(|id| VarId::new(id.index()));
     let staged_at =
         |tensor| staged(compute, tree, tensor, tile.loops[0]).map(|cache| (tensor, cache));
-    let [first, second] = loads(compute, tile)?;
+    let [first, second] = loads(compute, tree, tile.instruction)?;
     let (first, second) = (staged_at(first)?, staged_at(second)?);
     let tiles = (extents, threads);
     let first_is_lhs = tile_steps_with(compute, tree, tiles, first.1, m);
@@ -90,12 +90,15 @@ fn check_place(tree: &LoopTree, loops: [LoopId; 3]) -> Result<(), ScheduleError>
 }
 
 /// The two loads the product multiplies: its one output a sum of their
-/// product, each widened, if at all, to the accumulator's type, and of the
-/// instruction's multiplicand type. The sum may run over several axes, as a
-/// convolution's runs over its taps and input channels: the loops outside
-/// the tile are steps of it.
-fn loads(compute: &ComputeDef, tile: Tensorized) -> Result<[TensorParamId; 2], ScheduleError> {
-    let instruction = tile.instruction;
+/// product, each widened, if at all, to the accumulator's type, and staged
+/// in the instruction's multiplicand type, which a widened tile casts to.
+/// The sum may run over several axes, as a convolution's runs over its taps
+/// and input channels: the loops outside the tile are steps of it.
+fn loads(
+    compute: &ComputeDef,
+    tree: &LoopTree,
+    instruction: MmaInstruction,
+) -> Result<[TensorParamId; 2], ScheduleError> {
     let not_product = || ScheduleError::TensorizeNotProduct;
     let [output] = compute.outputs() else { return Err(not_product()) };
     let Some(TensorExpr::Reduce { op: ReduceOp::Sum, body, .. }) = output.expr.reduction() else {
@@ -114,10 +117,22 @@ fn loads(compute: &ComputeDef, tile: Tensorized) -> Result<[TensorParamId; 2], S
             other => other,
         };
         // A padded load's tile holds its padding, which the mma multiplies.
-        let TensorExpr::Load { tensor, .. } = read else { return None };
-        (compute.inputs()[*tensor].dtype == instruction.multiplicands).then_some(*tensor)
+        let (tensor, read_as) = match read {
+            TensorExpr::Load { tensor, .. } => (*tensor, compute.inputs()[*tensor].dtype),
+            TensorExpr::Cast { to, value, .. } => (widened_load(compute, tree, value)?, *to),
+            _ => return None,
+        };
+        (read_as == instruction.multiplicands).then_some(tensor)
     };
     Ok([load(first).ok_or_else(not_product)?, load(second).ok_or_else(not_product)?])
+}
+
+/// The tensor `read` loads, if its staged tile is widened, so holds what a
+/// cast around the load gives.
+fn widened_load(compute: &ComputeDef, tree: &LoopTree, read: &TensorExpr) -> Option<TensorParamId> {
+    let TensorExpr::Load { tensor, .. } = read else { return None };
+    let cache = tree.caches().iter().find(|cache| cache.tensor == *tensor)?;
+    (cache.held != compute.inputs()[*tensor].dtype).then_some(*tensor)
 }
 
 /// The stage of `tensor`, at a loop outside the tile, whose first loop is

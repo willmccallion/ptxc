@@ -72,8 +72,9 @@ impl Lowerer<'_, '_> {
                 .collect();
             let input = &self.compute.inputs()[local.tensor];
             let name = format!("{}_local", input.name);
-            let buffer = self.scratch(&name, input.dtype, MemScope::Local, tile_size(extents));
-            let held = LocalTile {
+            let held = self.tiles[shared].held;
+            let buffer = self.scratch(&name, held, MemScope::Local, tile_size(extents));
+            let local = LocalTile {
                 tensor: local.tensor,
                 at: local.at,
                 buffer,
@@ -81,7 +82,7 @@ impl Lowerer<'_, '_> {
                 origin,
                 extents: extents.clone(),
             };
-            self.locals.push(held);
+            self.locals.push(local);
         }
     }
 
@@ -213,7 +214,7 @@ impl Lowerer<'_, '_> {
     /// `RUN_BYTES` that divides its innermost extent and the shared tile's
     /// rows and whose every run starts aligned in the tile, or 1.
     fn local_run(&mut self, local: &LocalTile) -> u64 {
-        let element = self.compute.inputs()[local.tensor].dtype.element_size().get();
+        let element = self.tiles[local.shared].held.element_size().get();
         let (Some(extent), Some(row)) =
             (local.extents.last(), self.tiles[local.shared].stored.last().copied())
         else {

@@ -375,6 +375,9 @@ impl<'s, 'k> Lowerer<'s, 'k> {
             TensorExpr::Binary(op, lhs, rhs) => {
                 ValueExpr::Binary(*op, sub(self, lhs), sub(self, rhs))
             }
+            TensorExpr::Cast { to, value, .. } if self.is_held_as(value, *to) => {
+                self.value(value, reduced)
+            }
             TensorExpr::Cast { to, overflow, value } => {
                 ValueExpr::Cast { to: *to, overflow: *overflow, value: sub(self, value) }
             }
@@ -387,6 +390,12 @@ impl<'s, 'k> Lowerer<'s, 'k> {
             | TensorExpr::ArgReduce { .. }
             | TensorExpr::SoftmaxSum { .. } => reduced.clone(),
         }
+    }
+
+    /// Whether `read` loads an input whose staged tile holds its elements as
+    /// `to`, so a cast to it changes nothing.
+    fn is_held_as(&self, read: &TensorExpr, to: DType) -> bool {
+        matches!(read, TensorExpr::Load { tensor, .. } if self.held_dtype(*tensor) == Some(to))
     }
 
     /// `body` inside the loops of `loops`, outermost first, each loop that

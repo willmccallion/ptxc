@@ -192,6 +192,16 @@ pub enum ScheduleError {
     /// A second padding of one input's tile.
     #[error("input {0}'s tile already has padded rows")]
     AlreadyPadded(TensorName),
+    /// A widening of an input that is not staged.
+    #[error("input {0} is not staged in shared memory, so it has no tile to widen")]
+    WidenUnstaged(TensorName),
+    /// A widening of an input that is not 8-bit integers every load casts to
+    /// one float type.
+    #[error("input {0} is not 8-bit integers whose every load is cast to one float type")]
+    WidenRead(TensorName),
+    /// A second widening of one input's tile.
+    #[error("input {0}'s tile is already widened")]
+    AlreadyWidened(TensorName),
     /// A swizzle whose blocks do not divide the tile.
     #[error("input {0}'s tile does not hold whole blocks of its swizzle")]
     SwizzleLayout(TensorName),

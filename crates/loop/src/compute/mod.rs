@@ -15,6 +15,7 @@ mod scalar;
 mod scalar_op;
 mod tensor_expr;
 pub(crate) mod types;
+mod widened;
 mod workload_key;
 
 pub use builder::ComputeBuilder;

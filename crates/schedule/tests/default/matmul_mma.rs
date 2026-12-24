@@ -10,7 +10,7 @@ use ptxc_core::float::Overflow;
 use ptxc_core::{DType, Dim};
 use ptxc_loop::{
     BinaryOp, ComputeBuilder, ComputeDef, ComputeName, ReduceOp, TensorExpr, TensorName, TileOrder,
-    VarName, print_kernel,
+    VarName, print_kernel, print_schedule,
 };
 use ptxc_schedule::default_schedule;
 use ptxc_target::{MmaShape, SmVersion, Target, preset};
@@ -193,6 +193,34 @@ fn a_product_goes_to_tensor_cores_only_where_an_mma_takes_its_types() {
     assert_eq!(floats, [true, true, true, true, false]);
     assert_eq!(integers, [true, true]);
     assert!(!on_tensor_cores(mixed_product()));
+}
+
+/// The bf16 product over `extents` of `a`, stored in `stored`'s first
+/// type, and `b` in its second, cast to bf16 where they are not.
+fn bf16_product_of(stored: [DType; 2], extents: [u64; 3]) -> Arc<ComputeDef> {
+    let shape = MmaShape { m: Dim::new(16), n: Dim::new(8), k: Dim::new(16) };
+    let instruction = target().mma_instruction(shape, DType::Bf16, DType::F32).unwrap();
+    let operands = Operands::matmul(extents, TileOrder::Transposed);
+    tensorized::stored_product(instruction, stored, extents, operands)
+}
+
+#[test]
+fn a_product_by_int8_weights_widens_their_tile_and_no_other() {
+    let compute = bf16_product_of([DType::Bf16, DType::I8], [70, 45, 40]);
+    let schedule = default_schedule(Arc::clone(&compute), &target()).unwrap();
+
+    let steps = print_schedule(&schedule);
+    let kernel = schedule.lower();
+
+    assert_eq!(steps.matches("widen ").count(), 1, "{steps}");
+    assert!(steps.contains("widen b"), "{steps}");
+    assert!(kernel.multiplies_on_tensor_cores());
+    // Four stages of both 64 by 32 bf16 slices.
+    assert_eq!(kernel.smem().get(), 4 * 2 * 64 * 32 * 2);
+    let text = print_kernel(&kernel);
+    assert!(text.contains("%b_tile: bf16[8192] shared swizzle<3,4,3>"), "{text}");
+    let [tiled, serial] = tiled_and_serial(&compute, &exact_inputs(&compute));
+    assert_eq!(tiled, serial);
 }
 
 #[test]

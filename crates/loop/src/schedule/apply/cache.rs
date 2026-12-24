@@ -54,6 +54,7 @@ impl LoopTree {
             at,
             index,
             padding,
+            held: input.dtype,
             swizzle: None,
             row_padding: None,
         });
