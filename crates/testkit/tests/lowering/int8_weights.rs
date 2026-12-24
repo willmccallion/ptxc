@@ -5,6 +5,7 @@ use ptxc_core::float::Bf16;
 use ptxc_core::{DType, Dim, Evaluate, HostTensor, Shape, TensorData};
 use ptxc_interp::Interpreter;
 use ptxc_loop::LoweredKernel;
+use ptxc_target::ThreadsPerBlock;
 use ptxc_testkit::compare::{Tolerance, compare};
 use ptxc_testkit::lowered::run_lowered;
 use ptxc_testkit::tensorized::exact_tensor;
@@ -76,4 +77,13 @@ fn a_product_of_one_row_is_one_kernel() {
     for (text, weights) in [(BY_DEPTH, [48, 40]), (BY_COLUMN, [40, 48])] {
         assert_eq!(kernels(text, 1, weights).len(), 1, "{text}");
     }
+}
+
+#[test]
+fn a_product_of_one_row_scaled_as_it_is_stored_sums_each_column_on_a_warp() {
+    let kernels = kernels(BY_COLUMN, 1, [40, 48]);
+
+    let threads = kernels[0].launch().block.map(ThreadsPerBlock::get);
+    assert_eq!(threads, [32, 4, 1]);
+    assert_eq!(kernels[0].smem().get(), 0, "its lanes combine through registers");
 }

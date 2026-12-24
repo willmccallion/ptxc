@@ -84,6 +84,8 @@ pub(crate) struct StageBuilder<'g> {
     compute: ComputeBuilder,
     inputs: IndexVec<TensorParamId, Binding>,
     outputs: Vec<Binding>,
+    /// The output's shape, an axis of `spatial` per dimension.
+    output: Shape,
     spatial: Vec<ExprId>,
     reduce_axes: usize,
 }
@@ -101,8 +103,8 @@ impl<'g> StageBuilder<'g> {
                 compute.spatial(VarName::new(format!("i{position}")), extent).1
             })
             .collect();
-        let (inputs, outputs) = (IndexVec::new(), Vec::new());
-        Self { graph, locals, compute, inputs, outputs, spatial, reduce_axes: 0 }
+        let (inputs, outputs, output) = (IndexVec::new(), Vec::new(), shape.clone());
+        Self { graph, locals, compute, inputs, outputs, output, spatial, reduce_axes: 0 }
     }
 
     /// The spatial axes' index variables, one per output dimension.
@@ -177,15 +179,19 @@ impl<'g> StageBuilder<'g> {
 
     /// `value` read at the output element, with ONNX's multidirectional
     /// broadcasting: trailing axes align, and an axis of extent 1 is read
-    /// at 0.
+    /// at 0. One the output's extent is 1 along too is not broadcast, and is
+    /// read at the output's axis, so a product fused into an elementwise
+    /// operation keeps its only row or column.
     pub(crate) fn broadcast(&mut self, value: ValueId) -> Operand {
         let zero = self.constant(0);
+        let one = Dim::new(1);
         let dims = self.graph.value(value).ty().shape().dims();
+        let axes = self.spatial.iter().zip(self.output.dims()).rev();
         let mut index: Vec<ExprId> = dims
             .iter()
             .rev()
-            .zip(self.spatial.iter().rev())
-            .map(|(dim, &axis)| if dim.get() == 1 { zero } else { axis })
+            .zip(axes)
+            .map(|(&dim, (&axis, &extent))| if dim == one && extent != one { zero } else { axis })
             .collect();
         index.reverse();
         self.load(Binding::Value(value), index)
