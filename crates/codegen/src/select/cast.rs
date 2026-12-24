@@ -3,7 +3,7 @@
 //! wrap, and booleans are 0 and 1.
 
 use super::Selector;
-use super::values::{Held, wrap32};
+use super::values::{Held, Narrow, wrap32};
 use crate::ast::{
     B32, B64, BinaryOp, Class, Compare, CvtMode, F32, FunctionBuilder, Pred, PtxType, Reg,
     Signedness, Value,
@@ -98,6 +98,10 @@ impl Selector<'_> {
             }
             DType::I64 => Held::Int64(b.convert(CvtMode::Plain, (PtxType::S64, source), x.into())),
             DType::F32 => Held::Float(b.convert(CvtMode::Rn, (PtxType::F32, source), x.into())),
+            _ if to.is_float() && matches!(from, DType::I8 | DType::U8) => {
+                let exact = b.convert(CvtMode::Rn, (PtxType::F32, source), x.into());
+                Held::Float(self.narrow_byte(exact, to, overflow))
+            }
             _ if to.is_float() => {
                 let wide = b.convert(CvtMode::Plain, (PtxType::S64, source), x.into());
                 Held::Float(self.narrow_integer(wide, to, overflow))
@@ -123,6 +127,24 @@ impl Selector<'_> {
                     b.convert(CvtMode::Plain, (PtxType::U32, PtxType::U64), x.into());
                 Held::Int32(wrap32(b, low, to))
             }
+        }
+    }
+
+    /// `x`, an 8-bit integer an f32 holds exactly, in `to`, a float type
+    /// narrower than f32: as it is where `to` holds it exactly too.
+    fn narrow_byte(&mut self, x: Reg<F32>, to: DType, overflow: Overflow) -> Reg<F32> {
+        match to {
+            DType::F16 => x,
+            DType::Bf16 => {
+                let bits: Reg<B32> = self.builder.reinterpret(PtxType::B32, x);
+                let half = Value::<B32>::int(16);
+                let high = self.builder.int(BinaryOp::Shr, Signedness::Bits, bits.into(), half);
+                let form =
+                    self.builder.convert(CvtMode::Plain, (PtxType::U16, PtxType::U32), high.into());
+                let _new = self.narrow_forms.insert(x, (form, Narrow::Bf16));
+                x
+            }
+            _ => self.rounded(x, to, overflow),
         }
     }
 
