@@ -460,8 +460,8 @@ pub enum Stmt {
     LoadIndex { var: VarId, buffer: BufferId, index: ExprId, body: Box<Stmt> },
     Store { buffer: BufferId, index: ExprId, value: ValueExpr },
     Barrier,
-    ShuffleDown { target: BufferId, target_index: ExprId, source: BufferId, source_index: ExprId,
-                  offset: LaneOffset },                                 // shfl.sync.down between local elements
+    Shuffle { target: BufferId, target_index: ExprId, source: BufferId, source_index: ExprId,
+              partner: LanePartner },                                   // shfl.sync.down or .bfly between local elements
     FragmentFill { fragment: FragmentTile, value: Scalar },              // the whole warp at once
     FragmentLoad { fragment: FragmentTile, source: BufferId, at: TileAccess }, // from shared memory
     Mma { instruction: MmaInstruction, a: FragmentTile, b: FragmentTile, accumulator: FragmentTile },
@@ -497,7 +497,7 @@ product accumulates through a fused multiply-add (D57). A reduction bound
 to a thread axis combines the threads' partials in shared memory with a
 halving tree, with barriers only where every thread reaches them, as
 TVM's cross-thread allreduce does. Where its lanes are exactly a warp's,
-`threadIdx.x` over 32, five `ShuffleDown`s halve them instead, with no
+`threadIdx.x` over 32, five `Shuffle`s halve them instead, with no
 shared memory or barrier, as TVM's warp allreduce does (D106). Such a
 reduction may hold spatial loops inside its serial ones: each lane keeps a
 partial for each of their points, as a serial reduction does, and the lanes

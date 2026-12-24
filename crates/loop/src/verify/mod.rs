@@ -121,7 +121,7 @@ impl Scope<'_> {
                     Err(VerifyError::DivergentBarrier)
                 }
             }
-            Stmt::ShuffleDown { target, target_index, source, source_index, .. } => {
+            Stmt::Shuffle { target, target_index, source, source_index, .. } => {
                 self.shuffle((*target, *target_index), (*source, *source_index))
             }
             Stmt::AsyncCopy { target, target_index, source, source_index, run, bounds } => {

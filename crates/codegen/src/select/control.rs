@@ -67,8 +67,8 @@ impl Selector<'_> {
                 self.known.forget_values();
                 Ok(())
             }
-            Stmt::ShuffleDown { target, target_index, source, source_index, offset } => {
-                self.shuffle_down(((*target, *target_index), (*source, *source_index)), *offset)
+            Stmt::Shuffle { target, target_index, source, source_index, partner } => {
+                self.shuffle(((*target, *target_index), (*source, *source_index)), *partner)
             }
             Stmt::AsyncCopy { target, target_index, source, source_index, run, bounds } => {
                 let ends = [(*target, *target_index), (*source, *source_index)];

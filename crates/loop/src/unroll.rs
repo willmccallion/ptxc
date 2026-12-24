@@ -5,7 +5,7 @@
 
 use crate::expr::{ExprArena, ExprId, Interval, Simplifier, VarId, VarRanges};
 use crate::stmt::{
-    BufferId, Condition, ForKind, FragmentTile, LaneOffset, LoweredKernel, Stmt, TileAccess,
+    BufferId, Condition, ForKind, FragmentTile, LanePartner, LoweredKernel, Stmt, TileAccess,
     ValueExpr,
 };
 use ptxc_core::Dim;
@@ -35,10 +35,10 @@ impl Unroller {
         &mut self,
         (target, target_index): (BufferId, ExprId),
         (source, source_index): (BufferId, ExprId),
-        offset: LaneOffset,
+        partner: LanePartner,
     ) -> Stmt {
         let (target_index, source_index) = (self.index(target_index), self.index(source_index));
-        Stmt::ShuffleDown { target, target_index, source, source_index, offset }
+        Stmt::Shuffle { target, target_index, source, source_index, partner }
     }
 
     fn stmt(&mut self, stmt: &Stmt) -> Stmt {
@@ -63,8 +63,8 @@ impl Unroller {
                 Stmt::Store { buffer: *buffer, index: self.index(*index), value: self.value(value) }
             }
             Stmt::Barrier => Stmt::Barrier,
-            Stmt::ShuffleDown { target, target_index, source, source_index, offset } => {
-                self.shuffle((*target, *target_index), (*source, *source_index), *offset)
+            Stmt::Shuffle { target, target_index, source, source_index, partner } => {
+                self.shuffle((*target, *target_index), (*source, *source_index), *partner)
             }
             Stmt::AsyncCopy { target, target_index, source, source_index, run, bounds } => {
                 self.async_copy([(*target, *target_index), (*source, *source_index)], *run, bounds)

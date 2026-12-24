@@ -91,7 +91,7 @@ impl Counter<'_> {
                 self.access(*buffer, times);
                 self.value(value, times);
             }
-            Stmt::ShuffleDown { target, source, .. } => {
+            Stmt::Shuffle { target, source, .. } => {
                 self.access(*target, times);
                 self.access(*source, times);
             }

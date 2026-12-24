@@ -32,8 +32,8 @@ pub use schedule::{
 };
 pub use stmt::{
     Access, Buffer, BufferId, Condition, Fold, ForKind, FragmentShape, FragmentTile, KernelParam,
-    KernelVar, LaneOffset, LaunchShape, LoweredKernel, MemScope, Stmt, Swizzle, TileAccess,
-    TileOrder, ValueExpr, WARP_LANES,
+    KernelVar, LaneOffset, LanePartner, LaunchShape, LoweredKernel, MemScope, Stmt, Swizzle,
+    TileAccess, TileOrder, ValueExpr, WARP_LANES,
 };
 pub use text::{
     TraceError, TraceErrorKind, parse_chain_trace, parse_trace, print_chain_trace, print_compute,

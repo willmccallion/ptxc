@@ -9,7 +9,7 @@ use super::reduction::Accumulator;
 use crate::compute::TensorExpr;
 use crate::expr::{ExprId, VarId};
 use crate::schedule::{LoopId, LoopKind};
-use crate::stmt::{Condition, LaneOffset, MemScope, Stmt, ValueExpr, WARP_LANES};
+use crate::stmt::{Condition, LaneOffset, LanePartner, MemScope, Stmt, ValueExpr, WARP_LANES};
 use ptxc_core::Idx;
 
 impl Lowerer<'_, '_> {
@@ -100,12 +100,12 @@ impl Lowerer<'_, '_> {
         let pairs = std::iter::once((theirs.value, partial.value))
             .chain(theirs.position.zip(partial.position));
         pairs
-            .map(|(target, source)| Stmt::ShuffleDown {
+            .map(|(target, source)| Stmt::Shuffle {
                 target,
                 target_index: theirs.index,
                 source,
                 source_index: partial.index,
-                offset,
+                partner: LanePartner::Above(offset),
             })
             .collect()
     }
