@@ -13,4 +13,5 @@ mod pool;
 mod quant;
 mod reduce;
 mod resize;
+mod scatter;
 mod shape;

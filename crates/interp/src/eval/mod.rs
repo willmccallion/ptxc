@@ -11,6 +11,7 @@ mod pool;
 mod quant;
 mod reduce;
 mod resize;
+mod scatter;
 mod shape;
 mod window;
 
@@ -60,6 +61,7 @@ pub fn evaluate(
         Op::Trilu(attrs) => single(shape::trilu(attrs, operands)),
         Op::Gather(axis) => single(gather::gather(*axis, operands, output)),
         Op::GatherElements(axis) => single(gather::gather_elements(*axis, operands, output)),
+        Op::TensorScatter(attrs) => single(scatter::tensor_scatter(*attrs, operands)),
         Op::GatherNd(batch_dims) => single(gather::gather_nd(*batch_dims, operands)),
         Op::Quantize(attrs) => single(quant::quantize(attrs, operands)),
         Op::Dequantize(attrs) => single(quant::dequantize(attrs, operands)),

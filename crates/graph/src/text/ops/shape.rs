@@ -4,8 +4,9 @@
 
 use super::OpText;
 use crate::ops::{
-    AxisPadding, DiagonalOffset, Op, PadAttrs, PadMode, Padding, RepeatCount, SliceAttrs,
-    SliceAxis, SliceStep, SplitAttrs, TileAttrs, TransposeAttrs, TriangularPart, TriluAttrs,
+    AxisPadding, DiagonalOffset, Op, PadAttrs, PadMode, Padding, RepeatCount, ScatterMode,
+    SliceAttrs, SliceAxis, SliceStep, SplitAttrs, TensorScatterAttrs, TileAttrs, TransposeAttrs,
+    TriangularPart, TriluAttrs,
 };
 use crate::text::attr::{Attr, AttrValue, Attrs, TextWord, text_words};
 use crate::text::error::ParseError;
@@ -17,6 +18,10 @@ text_words! {
         PadMode::Reflect => "reflect",
         PadMode::Edge => "edge",
         PadMode::Wrap => "wrap",
+    }
+    ScatterMode {
+        ScatterMode::Linear => "linear",
+        ScatterMode::Circular => "circular",
     }
     TriangularPart {
         TriangularPart::Upper => "upper",
@@ -41,6 +46,16 @@ pub(super) fn encode_axis(name: &'static str, axis: Axis) -> OpText {
 
 pub(super) fn encode_gather_nd(batch_dims: Rank) -> OpText {
     OpText::new("gather_nd", vec![("batch_dims", AttrValue::int(batch_dims.get()))])
+}
+
+pub(super) fn encode_tensor_scatter(attrs: TensorScatterAttrs) -> OpText {
+    OpText::new(
+        "tensor_scatter",
+        vec![
+            ("axis", AttrValue::int(attrs.axis.index())),
+            ("mode", AttrValue::word(attrs.mode.word())),
+        ],
+    )
 }
 
 pub(super) fn encode_transpose(attrs: &TransposeAttrs) -> OpText {
@@ -107,6 +122,7 @@ pub(super) fn decode(name: &str, attrs: &mut Attrs) -> Option<Result<Op, ParseEr
         "gather" => decode_axis(attrs).map(Op::Gather),
         "gather_elements" => decode_axis(attrs).map(Op::GatherElements),
         "gather_nd" => attrs.take("batch_dims").and_then(|attr| attr.rank()).map(Op::GatherNd),
+        "tensor_scatter" => decode_tensor_scatter(attrs),
         "transpose" => decode_axes(attrs, "permutation")
             .map(|permutation| Op::Transpose(TransposeAttrs { permutation })),
         "tile" => decode_tile(attrs),
@@ -126,6 +142,12 @@ fn decode_target(attrs: &mut Attrs) -> Result<Shape, ParseError> {
 
 fn decode_axis(attrs: &mut Attrs) -> Result<Axis, ParseError> {
     attrs.take("axis")?.axis()
+}
+
+fn decode_tensor_scatter(attrs: &mut Attrs) -> Result<Op, ParseError> {
+    let axis = decode_axis(attrs)?;
+    let mode = attrs.take("mode")?.enumerated()?;
+    Ok(Op::TensorScatter(TensorScatterAttrs { axis, mode }))
 }
 
 fn decode_axes(attrs: &mut Attrs, key: &'static str) -> Result<Vec<Axis>, ParseError> {

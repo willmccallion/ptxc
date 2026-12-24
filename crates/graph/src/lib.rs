@@ -25,9 +25,10 @@ pub use ops::{
     OperandCount, Orientation, OutsideWeights, PadAttrs, PadCounting, PadMode, Padding, PoolAttrs,
     PoolAxis, PoolKind, Presence, QConvAttrs, QMatMulAttrs, QkOutput, QuantizeAttrs,
     QuantizedOutput, ReduceAttrs, ReduceOp, RepeatCount, ResizeAttrs, ResizeAxis, ResizeMode,
-    Rounding, ScanDirection, SliceAttrs, SliceAxis, SliceStep, SoftmaxAttrs, SoftmaxKind,
-    SplitAttrs, StashType, Stride, TieBreak, TileAttrs, TransposeAttrs, TriangularPart, TriluAttrs,
-    TypeError, TypeRule, UnaryOp, VariadicOp, WindowAxis, ZeroPoints,
+    Rounding, ScanDirection, ScatterMode, SliceAttrs, SliceAxis, SliceStep, SoftmaxAttrs,
+    SoftmaxKind, SplitAttrs, StashType, Stride, TensorScatterAttrs, TieBreak, TileAttrs,
+    TransposeAttrs, TriangularPart, TriluAttrs, TypeError, TypeRule, UnaryOp, VariadicOp,
+    WindowAxis, ZeroPoints,
 };
 pub use partition::{FusedGroup, GroupId, GroupKind, PartitionError, Partitioned};
 pub use rewrite::{RewriteError, Rewriter};

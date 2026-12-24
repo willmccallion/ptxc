@@ -72,6 +72,7 @@ impl GroupKind {
             | Op::Gather(_)
             | Op::GatherElements(_)
             | Op::GatherNd(_)
+            | Op::TensorScatter(_)
             | Op::Quantize(_)
             | Op::Dequantize(_)
             | Op::Resize(_) => Self::Injective,
