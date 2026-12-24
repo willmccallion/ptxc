@@ -7,6 +7,7 @@ mod node;
 mod ops;
 mod partition;
 mod rewrite;
+mod state;
 mod tensor_type;
 pub mod text;
 mod traverse;
@@ -32,6 +33,7 @@ pub use ops::{
 };
 pub use partition::{FusedGroup, GroupId, GroupKind, PartitionError, Partitioned};
 pub use rewrite::{RewriteError, Rewriter};
+pub use state::{State, StateError};
 pub use tensor_type::{Layout, TensorType};
 pub use traverse::CycleError;
 pub use value::{

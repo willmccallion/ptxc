@@ -3,7 +3,7 @@
 use crate::graph::{Graph, NodeError};
 use crate::ops::Op;
 use crate::tensor_type::{Layout, TensorType};
-use crate::value::{GraphOutputIndex, ValueId, ValueName};
+use crate::value::{GraphInputIndex, GraphOutputIndex, ValueDef, ValueId, ValueName};
 use ptxc_core::HostTensor;
 
 /// Builds a graph in definition order, applying each op's type rule as its
@@ -37,6 +37,14 @@ impl GraphBuilder {
     /// The type of `value`, a value of this graph.
     pub fn value_type(&self, value: ValueId) -> &TensorType {
         &self.graph.values[value].ty
+    }
+
+    /// `value`'s position in the inputs, if it is one.
+    pub(crate) fn input_index(&self, value: ValueId) -> Option<GraphInputIndex> {
+        match self.graph.values[value].def {
+            ValueDef::Input(index) => Some(index),
+            ValueDef::Constant(_) | ValueDef::Output { .. } => None,
+        }
     }
 
     /// Stores `value`, a value of this graph, in `layout` (D92).

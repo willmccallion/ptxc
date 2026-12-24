@@ -8,8 +8,9 @@ use super::ops::decode;
 use super::tensor_text::{parse_data, parse_type};
 use crate::builder::GraphBuilder;
 use crate::graph::Graph;
+use crate::state::State;
 use crate::tensor_type::{TensorType, types_match};
-use crate::value::{ValueId, ValueName};
+use crate::value::{GraphInputIndex, GraphOutputIndex, ValueId, ValueName};
 use ptxc_core::HostTensor;
 use std::collections::HashMap;
 
@@ -32,6 +33,15 @@ pub fn parse(text: &str, elided: &[HostTensor]) -> Result<Graph, ParseError> {
         }
         parser.statement()?;
     }
+}
+
+/// An output as `return` writes it.
+struct WrittenOutput {
+    value: ValueId,
+    /// The name it is given, if not its value's.
+    rename: Option<ValueName>,
+    /// The input it is kept as, and where the text says so.
+    kept_in: Option<(GraphInputIndex, Position)>,
 }
 
 struct Parser<'a> {
@@ -172,7 +182,7 @@ impl Parser<'_> {
         Ok(())
     }
 
-    /// `return %y, %z as %name }` and the end of the text.
+    /// `return %y, %z as %name, %c into %x }` and the end of the text.
     fn finish(mut self) -> Result<Graph, ParseError> {
         let position = self.cursor.position();
         let mut outputs = vec![self.output()?];
@@ -183,26 +193,44 @@ impl Parser<'_> {
         if !self.cursor.at_end() {
             return Err(self.cursor.unexpected("the end of the text"));
         }
-        let (values, renames): (Vec<_>, Vec<_>) = outputs.into_iter().unzip();
+        let values = outputs.iter().map(|output| output.value).collect();
         let mut graph =
             self.builder.finish(values).map_err(|error| ParseError::new(position, error.into()))?;
-        for (index, rename) in graph.output_names.ids().zip(renames) {
-            if let Some(name) = rename {
-                graph.output_names[index] = Some(name);
+        let indices: Vec<GraphOutputIndex> = graph.outputs.ids().collect();
+        for (output, written) in indices.into_iter().zip(outputs) {
+            if let Some(name) = written.rename {
+                graph.output_names[output] = Some(name);
+            }
+            if let Some((input, at)) = written.kept_in {
+                let kept = graph.keep(State { input, output });
+                kept.map_err(|error| ParseError::new(at, error.into()))?;
             }
         }
         Ok(graph)
     }
 
-    /// An output, `%y` or `%y as %name`: its value, and the name it is
-    /// given if not its value's.
-    fn output(&mut self) -> Result<(ValueId, Option<ValueName>), ParseError> {
+    /// An output, `%y`, then ` as %name` if its name is not its value's,
+    /// then ` into %x` if it is kept as input `%x`'s tensor.
+    fn output(&mut self) -> Result<WrittenOutput, ParseError> {
         let value = self.lookup()?;
-        if !self.cursor.eat_word("as") {
-            return Ok((value, None));
-        }
+        let rename = if self.cursor.eat_word("as") { Some(self.new_name()?) } else { None };
+        let kept_in = if self.cursor.eat_word("into") { Some(self.kept_input()?) } else { None };
+        Ok(WrittenOutput { value, rename, kept_in })
+    }
+
+    /// The input `into` names, and where it is named.
+    fn kept_input(&mut self) -> Result<(GraphInputIndex, Position), ParseError> {
+        let position = self.cursor.position();
+        let value = self.lookup()?;
+        let input = self.builder.input_index(value);
+        let not_an_input = || ParseError::new(position, ParseErrorKind::NotAnInput);
+        input.map(|input| (input, position)).ok_or_else(not_an_input)
+    }
+
+    /// The name an output is given after `as`.
+    fn new_name(&mut self) -> Result<ValueName, ParseError> {
         match self.cursor.value()? {
-            (ValueRef::Named(name), _) => Ok((value, Some(ValueName::new(name)))),
+            (ValueRef::Named(name), _) => Ok(ValueName::new(name)),
             (ValueRef::Unnamed(_), position) => Err(ParseError::new(
                 position,
                 ParseErrorKind::Unexpected {

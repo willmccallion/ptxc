@@ -6,6 +6,7 @@ mod tests;
 use crate::graph::Graph;
 use crate::node::{NodeId, NodeOutputIndex, NodeSlot};
 use crate::ops::{TypeError, TypeRule};
+use crate::state::StateError;
 use crate::tensor_type::{Layout, TensorType, types_match};
 use crate::traverse::CycleError;
 use crate::value::{Use, ValueDef, ValueId};
@@ -64,19 +65,23 @@ pub enum VerifyError {
         /// The types its type rule infers.
         inferred: Vec<TensorType>,
     },
+    /// A state whose input and output are no longer one tensor's type.
+    #[error(transparent)]
+    State(#[from] StateError),
 }
 
 impl Graph {
     /// Checks every graph invariant: each value has exactly one definition,
     /// every read is of a live value, the use lists match the readers, the
-    /// graph is acyclic, and every node's output types are what its type rule
-    /// infers.
+    /// graph is acyclic, every node's output types are what its type rule
+    /// infers, and each state's input and output have one type.
     pub fn verify(&self) -> Result<(), VerifyError> {
         self.verify_definitions()?;
         self.verify_reads()?;
         self.verify_use_lists()?;
         let _: Vec<NodeId> = self.topological_order()?;
-        self.verify_types()
+        self.verify_types()?;
+        Ok(self.states.iter().try_for_each(|&state| self.check_ends(state))?)
     }
 
     fn verify_definitions(&self) -> Result<(), VerifyError> {
