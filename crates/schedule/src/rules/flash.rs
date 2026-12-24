@@ -3,9 +3,10 @@
 //! head, a warp per 16 of them on `threadIdx.y`; Q staged in shared memory
 //! once and held in each warp's registers (D145), then for each step of
 //! keys, K and V staged, and for each 16 keys of it both products
-//! tensorized with the scores in registers.
+//! tensorized with the scores in registers. The staged tiles are swizzled,
+//! as FlashAttention-2's are.
 
-use super::matmul_loops::{own_loop, parts, pipeline_step};
+use super::matmul_loops::{own_loop, parts, pipeline_step, swizzle_tiles};
 use super::{bind, fused};
 use crate::rule::{RuleError, ScheduleRule, values};
 use crate::space::{Knob, Point, SearchSpace};
@@ -123,7 +124,7 @@ pub(crate) fn is_default(compute: &ComputeDef, target: &Target) -> bool {
 /// The nest: batch and query blocks on `blockIdx.x`, `warps` warps of 16
 /// rows on `threadIdx.y`, one iteration over all the keys staging Q, steps
 /// of `key_tile` keys staging K and V, then steps of 16 keys, of the depth
-/// and of 8 elements, then the tile.
+/// and of 8 elements, then the tile; the staged tiles swizzled.
 fn flash(
     schedule: &mut Schedule<Open>,
     (found, target): (&Attention, &Target),
@@ -162,6 +163,7 @@ fn flash(
     for tensor in [found.keys, found.values] {
         schedule.apply(Primitive::CacheRead { tensor, at: key_steps })?;
     }
+    swizzle_tiles(schedule, &[found.queries, found.keys, found.values])?;
     for loop_ in [key_tiles, depth_steps, element_steps] {
         schedule.apply(Primitive::Unroll { loop_ })?;
     }

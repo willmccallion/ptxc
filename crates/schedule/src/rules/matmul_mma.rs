@@ -5,11 +5,13 @@
 //! the warps load their fragments (D58).
 
 use super::bind;
-use super::matmul_loops::{GemmLoops, bind_blocks, parts, pipeline_step, stage_operands};
+use super::matmul_loops::{
+    GemmLoops, bind_blocks, parts, pipeline_step, stage_operands, swizzle_tiles,
+};
 use crate::tiling::{TensorCoreTile, TileShape};
 use ptxc_loop::{
-    ComputeDef, Open, Primitive, Schedule, ScheduleError, StageCount, Swizzle, TensorExpr,
-    TensorParamId, ThreadAxis,
+    ComputeDef, Open, Primitive, Schedule, ScheduleError, StageCount, TensorExpr, TensorParamId,
+    ThreadAxis,
 };
 use ptxc_target::{MmaInstruction, Target};
 
@@ -73,7 +75,7 @@ pub(crate) fn tiled_on_tensor_cores(
     bind(schedule, row_warp, ThreadAxis::ThreadY)?;
     bind(schedule, column_warp, ThreadAxis::ThreadZ)?;
     stage_operands(schedule, loops.operands, step)?;
-    swizzle_tiles(schedule, loops.operands)?;
+    swizzle_tiles(schedule, &loops.operands)?;
     pipeline_step(schedule, (step, tile.stages), target)?;
     for loop_ in [step_depth, row_tile, column_tile] {
         schedule.apply(Primitive::Unroll { loop_ })?;
@@ -93,23 +95,6 @@ fn stage_output_where_it_fits(
     staged.apply(Primitive::StageOutput)?;
     if staged.clone().validate(target).is_ok() {
         *schedule = staged;
-    }
-    Ok(())
-}
-
-/// Both `operands`' staged tiles swizzled as CUTLASS's layouts are, so the
-/// rows an `ldmatrix` reads fall in different banks: each whose rows have
-/// a swizzle and that holds whole blocks of it.
-fn swizzle_tiles(
-    schedule: &mut Schedule<Open>,
-    operands: [TensorParamId; 2],
-) -> Result<(), ScheduleError> {
-    for tensor in operands {
-        let Some(extents) = schedule.staged_extents(tensor)? else { continue };
-        let element = schedule.compute().inputs()[tensor].dtype.element_size().get();
-        if let Some(swizzle) = Swizzle::for_tile(&extents, element) {
-            schedule.apply(Primitive::Swizzle { tensor, swizzle })?;
-        }
     }
     Ok(())
 }

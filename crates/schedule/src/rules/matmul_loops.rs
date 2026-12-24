@@ -9,7 +9,7 @@ use super::{RESIDENT_GRID, bind, fused};
 use crate::pipeline::stages_for;
 use ptxc_loop::{
     IterVarId, LoopId, LoopKind, Open, Primitive, Schedule, ScheduleError, SplitFactor, StageCount,
-    TensorParamId, ThreadAxis,
+    Swizzle, TensorParamId, ThreadAxis,
 };
 use ptxc_target::Target;
 
@@ -139,6 +139,23 @@ pub(super) fn stage_operands(
 ) -> Result<(), ScheduleError> {
     for tensor in operands {
         schedule.apply(Primitive::CacheRead { tensor, at: step })?;
+    }
+    Ok(())
+}
+
+/// Each of `tensors`' staged tiles swizzled as CUTLASS's layouts are, so the
+/// rows an `ldmatrix` reads fall in different banks: each whose rows have
+/// a swizzle and that holds whole blocks of it.
+pub(super) fn swizzle_tiles(
+    schedule: &mut Schedule<Open>,
+    tensors: &[TensorParamId],
+) -> Result<(), ScheduleError> {
+    for &tensor in tensors {
+        let Some(extents) = schedule.staged_extents(tensor)? else { continue };
+        let element = schedule.compute().inputs()[tensor].dtype.element_size().get();
+        if let Some(swizzle) = Swizzle::for_tile(&extents, element) {
+            schedule.apply(Primitive::Swizzle { tensor, swizzle })?;
+        }
     }
     Ok(())
 }

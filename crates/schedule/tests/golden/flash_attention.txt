@@ -19,7 +19,7 @@ kernel attention(%q: f16[4096] read, %k: f16[4096] read, %v: f16[4096] read, %y:
                         for %e.0 in 8 unroll {
                           %output[%e.0] = fill(0.0:f32)
                         }
-                        alloc %q_tile: f16[4096] shared {
+                        alloc %q_tile: f16[4096] shared swizzle<3,4,3> {
                           for %key.0 in 1 {
                             barrier
                             for %q_fill in 4 {
@@ -31,8 +31,8 @@ kernel attention(%q: f16[4096] read, %k: f16[4096] read, %v: f16[4096] read, %y:
                             for %d.0 in 4 unroll {
                               %queries[%d.0] = tile %q_tile[%row.1 * 1024 + %d.0 * 16] stride 64
                             }
-                            alloc %k_tile: f16[4096] shared {
-                              alloc %v_tile: f16[4096] shared {
+                            alloc %k_tile: f16[4096] shared swizzle<3,4,3> {
+                              alloc %v_tile: f16[4096] shared swizzle<3,4,3> {
                                 barrier
                                 for %k_fill in 2 {
                                   %k_tile[(%row.1 * 32 + %k_fill * 128 + %lane) * 8] <- async %k[%row.1 * 256 + %key.0 * 4096 + %k_fill * 1024 + %lane * 8] run 8

@@ -667,8 +667,9 @@ and the GPU tests check them.
   sum of up to 4,096 rows gives each a block whose warps share its keys
   (`key_warps`, D162), and one of more gives each row a thread, the keys
   serial and the row's output elements inside them (D112), unless it is
-  half-precision attention its tiles divide, which FlashAttention-2's tiles take on tensor cores: a
-  warp per 16 query rows, K and V tiles staged and pipelined, both
+  half-precision attention its tiles divide, which FlashAttention-2's
+  tiles take on tensor cores: a warp per 16 query rows, K and V tiles
+  staged and pipelined, Q's, K's and V's tiles swizzled (D165), both
   products tensorized (`flash_attention`, D115, D116). In
   M3 it tiles a matrix product on CUDA cores, its operands staged in shared
   memory and each thread's outputs in registers (D56), each thread
