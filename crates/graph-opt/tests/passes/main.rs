@@ -11,6 +11,7 @@ mod dce;
 mod fold_qdq;
 mod fuse_attention;
 mod gelu;
+mod grouped_heads;
 mod layout;
 mod manager;
 mod pad_channels;

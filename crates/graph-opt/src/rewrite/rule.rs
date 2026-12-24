@@ -2,7 +2,7 @@
 
 use super::grids::GridGuard;
 use super::pattern::{Bindings, Capture, Pattern};
-use super::producers::{is_last_axis_mean, producer_op};
+use super::producers::{is_last_axis_mean, producer_op, repeats_heads};
 use super::template::Template;
 use ptxc_core::convert::f64_to_f32;
 use ptxc_core::float::{Bf16, F16};
@@ -70,6 +70,15 @@ pub(crate) enum Guard {
     /// The value is a `ReduceMean` over its operand's last axis alone, which
     /// it keeps.
     LastAxisMean(Capture),
+    /// `repeated`, `(batch, heads * n, sequence, size)`, holds each of the
+    /// heads of `heads`, `(batch, heads, sequence, size)`, `n` times in a
+    /// row, by a reshape, an expand and a reshape.
+    RepeatsHeads {
+        /// The heads, once each.
+        heads: Capture,
+        /// The heads, repeated.
+        repeated: Capture,
+    },
     /// A condition on the grids of quantization nodes.
     Grid(GridGuard),
     /// Every guard holds.
@@ -149,6 +158,10 @@ impl Guard {
             Self::LastAxisMean(capture) => {
                 value(capture).is_some_and(|mean| is_last_axis_mean(graph, mean))
             }
+            Self::RepeatsHeads { heads, repeated } => match (value(heads), value(repeated)) {
+                (Some(heads), Some(repeated)) => repeats_heads(graph, heads, repeated),
+                _ => false,
+            },
             Self::Grid(grid) => grid.holds(graph, bindings),
             Self::All(guards) => guards.iter().all(|guard| guard.holds(graph, bindings)),
         }
