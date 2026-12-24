@@ -81,6 +81,10 @@ before changing a stage.
 ## Workflow
 
 - `fish -c 'p check'` runs fmt, clippy, tests and `cargo doc`.
+- Test a commit's mutants before starting the next one: CI's two passes on
+  its diff, and mutants in `cuda`, `runtime` and `bench` with
+  `--features gpu`. Start no new issue while a branch has survivors or no
+  open PR.
 - `rust-toolchain.toml` pins the flake's rustc.
 - `crates/onnx-proto/src/generated.rs` is generated: change the pin and run
   `cargo xtask proto`.
