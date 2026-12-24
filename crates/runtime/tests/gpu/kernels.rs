@@ -367,6 +367,20 @@ fn a_softmax_sum_on_tensor_cores_matches_with_hidden_keys() {
     let _interpreted = match_interpreter(&kernel, &tensors, "tensorized softmax sum").unwrap();
 }
 
+/// Heads 128 wide take two stages of keys, 256 a shorter step of them, and
+/// 512 one warp a block, all in swizzled tiles.
+#[test]
+fn attention_of_wide_heads_matches_on_the_tiles_it_takes_by_default() {
+    for size in [128, 256, 512] {
+        let extents = Attention { rows: 64, keys: 96, depth: size, width: size };
+        let inputs = AttentionInputs::new(extents, None).half_tensors(extents);
+        let compute = typed_attention(extents, false, DType::F16);
+        let kernel = lowered(compute.as_ref().clone());
+
+        let _interpreted = match_interpreter(&kernel, &inputs, "wide heads").unwrap();
+    }
+}
+
 #[test]
 fn a_row_max_of_signed_bytes_orders_negatives_below_positives() {
     let values: Vec<i8> =

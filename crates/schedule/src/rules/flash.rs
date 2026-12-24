@@ -10,7 +10,7 @@ use super::matmul_loops::{own_loop, parts, pipeline_step, swizzle_tiles};
 use super::{bind, fused};
 use crate::rule::{RuleError, ScheduleRule, values};
 use crate::space::{Knob, Point, SearchSpace};
-use ptxc_core::DType;
+use ptxc_core::{ByteSize, DType};
 use ptxc_loop::{
     BinaryOp, ComputeDef, IndexVar, IterVarId, LoopId, Open, Primitive, ReduceOp, Schedule,
     ScheduleError, StageCount, TensorExpr, TensorParamId, ThreadAxis,
@@ -32,9 +32,10 @@ const TILE: u64 = 16;
 /// The output elements of one tile: `m16n8k16`'s `n`.
 const ELEMENTS: u64 = 8;
 
-/// The longest step of keys the default stages: 32 keys keep a block's
-/// tiles in 24 KiB, so four blocks of four warps share an SM, where 64
-/// keys fit two (D145).
+/// The longest step of keys the default stages: for heads 64 wide, 32 keys
+/// keep a block's tiles in 24 KiB, so four blocks of four warps share an
+/// SM, where 64 keys fit two (D145); for heads 128 wide, 64 leave no room
+/// for a second stage (D166).
 const DEFAULT_KEY_STEP: u64 = 32;
 
 /// The stages a key step's copies are pipelined over: 2 loads the next
@@ -76,25 +77,13 @@ impl ScheduleRule for FlashAttention {
         SearchSpace::new(vec![WARPS, KEY_TILE, STAGES])
     }
 
-    /// The most warps and the longest key tile up to `DEFAULT_KEY_STEP`
-    /// that divide the queries and keys, so no tile overhangs, pipelined
-    /// over two stages.
+    /// The default tiles, or the smallest where none fit, pipelined over two
+    /// stages.
     fn default_point(&self, compute: &Arc<ComputeDef>, target: &Target) -> Point {
-        let extent = |axis: IterVarId| compute.iter_vars()[axis].extent.get();
-        let Some(found) = attention(compute, target) else {
-            return Point::new(vec![1, TILE, PIPELINED]);
-        };
-        let largest = |knob: Knob, total: u64, unit: u64, most: u64| {
-            let dividing = knob
-                .values
-                .iter()
-                .copied()
-                .filter(|&value| value <= most && total.is_multiple_of(value * unit));
-            dividing.max().unwrap_or(1)
-        };
-        let warps = largest(WARPS, extent(found.query), TILE, u64::MAX);
-        let key_tile = largest(KEY_TILE, extent(found.key), 1, DEFAULT_KEY_STEP);
-        Point::new(vec![warps, key_tile, PIPELINED])
+        let tiles = attention(compute, target)
+            .and_then(|found| default_tiles(compute, &found, target))
+            .unwrap_or(BlockTiles { warps: 1, key_step: TILE });
+        Point::new(vec![tiles.warps, tiles.key_step, PIPELINED])
     }
 
     fn apply(
@@ -111,14 +100,52 @@ impl ScheduleRule for FlashAttention {
 }
 
 /// Whether `compute` is a softmax sum this rule schedules whose queries,
-/// keys, depth and elements its smallest tiles divide.
+/// keys, depth and elements its smallest tiles divide, some of its tiles
+/// fitting `target`'s shared memory.
 pub(crate) fn is_default(compute: &ComputeDef, target: &Target) -> bool {
     let Some(found) = attention(compute, target) else { return false };
     let extent = |axis: IterVarId| compute.iter_vars()[axis].extent.get();
-    extent(found.query).is_multiple_of(TILE)
-        && extent(found.key).is_multiple_of(TILE)
-        && extent(found.depth).is_multiple_of(TILE)
+    extent(found.depth).is_multiple_of(TILE)
         && extent(found.elements).is_multiple_of(ELEMENTS)
+        && default_tiles(compute, &found, target).is_some()
+}
+
+/// A block's share of attention.
+#[derive(Clone, Copy)]
+struct BlockTiles {
+    /// Its warps, each 16 queries.
+    warps: u64,
+    /// The keys it stages each step.
+    key_step: u64,
+}
+
+/// The most warps, and for them the longest step of keys up to
+/// `DEFAULT_KEY_STEP`, that divide the queries and keys, so no tile
+/// overhangs, and whose staged tiles fit `target`'s shared memory.
+fn default_tiles(compute: &ComputeDef, found: &Attention, target: &Target) -> Option<BlockTiles> {
+    let extent = |axis: IterVarId| compute.iter_vars()[axis].extent.get();
+    let (queries, keys) = (extent(found.query), extent(found.key));
+    let warps = WARPS.values.iter().rev().filter(|&&warps| queries.is_multiple_of(warps * TILE));
+    let steps = KEY_TILE
+        .values
+        .iter()
+        .rev()
+        .filter(|&&step| step <= DEFAULT_KEY_STEP && keys.is_multiple_of(step));
+    let shared = ByteSize::new(u64::from(target.limits().block.smem.get()));
+    warps
+        .flat_map(|&warps| steps.clone().map(move |&key_step| BlockTiles { warps, key_step }))
+        .find(|&tiles| staged_bytes(compute, found, tiles) <= shared)
+}
+
+/// The bytes of a block's staged tiles: Q's rows once, and one step of K
+/// and V.
+fn staged_bytes(compute: &ComputeDef, found: &Attention, tiles: BlockTiles) -> ByteSize {
+    let extent = |axis: IterVarId| compute.iter_vars()[axis].extent.get();
+    let (depth, elements) = (extent(found.depth), extent(found.elements));
+    let queries = depth.saturating_mul(tiles.warps * TILE);
+    let step = depth.saturating_add(elements).saturating_mul(tiles.key_step);
+    let element = compute.inputs()[found.queries].dtype.element_size().get();
+    ByteSize::new(queries.saturating_add(step).saturating_mul(element))
 }
 
 /// The nest: batch and query blocks on `blockIdx.x`, `warps` warps of 16

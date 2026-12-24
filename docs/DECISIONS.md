@@ -4398,3 +4398,18 @@ the old one.
   development timings Qwen3-0.6B's attention was faster at every prompt
   length tried. Steps of 64 keys, which fit once, were faster on short
   prompts and slower on long ones, so the default keeps 32.
+
+## D167. Attention's default tiles are the largest that fit shared memory
+
+- **Context:** the default took four warps and 32 keys a step wherever they
+  divided the queries and keys (D116). For heads of 256 and wider, Gemma's
+  among them, those tiles take 64 KiB of the 48 a block may have, so the
+  schedule failed to validate and the model to compile.
+- **Options:** opt in to more shared memory, up to 99 KiB a block, for one
+  block an SM; or smaller tiles.
+- **Choice:** smaller tiles: the most warps, and for them the longest step
+  of keys, whose tiles fit. Heads whose smallest tiles do not, those of
+  1,024, leave the rule to the ones on CUDA cores.
+- **Reason:** in development timings of heads of 256, four warps and 16
+  keys, the choice, beat two warps with 16 or 32. Heads of 512 fit one warp
+  and 16 keys alone.
