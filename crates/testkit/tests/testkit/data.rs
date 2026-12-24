@@ -72,3 +72,12 @@ fn a_missing_weights_only_model_is_quantized_by_ptxc_from_its_float_export() {
         assert_eq!(fetch, expected);
     }
 }
+
+#[test]
+fn a_quantized_model_s_float_export_is_the_one_its_weights_come_from() {
+    let float = |precision| Export { model: "qwen3", precision }.float().name();
+
+    assert_eq!([Precision::F32, Precision::Bf16].map(float), ["qwen3", "qwen3-bf16"]);
+    assert_eq!([Precision::Int8, Precision::Fp8].map(float), ["qwen3", "qwen3"]);
+    assert_eq!([Precision::F32Int8, Precision::Bf16Int8].map(float), ["qwen3", "qwen3-bf16"]);
+}

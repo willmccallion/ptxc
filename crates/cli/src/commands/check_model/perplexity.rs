@@ -1,5 +1,5 @@
-//! GPT-2's perplexity on WikiText-2's test split, against PyTorch's on the
-//! same windows (D123).
+//! A language model's perplexity on WikiText-2's test split, against
+//! PyTorch's of its float export on the same windows (D123, D173).
 
 use super::likelihood::{
     CrossEntropy, LogProb, Perplexity, RelativeDifference, cached_log_probs, next_token_log_probs,
@@ -9,21 +9,27 @@ use anyhow::{Context, bail};
 use ptxc_core::HostTensor;
 use ptxc_runtime::{Eager, Executor};
 use ptxc_testkit::data::{Export, Precision, model};
-use ptxc_testkit::reference::{TextWindows, Tool, inputs, reference};
+use ptxc_testkit::reference::{LanguageModel, TextWindows, Tool, inputs, reference};
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
-/// M6's bound: ptxc's perplexity within 0.5% of PyTorch's.
+/// M6's and M9's bound: ptxc's perplexity within 0.5% of PyTorch's.
 const BOUND: RelativeDifference = RelativeDifference::percent(0.5);
 
-/// 4 windows a part: a batch whose logits, 823 MB in f32, fit an 8 GB GPU
-/// beside GPT-2's working memory.
+/// The bound of a model whose weights alone are quantized, which PyTorch's
+/// float one does not share: what rounding them may cost.
+const WEIGHTS_ONLY_BOUND: RelativeDifference = RelativeDifference::percent(1.0);
+
+/// 4 windows a part: a batch whose logits, 823 MB of GPT-2's in f32 and
+/// 1.2 GB of Qwen3's in bf16, fit an 8 GB GPU beside the model.
 const BATCH: NonZeroU64 = NonZeroU64::MIN.saturating_add(3);
 
-/// The export checked, its ONNX file, and the windows it runs on.
+/// The export checked, its ONNX file and that of the float export PyTorch
+/// runs, and the windows they read.
 struct Check {
     export: Export,
     model: PathBuf,
+    float: PathBuf,
     windows: TextWindows,
 }
 
@@ -34,11 +40,12 @@ struct Scores {
     pytorch: CrossEntropy,
 }
 
-/// Whether GPT-2 in `precision` scores a perplexity within [`BOUND`] of
-/// PyTorch's, scoring part by part as it goes.
-pub(super) fn check(precision: Precision) -> anyhow::Result<bool> {
-    let export = Export { model: "gpt2", precision };
-    let check = Check { export, model: model(export)?, windows: TextWindows { batch: BATCH } };
+/// Whether `language_model` in `precision` scores a perplexity within its
+/// bound of PyTorch's, scoring part by part as it goes.
+pub(super) fn check(language_model: LanguageModel, precision: Precision) -> anyhow::Result<bool> {
+    let export = Export { model: language_model.name(), precision };
+    let windows = TextWindows { model: language_model, batch: BATCH };
+    let check = Check { model: model(export)?, float: model(export.float())?, export, windows };
     ui::header("Model", &export.name());
     ui::header("Windows", &check.windows.name());
     let parts = check.windows.parts()?;
@@ -49,7 +56,15 @@ pub(super) fn check(precision: Precision) -> anyhow::Result<bool> {
             .with_context(|| format!("scoring {}", part.display()))?;
         progress(part, &scores);
     }
-    report(&scores)
+    report(&scores, bound(precision))
+}
+
+/// How far from PyTorch's float model a model in `precision` may score.
+const fn bound(precision: Precision) -> RelativeDifference {
+    match precision {
+        Precision::F32Int8 | Precision::Bf16Int8 => WEIGHTS_ONLY_BOUND,
+        _ => BOUND,
+    }
 }
 
 /// Adds ptxc's and PyTorch's log-probabilities of the tokens in `part`.
@@ -61,8 +76,9 @@ fn score_part(
 ) -> anyhow::Result<()> {
     let ids = inputs(part)?;
     let outputs = executor.run(&ids)?;
-    let expected = reference(Tool::PyTorchLogProbs(check.export), &check.model, part)?;
-    let ours = next_token_log_probs(only(&outputs, "GPT-2's logits")?, only(&ids, "token ids")?)?;
+    let expected = reference(Tool::PyTorchLogProbs(check.export.float()), &check.float, part)?;
+    let ours =
+        next_token_log_probs(only(&outputs, "the model's logits")?, only(&ids, "token ids")?)?;
     let theirs = cached_log_probs(only(&expected, "PyTorch's log-probabilities")?)?;
     same_tokens(&ours, &theirs)?;
     scores.ptxc.add(&ours);
@@ -101,25 +117,26 @@ fn progress(part: &Path, scores: &Scores) {
     ui::stat(&name, &format!("{:>7} tokens   {line}", scores.ptxc.tokens()));
 }
 
-/// Reports the final perplexities; whether they are within [`BOUND`].
-fn report(scores: &Scores) -> anyhow::Result<bool> {
+/// Reports the final perplexities; whether they are within `bound`.
+fn report(scores: &Scores, bound: RelativeDifference) -> anyhow::Result<bool> {
     let Some((ptxc, pytorch)) = perplexities(scores) else {
         bail!("no tokens were scored");
     };
     let difference = ptxc.relative_to(pytorch);
     ui::stat("ptxc perplexity", &ptxc.to_string());
     ui::stat("PyTorch perplexity", &pytorch.to_string());
-    ui::stat("Difference", &format!("{difference}, within {BOUND:#} either way to pass"));
-    Ok(difference.within(BOUND))
+    ui::stat("Difference", &format!("{difference}, within {bound:#} either way to pass"));
+    Ok(difference.within(bound))
 }
 
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, reason = "test code: a panic is a test failure")]
 
-    use super::{Scores, only, report, same_tokens};
-    use crate::commands::check_model::likelihood::cached_log_probs;
+    use super::{BOUND, Scores, bound, only, report, same_tokens};
+    use crate::commands::check_model::likelihood::{RelativeDifference, cached_log_probs};
     use ptxc_core::{Dim, HostTensor, Shape, TensorData};
+    use ptxc_testkit::data::Precision;
 
     /// Scores of 1,000 tokens each, ptxc's every token at probability
     /// `1 / ptxc` and PyTorch's at `1 / pytorch`.
@@ -137,14 +154,23 @@ mod tests {
 
     #[test]
     fn the_report_passes_within_half_a_percent_and_fails_beyond_it() {
-        assert!(report(&scores_of(30.14, 30.0)).unwrap());
-        assert!(report(&scores_of(29.86, 30.0)).unwrap());
-        assert!(!report(&scores_of(30.16, 30.0)).unwrap());
+        assert!(report(&scores_of(30.14, 30.0), BOUND).unwrap());
+        assert!(report(&scores_of(29.86, 30.0), BOUND).unwrap());
+        assert!(!report(&scores_of(30.16, 30.0), BOUND).unwrap());
+    }
+
+    #[test]
+    fn only_a_model_of_quantized_weights_may_stray_by_a_whole_percent() {
+        let floats = [Precision::F32, Precision::F16, Precision::Bf16].map(bound);
+        let weights_only = [Precision::F32Int8, Precision::Bf16Int8].map(bound);
+
+        assert_eq!(floats, [RelativeDifference::percent(0.5); 3]);
+        assert_eq!(weights_only, [RelativeDifference::percent(1.0); 2]);
     }
 
     #[test]
     fn a_run_that_scored_no_tokens_is_an_error() {
-        let error = report(&Scores::default()).unwrap_err();
+        let error = report(&Scores::default(), BOUND).unwrap_err();
 
         assert_eq!(error.to_string(), "no tokens were scored");
     }

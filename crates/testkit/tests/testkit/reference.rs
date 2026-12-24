@@ -5,8 +5,9 @@ use ptxc_onnx::tensor_to_bytes;
 use ptxc_testkit::compare::{Tolerance, compare};
 use ptxc_testkit::data::{DataError, Export, Precision, workspace_root};
 use ptxc_testkit::reference::{
-    ImageParts, ImageSource, InputSet, ReferenceError, SENTENCE, Seed, SentenceParts, TextWindows,
-    Tool, WINDOW, cache_directory, input_set_id, inputs, reference, reference_under,
+    ImageParts, ImageSource, InputSet, LanguageModel, ReferenceError, SENTENCE, Seed,
+    SentenceParts, TextWindows, Tool, WINDOW, cache_directory, input_set_id, inputs, reference,
+    reference_under,
 };
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
@@ -333,17 +334,24 @@ fn log_probabilities_are_read_apart_from_pytorch_s_outputs() {
     assert_eq!(outputs.unwrap().len(), 1);
 }
 
-/// WikiText-2's windows in parts of 4.
-const WIKITEXT_PARTS: TextWindows = TextWindows { batch: NonZeroU64::new(4).unwrap() };
+/// WikiText-2's windows of `model`'s tokens in parts of `batch`.
+const fn text_windows(model: LanguageModel, batch: u64) -> TextWindows {
+    TextWindows { model, batch: NonZeroU64::new(batch).unwrap() }
+}
 
 #[test]
 fn text_windows_are_named_made_and_imported_as_the_baselines_cli_writes_them() {
-    let options = WIKITEXT_PARTS.import_options();
+    let [gpt2, qwen3] =
+        [LanguageModel::Gpt2, LanguageModel::Qwen3].map(|model| text_windows(model, 4));
+    let options = qwen3.import_options();
 
-    assert_eq!(WIKITEXT_PARTS.name(), "wikitext-2-test-window1024-batch4");
+    assert_eq!(gpt2.name(), "wikitext-2-test-window1024-batch4");
+    assert_eq!(qwen3.name(), "wikitext-2-test-qwen3-window1024-batch4");
     assert_eq!(
-        WIKITEXT_PARTS.command(),
-        "uv run --project baselines ptxc-baselines wikitext --batch 4"
+        [gpt2, qwen3].map(|windows| windows.command()),
+        ["gpt2", "qwen3"].map(|model| format!(
+            "uv run --project baselines ptxc-baselines wikitext --model {model} --batch 4"
+        ))
     );
     assert_eq!(options.symbolic_dims.get("batch"), Some(&Dim::new(4)));
     assert_eq!(options.symbolic_dims.get("sequence"), Some(&WINDOW));
@@ -351,7 +359,7 @@ fn text_windows_are_named_made_and_imported_as_the_baselines_cli_writes_them() {
 
 #[test]
 fn a_missing_window_part_names_the_command_that_makes_the_set() {
-    let unmade = TextWindows { batch: NonZeroU64::new(7).unwrap() };
+    let unmade = text_windows(LanguageModel::Gpt2, 7);
 
     let Err(DataError::NotFetched { path, fetch }) = unmade.parts() else { panic!() };
 

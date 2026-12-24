@@ -73,8 +73,10 @@ def parse(argv: list[str]) -> argparse.Namespace:
     )
     val.add_argument("--snapshot", default=str(paths.IMAGENET_1K), help="the downloaded shards")
     text = commands.add_parser(
-        "wikitext", help="make GPT-2's perplexity set from WikiText-2's test split, in parts"
+        "wikitext",
+        help="make a language model's perplexity set from WikiText-2's test split, in parts",
     )
+    text.add_argument("--model", default="gpt2", choices=sorted(wikitext.CHECKPOINTS))
     text.add_argument("--batch", type=int, default=4, help="the windows in each part")
     sentiment = commands.add_parser(
         "sst2", help="make an input set of SST-2's sentences for the fine-tuned BERT, in parts"
@@ -104,7 +106,7 @@ def parse(argv: list[str]) -> argparse.Namespace:
         default="ort",
         choices=["ort", "torch", "torch-log-probs"],
         help="ONNX Runtime on the CPU, PyTorch on the GPU running the exported module, or "
-        "PyTorch's log-probability of each next token, for GPT-2's perplexity",
+        "PyTorch's log-probability of each next token, for a language model's perplexity",
     )
     fuzz = commands.add_parser(
         "fuzz-reference",
@@ -253,9 +255,9 @@ def run_sst2(args: argparse.Namespace) -> Path:
 def run_wikitext(args: argparse.Namespace) -> Path:
     if not paths.WIKITEXT_2.is_file():
         sys.exit(f"{paths.WIKITEXT_2} does not exist: run `cargo xtask fetch wikitext2`")
-    ids = wikitext.token_ids(wikitext.joined_text(paths.WIKITEXT_2))
+    ids = wikitext.token_ids(wikitext.joined_text(paths.WIKITEXT_2), args.model)
     rows = wikitext.windows(ids, wikitext.WINDOW)
-    out = paths.INPUTS / f"wikitext-2-test-window{wikitext.WINDOW}-batch{args.batch}"
+    out = paths.INPUTS / wikitext.set_name(args.model, args.batch)
     try:
         wikitext.write_parts(out, rows, args.batch)
     except ValueError as error:

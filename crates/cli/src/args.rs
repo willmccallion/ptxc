@@ -196,6 +196,8 @@ pub(crate) enum TargetModel {
     BertSst2,
     /// GPT-2: its perplexity on WikiText-2's test split.
     Gpt2,
+    /// Qwen3-0.6B: its perplexity on WikiText-2's test split.
+    Qwen3,
 }
 
 /// A precision the target models are exported in.
@@ -205,6 +207,11 @@ pub(crate) enum ModelPrecision {
     F32,
     /// Halved, as `module.half()` makes it.
     F16,
+    /// In bf16, the type Qwen3 is published in.
+    Bf16,
+    /// In bf16 with its weights in int8, as `ptxc quantize --weights-only`
+    /// makes it.
+    Bf16Int8,
 }
 
 /// `ptxc fuzz-export`'s arguments.

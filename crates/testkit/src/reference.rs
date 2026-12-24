@@ -17,7 +17,7 @@ mod windows;
 
 pub use parts::ImageParts;
 pub use sentences::{SENTENCE, SentenceParts};
-pub use windows::{TextWindows, WINDOW};
+pub use windows::{LanguageModel, TextWindows, WINDOW};
 
 /// The seed of a random input set's generator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

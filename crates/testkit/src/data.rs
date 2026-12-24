@@ -152,6 +152,18 @@ impl Export {
         self.precision.suffixed(self.model)
     }
 
+    /// The float export it is made from, whose module PyTorch runs: itself,
+    /// unless it is quantized.
+    #[must_use]
+    pub const fn float(self) -> Self {
+        let precision = match self.precision.maker() {
+            Maker::Export => self.precision,
+            Maker::Quantize => Precision::F32,
+            Maker::WeightsOnly(float) => float,
+        };
+        Self { precision, ..self }
+    }
+
     /// The command that makes it.
     pub fn command(self) -> String {
         let by = |verb| {

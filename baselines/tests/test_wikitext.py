@@ -1,4 +1,4 @@
-"""GPT-2's perplexity data: WikiText-2's rows joined, windowed, in parts."""
+"""Perplexity data: WikiText-2's rows joined, windowed, in parts."""
 
 import json
 
@@ -15,6 +15,15 @@ def test_rows_are_joined_by_blank_lines(tmp_path):
     pq.write_table(pa.table({"text": ["", " = Title = \n", " A line .\n"]}), parquet)
 
     assert wikitext.joined_text(parquet) == "\n\n = Title = \n\n\n A line .\n"
+
+
+def test_only_gpt2_s_set_leaves_its_model_out_of_its_name():
+    names = [wikitext.set_name(model, 4) for model in ("gpt2", "qwen3")]
+
+    assert names == [
+        "wikitext-2-test-window1024-batch4",
+        "wikitext-2-test-qwen3-window1024-batch4",
+    ]
 
 
 def test_windows_keep_the_tokens_in_order_and_drop_the_last_partial_one():

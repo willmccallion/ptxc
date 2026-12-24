@@ -1,7 +1,8 @@
-"""WikiText-2's test split as GPT-2's perplexity data (D123): the split's
-rows joined by blank lines, as Hugging Face's perplexity guide joins them,
-tokenized by GPT-2's tokenizer, and cut into windows of GPT-2's context,
-each scored apart. The tokens past the last whole window are dropped."""
+"""WikiText-2's test split as a language model's perplexity data (D123,
+D173): the split's rows joined by blank lines, as Hugging Face's perplexity
+guide joins them, tokenized by the model's own tokenizer, and cut into
+windows of GPT-2's context, each scored apart. The tokens past the last
+whole window are dropped."""
 
 from pathlib import Path
 
@@ -13,20 +14,30 @@ from . import inputs, models
 #: GPT-2's context, the tokens of each window.
 WINDOW = 1024
 
+#: The checkpoint whose tokenizer reads the text for each language model.
+CHECKPOINTS = {"gpt2": models.GPT2, "qwen3": models.QWEN3}
+
+
+def set_name(model: str, batch: int) -> str:
+    """The name of the input set `model` reads in parts of `batch` windows;
+    GPT-2's, the first made, does not name it."""
+    reader = "" if model == "gpt2" else f"{model}-"
+    return f"wikitext-2-test-{reader}window{WINDOW}-batch{batch}"
+
 
 def joined_text(parquet: Path) -> str:
     """The rows of the split in `parquet`, joined by blank lines."""
     return "\n\n".join(pq.read_table(parquet, columns=["text"])["text"].to_pylist())
 
 
-def token_ids(text: str) -> np.ndarray:
-    """`text` as GPT-2's token ids, from its tokenizer at the pinned
-    revision."""
+def token_ids(text: str, model: str) -> np.ndarray:
+    """`text` as the token ids of `model`, one of `CHECKPOINTS`, from its
+    tokenizer at the pinned revision."""
     from transformers import AutoTokenizer
 
-    name, revision = models.GPT2
+    name, revision = CHECKPOINTS[model]
     tokenizer = AutoTokenizer.from_pretrained(name, revision=revision)
-    # The windows cut the text, which is far longer than GPT-2's context.
+    # The windows cut the text, which is far longer than a model's context.
     return np.array(tokenizer(text, verbose=False)["input_ids"], dtype=np.int64)
 
 
