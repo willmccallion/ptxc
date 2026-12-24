@@ -52,3 +52,23 @@ fn a_missing_model_names_the_command_that_makes_it_in_its_precision() {
         assert_eq!(fetch, expected);
     }
 }
+
+#[test]
+fn a_missing_weights_only_model_is_quantized_by_ptxc_from_its_float_export() {
+    for (precision, float) in
+        [(Precision::F32Int8, "no-such-model"), (Precision::Bf16Int8, "no-such-model-bf16")]
+    {
+        let export = Export { model: "no-such-model", precision };
+
+        let Err(DataError::NotFetched { fetch, .. }) = ptxc_testkit::data::model(export) else {
+            panic!()
+        };
+
+        let expected = format!(
+            "cargo run --release -p ptxc-cli -- quantize data/models/{float}/model.onnx \
+             --weights-only int8 -o data/models/{}/model.onnx",
+            export.name()
+        );
+        assert_eq!(fetch, expected);
+    }
+}

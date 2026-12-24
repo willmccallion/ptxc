@@ -168,6 +168,14 @@ pub const fn quantized(check: ModelCheck, precision: Precision) -> ModelCheck {
     ModelCheck { export, tool: Tool::OnnxRuntime, ..check }
 }
 
+/// Qwen3-0.6B computing in f32 on int8 weights, against ONNX Runtime
+/// running the same file.
+pub const QWEN3_F32_INT8: ModelCheck = quantized(QWEN3, Precision::F32Int8);
+
+/// Qwen3-0.6B computing in bf16 on int8 weights, which has no outside
+/// reference: ONNX Runtime's CPU kernels dequantize no weights to bf16.
+pub const QWEN3_BF16_INT8: Export = Export { model: "qwen3", precision: Precision::Bf16Int8 };
+
 /// ResNet-50 in int8 QDQ on 16 ImageNetV2 images.
 pub const RESNET50_INT8: ModelCheck = quantized(RESNET50, Precision::Int8);
 

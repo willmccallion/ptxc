@@ -65,7 +65,8 @@ pub(crate) fn baselines_command(arguments: &str) -> String {
 ///
 /// An export's weights, float inputs and float outputs, and its input
 /// sets, are all of it; a QDQ model quantizes the f32 export to it, its
-/// inputs and outputs staying f32 (D120).
+/// inputs and outputs staying f32 (D120); a weights-only model stores the
+/// export's matrices in int8 and computes in the export's type (D170).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Precision {
     /// The model as trained.
@@ -78,6 +79,20 @@ pub enum Precision {
     Int8,
     /// The f32 export quantized to FP8 E4M3 QDQ.
     Fp8,
+    /// The f32 export with its weights in int8.
+    F32Int8,
+    /// The bf16 export with its weights in int8.
+    Bf16Int8,
+}
+
+/// What makes a model of a precision.
+enum Maker {
+    /// `ptxc-baselines export`.
+    Export,
+    /// `ptxc-baselines quantize`.
+    Quantize,
+    /// `ptxc quantize --weights-only`, from the export of a float type.
+    WeightsOnly(Precision),
 }
 
 impl Precision {
@@ -89,6 +104,8 @@ impl Precision {
             Self::Bf16 => "bf16",
             Self::Int8 => "int8",
             Self::Fp8 => "fp8",
+            Self::F32Int8 => "f32-int8",
+            Self::Bf16Int8 => "bf16-int8",
         }
     }
 
@@ -97,7 +114,7 @@ impl Precision {
     pub fn suffixed(self, name: &str) -> String {
         match self {
             Self::F32 => name.to_owned(),
-            Self::F16 | Self::Bf16 | Self::Int8 | Self::Fp8 => format!("{name}-{}", self.name()),
+            _ => format!("{name}-{}", self.name()),
         }
     }
 
@@ -105,14 +122,18 @@ impl Precision {
     pub(crate) fn option(self) -> String {
         match self {
             Self::F32 => String::new(),
-            Self::F16 | Self::Bf16 | Self::Int8 | Self::Fp8 => format!(" --dtype {}", self.name()),
+            _ => format!(" --dtype {}", self.name()),
         }
     }
 
-    /// Whether `ptxc-baselines quantize` makes a model of this precision,
-    /// rather than `export`.
-    const fn is_quantized(self) -> bool {
-        matches!(self, Self::Int8 | Self::Fp8)
+    /// What makes a model of this precision.
+    const fn maker(self) -> Maker {
+        match self {
+            Self::F32 | Self::F16 | Self::Bf16 => Maker::Export,
+            Self::Int8 | Self::Fp8 => Maker::Quantize,
+            Self::F32Int8 => Maker::WeightsOnly(Self::F32),
+            Self::Bf16Int8 => Maker::WeightsOnly(Self::Bf16),
+        }
     }
 }
 
@@ -131,10 +152,21 @@ impl Export {
         self.precision.suffixed(self.model)
     }
 
-    /// The command that makes it: `export`, or `quantize` for a QDQ model.
+    /// The command that makes it.
     pub fn command(self) -> String {
-        let verb = if self.precision.is_quantized() { "quantize" } else { "export" };
-        baselines_command(&format!("{verb} --model {}{}", self.model, self.precision.option()))
+        let by = |verb| {
+            baselines_command(&format!("{verb} --model {}{}", self.model, self.precision.option()))
+        };
+        match self.precision.maker() {
+            Maker::Export => by("export"),
+            Maker::Quantize => by("quantize"),
+            Maker::WeightsOnly(float) => format!(
+                "cargo run --release -p ptxc-cli -- quantize data/models/{}/model.onnx \
+                 --weights-only int8 -o data/models/{}/model.onnx",
+                float.suffixed(self.model),
+                self.name()
+            ),
+        }
     }
 }
 
