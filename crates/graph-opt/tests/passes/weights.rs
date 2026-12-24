@@ -143,3 +143,56 @@ graph(%a: i8[2, 2], %b: i8[1, 2]) {
 
     assert_eq!(after.matches("const ").count(), 1, "{after}");
 }
+
+/// One row times constant i8 weights widened to bf16, `returned` after the
+/// product, by a graph that keeps a tensor between runs.
+fn widened_product(returned: &str) -> String {
+    format!(
+        "\
+graph(%row: bf16[1, 2], %past: bf16[1, 3]) {{
+  %0 = const i8[2, 3] [1, 2, 3, 4, 5, 6]
+  %1 = cast<to=bf16> %0 : bf16[2, 3]
+  %2 = matmul %row, %1 : bf16[1, 3]
+  %3 = add %past, %2 : bf16[1, 3]
+  return %2{returned}, %3 into %past
+}}
+"
+    )
+}
+
+#[test]
+fn weights_read_through_a_cast_are_stored_depth_innermost_in_their_own_type() {
+    let (after, _) = run(&StoreWeightsDepthInnermost, &widened_product(""));
+
+    let expected = "\
+graph(%row: bf16[1, 2], %past: bf16[1, 3]) {
+  %0 = const i8[3, 2] [1, 4, 2, 5, 3, 6]
+  %1 = transpose<permutation=[1, 0]> %0 : i8[2, 3]
+  %2 = cast<to=bf16> %1 : bf16[2, 3]
+  %3 = matmul %row, %2 : bf16[1, 3]
+  %4 = add %past, %3 : bf16[1, 3]
+  return %3, %4 into %past
+}
+";
+    assert_eq!(after, expected);
+}
+
+#[test]
+fn a_cast_weight_the_graph_also_returns_stays_as_it_is() {
+    let text = widened_product(", %1");
+
+    let (after, _) = run(&StoreWeightsDepthInnermost, &text);
+
+    assert_eq!(after, text);
+}
+
+#[test]
+fn the_cast_and_transpose_of_weights_run_inside_the_product_s_kernel() {
+    let mut rewritten = graph(&widened_product(""));
+    let _report = StoreWeightsDepthInnermost.run(&mut rewritten).unwrap();
+
+    let partitioned = GreedyPartitioner.partition(rewritten).unwrap();
+
+    let sizes: Vec<usize> = partitioned.groups().iter().map(|group| group.nodes().len()).collect();
+    assert_eq!(sizes, [3, 1]);
+}

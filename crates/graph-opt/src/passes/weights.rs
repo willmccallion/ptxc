@@ -20,7 +20,8 @@ use ptxc_graph::{
 ///   (D94, D148).
 /// - **Every product's weights in a graph that keeps states:** such a graph
 ///   is a decoder's, whose program for one token multiplies one row. That
-///   product reads whole columns, side by side when stored so (D107, D163).
+///   product reads whole columns, side by side when stored so (D107, D163),
+///   whether it reads them as they are or through a cast (D171).
 ///
 /// The pass stores them `[N, K]` and reads them through a transpose, which
 /// the partitioner folds into the product, as it reads the stored depth
@@ -52,18 +53,34 @@ impl Pass for StoreWeightsDepthInnermost {
 /// weights and they are a constant stored row-major, their depth not
 /// innermost, read only as such products' weights.
 fn depth_strided_weights(graph: &Graph, node: NodeId) -> Option<ValueId> {
-    let weights = *graph.node(node)?.operands().get(OperandIndex::new(WEIGHTS_OPERAND))?;
+    let read = *graph.node(node)?.operands().get(OperandIndex::new(WEIGHTS_OPERAND))?;
+    let weights = cast_from(graph, read).unwrap_or(read);
     let value = graph.value(weights);
     let ty = value.ty();
     let stored = matches!(value.def(), ValueDef::Constant(_)) && ty.layout() == Layout::RowMajor;
     let matrix = ty.shape().rank().get() >= 2;
-    let only_weights = graph.uses(weights).iter().all(|usage| match *usage {
-        Use::Operand { node, index } => {
-            index.index() == WEIGHTS_OPERAND && gains(graph, node, ty.dtype().element_size())
-        }
-        Use::GraphOutput(_) => false,
-    });
+    let only_weights = are_only_weights(graph, weights, ty.dtype().element_size());
     (stored && matrix && only_weights).then_some(weights)
+}
+
+/// What the cast giving `value` reads, if a cast gives it.
+fn cast_from(graph: &Graph, value: ValueId) -> Option<ValueId> {
+    let node = graph.node(graph.producer(value)?)?;
+    matches!(node.op(), Op::Cast(_)).then(|| node.operands().iter().next().copied())?
+}
+
+/// Whether `value`, of `element` bytes each, is read only as the weights of
+/// products that gain from them, directly or through casts.
+fn are_only_weights(graph: &Graph, value: ValueId, element: ByteSize) -> bool {
+    graph.uses(value).iter().all(|usage| match *usage {
+        Use::Operand { node, index } => match graph.node(node).map(|node| (node.op(), node)) {
+            Some((Op::Cast(_), cast)) => {
+                cast.outputs().iter().all(|&cast| are_only_weights(graph, cast, element))
+            }
+            _ => index.index() == WEIGHTS_OPERAND && gains(graph, node, element),
+        },
+        Use::GraphOutput(_) => false,
+    })
 }
 
 /// Whether `node` is a product whose weights, of `element` bytes each, load
