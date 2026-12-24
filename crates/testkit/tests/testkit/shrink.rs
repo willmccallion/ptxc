@@ -1,5 +1,7 @@
-use ptxc_core::{Axis, Dim, HostTensor};
-use ptxc_graph::{BinaryOp, KeepDims, Op, ReduceAttrs, ReduceOp, SplitAttrs, UnaryOp};
+use ptxc_core::float::{Bf16, Overflow};
+use ptxc_core::{Axis, DType, Dim, HostTensor};
+use ptxc_graph::{BinaryOp, CastAttrs, KeepDims, Op, ReduceAttrs, ReduceOp, SplitAttrs, UnaryOp};
+use ptxc_testkit::compare::{Tolerance, compare};
 use ptxc_testkit::families::values::shape;
 use ptxc_testkit::generate::{Generator, Input, Node, Operand, Recipe, Seed, Source};
 use ptxc_testkit::shrink::shrink;
@@ -80,6 +82,60 @@ fn a_node_with_several_outputs_is_bypassed_whole() {
 
     assert_eq!(shrunk.nodes, [node(Op::Unary(UnaryOp::Neg), &[Operand::Input(0)])]);
     assert_eq!(extents(&shrunk), [[1]]);
+}
+
+#[test]
+fn a_node_whose_readers_take_none_of_its_operands_becomes_an_input_of_its_value() {
+    let bf16 = Op::Cast(CastAttrs::new(DType::Bf16, Overflow::Saturate));
+    let failing = Recipe {
+        inputs: vec![counting(&[1]), Input { source: Source::Family("cast"), ..counting(&[1]) }],
+        nodes: vec![
+            node(Op::Binary(BinaryOp::Add), &[Operand::Input(0), Operand::Input(1)]),
+            node(bf16, &[output(0)]),
+            node(Op::Unary(UnaryOp::Neg), &[output(1)]),
+        ],
+    };
+    let negates_bf16 = |recipe: &Recipe| {
+        let typed = recipe.inputs.iter().any(|input| input.tensor.dtype() == DType::Bf16);
+        let casts = recipe.nodes.iter().any(|node| matches!(node.op, Op::Cast(_)));
+        (typed || casts) && recipe.nodes.iter().any(|node| node.op == Op::Unary(UnaryOp::Neg))
+    };
+
+    let shrunk = shrink(failing, negates_bf16);
+
+    assert_eq!(shrunk.nodes, [node(Op::Unary(UnaryOp::Neg), &[Operand::Input(0)])]);
+    let expected = HostTensor::new(shape(&[1]), vec![Bf16::from_f32(1.0)].into()).unwrap();
+    assert_eq!(shrunk.inputs.len(), 1);
+    assert_eq!(compare(&shrunk.inputs[0].tensor, &expected, Tolerance::Exact), Ok(()));
+    assert_eq!(shrunk.inputs[0].source, Source::Family("cast"));
+}
+
+/// Reading either half's operand in place of both would subtract a tensor
+/// from itself.
+#[test]
+fn each_output_of_a_node_given_its_value_keeps_its_own() {
+    let halves = SplitAttrs { axis: Axis::new(0), sizes: vec![Dim::new(1), Dim::new(1)] };
+    let second = Operand::Output { node: 0, index: 1 };
+    let failing = Recipe {
+        inputs: vec![counting(&[2])],
+        nodes: vec![
+            node(Op::Split(halves), &[Operand::Input(0)]),
+            node(Op::Binary(BinaryOp::Sub), &[output(0), second]),
+        ],
+    };
+    let subtracts_two = |recipe: &Recipe| {
+        let mut nodes = recipe.nodes.iter();
+        nodes.any(|n| n.op == Op::Binary(BinaryOp::Sub) && n.operands[0] != n.operands[1])
+    };
+
+    let shrunk = shrink(failing, subtracts_two);
+
+    let operands = [Operand::Input(0), Operand::Input(1)];
+    assert_eq!(shrunk.nodes, [node(Op::Binary(BinaryOp::Sub), &operands)]);
+    for (input, value) in shrunk.inputs.iter().zip([1.0, 2.0]) {
+        let expected = HostTensor::new(shape(&[1]), vec![value].into()).unwrap();
+        assert_eq!(compare(&input.tensor, &expected, Tolerance::Exact), Ok(()));
+    }
 }
 
 #[test]

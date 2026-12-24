@@ -137,6 +137,8 @@ right value.
     backend against the loop interpreter exactly.
 - On a mismatch, `shrink.rs` tries, until nothing smaller still fails:
   - bypassing a node, its readers reading one of its operands instead;
+  - replacing a node by inputs holding what it computed, where its readers
+    take none of its operands;
   - dropping an input nothing reads;
   - cutting every input axis of one extent to its first half, so extents
     the inputs share shrink together.

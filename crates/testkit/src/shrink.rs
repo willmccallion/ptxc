@@ -1,11 +1,12 @@
 //! Shrinks a failing recipe to a smaller one that still fails (D13).
 //!
-//! Each round tries bypassing a node, dropping an input nothing reads, and
-//! halving an extent everywhere it appears, and keeps the first candidate
+//! Each round tries bypassing a node, giving its outputs as inputs, dropping
+//! an input nothing reads, and halving an extent everywhere it appears, and
+//! keeps the first candidate
 //! that builds and still fails, until none does.
 
 use crate::families::cases::single_node;
-use crate::generate::{Operand, Recipe};
+use crate::generate::{Input, Operand, Recipe};
 use ptxc_core::{Axis, Dim, Evaluate, HostTensor};
 use ptxc_graph::{Op, SliceAttrs, SliceAxis, SliceStep};
 use ptxc_interp::Interpreter;
@@ -32,6 +33,7 @@ fn candidates(recipe: &Recipe) -> Vec<Recipe> {
             all.push(bypassed(recipe, node, operand));
         }
     }
+    all.extend((0..recipe.nodes.len()).rev().filter_map(|node| given(recipe, node)));
     for input in 0..recipe.inputs.len() {
         if !recipe.reads(Operand::Input(input)) {
             all.push(without_input(recipe, input));
@@ -84,16 +86,33 @@ fn halved(tensor: &HostTensor, extent: u64) -> Option<HostTensor> {
     Interpreter::new(&graph).evaluate(inputs).ok()?.pop()
 }
 
+/// `recipe` without node `node`, whose outputs are inputs holding what it
+/// computed: the way past a node whose readers take none of its operands.
+fn given(recipe: &Recipe, node: usize) -> Option<Recipe> {
+    let outputs = recipe.outputs_of(node)?;
+    let source = recipe.source();
+    let first = recipe.inputs.len();
+    let mut next = without_node(recipe, node, |index| Operand::Input(first + index));
+    next.inputs.extend(outputs.into_iter().map(|tensor| Input { tensor, source }));
+    Some(next)
+}
+
 /// `recipe` without node `node`, whose readers read its operand `operand`
 /// in place of any of its outputs.
 fn bypassed(recipe: &Recipe, node: usize, operand: usize) -> Recipe {
     let replacement = recipe.nodes[node].operands[operand];
+    without_node(recipe, node, |_| replacement)
+}
+
+/// `recipe` without node `node`, each read of its output `index` made a
+/// read of `replacement(index)`.
+fn without_node(recipe: &Recipe, node: usize, replacement: impl Fn(usize) -> Operand) -> Recipe {
     let mut next = recipe.clone();
     let _removed = next.nodes.remove(node);
     for later in &mut next.nodes {
         for reference in &mut later.operands {
             *reference = match *reference {
-                Operand::Output { node: n, .. } if n == node => replacement,
+                Operand::Output { node: n, index } if n == node => replacement(index),
                 Operand::Output { node: n, index } if n > node => {
                     Operand::Output { node: n - 1, index }
                 }
