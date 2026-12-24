@@ -6,7 +6,7 @@ use super::index::write_index;
 use crate::compute::UnaryOp;
 use crate::expr::{ExprId, VarId};
 use crate::stmt::{
-    Access, BufferId, Condition, ForKind, KernelVar, LaneOffset, LoweredKernel, MemScope, Stmt,
+    Access, BufferId, Condition, ForKind, KernelVar, LanePartner, LoweredKernel, MemScope, Stmt,
     ValueExpr,
 };
 use std::fmt::Write;
@@ -97,17 +97,21 @@ impl KernelPrinter<'_> {
         out.push('\n');
     }
 
-    /// `target <- shuffle_down source by offset`.
+    /// `target <- shuffle_down source by offset`, or `shuffle_across`.
     fn shuffle(
         &self,
         out: &mut String,
         pad: &str,
         [(target, target_index), (source, source_index)]: [(BufferId, ExprId); 2],
-        offset: LaneOffset,
+        partner: LanePartner,
     ) {
         out.push_str(pad);
         self.access(out, target, target_index);
-        out.push_str(" <- shuffle_down ");
+        let (name, offset) = match partner {
+            LanePartner::Above(offset) => ("shuffle_down", offset),
+            LanePartner::Across(offset) => ("shuffle_across", offset),
+        };
+        let _infallible = write!(out, " <- {name} ");
         self.access(out, source, source_index);
         let _infallible = writeln!(out, " by {}", offset.get());
     }
@@ -138,9 +142,9 @@ impl KernelPrinter<'_> {
             Stmt::Barrier => {
                 let _infallible = writeln!(out, "{pad}barrier");
             }
-            Stmt::ShuffleDown { target, target_index, source, source_index, offset } => {
+            Stmt::Shuffle { target, target_index, source, source_index, partner } => {
                 let ends = [(*target, *target_index), (*source, *source_index)];
-                self.shuffle(out, &pad, ends, *offset);
+                self.shuffle(out, &pad, ends, *partner);
             }
             Stmt::AsyncCopy { target, target_index, source, source_index, run, bounds } => {
                 let ends = [(*target, *target_index), (*source, *source_index)];

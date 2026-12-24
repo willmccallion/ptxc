@@ -149,9 +149,9 @@ impl Block<'_, '_> {
                 self.store_each((*buffer, *index), value, active)
             }
             Stmt::Barrier => self.barrier(active),
-            Stmt::ShuffleDown { target, target_index, source, source_index, offset } => {
+            Stmt::Shuffle { target, target_index, source, source_index, partner } => {
                 let ends = ((*target, *target_index), (*source, *source_index));
-                self.shuffle_down(ends, *offset, active)
+                self.shuffle(ends, *partner, active)
             }
             Stmt::AsyncCopy { target, target_index, source, source_index, run, bounds } => {
                 let ends = [(*target, *target_index), (*source, *source_index)];

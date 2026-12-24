@@ -95,7 +95,7 @@ fn collect_uses(stmt: &Stmt, uses: &mut Vec<FragmentUse>) {
         }
         Stmt::Store { .. }
         | Stmt::Barrier
-        | Stmt::ShuffleDown { .. }
+        | Stmt::Shuffle { .. }
         | Stmt::AsyncCopy { .. }
         | Stmt::AsyncCommit
         | Stmt::AsyncWait { .. }

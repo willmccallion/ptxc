@@ -1,24 +1,22 @@
-//! `ShuffleDown`: each lane of a warp takes a value from the lane `offset`
-//! above it, every lane's read before any lane's write, as the hardware
-//! exchanges registers in one step.
+//! `Shuffle`: each lane of a warp takes a value from its partner, every
+//! lane's read before any lane's write, as the hardware exchanges registers
+//! in one step.
 
 use super::RunError;
 use super::grid::Block;
 use super::warp::WARP;
 use crate::expr::ExprId;
-use crate::stmt::{BufferId, LaneOffset};
+use crate::stmt::{BufferId, LanePartner, WARP_LANES};
 
 impl Block<'_, '_> {
-    /// Sets each active lane's `target` element to the `source` element of
-    /// the lane `offset` above, or to its own where that lane is past the
-    /// warp's last; every lane of each warp must be active.
-    pub(super) fn shuffle_down(
+    /// Sets each active lane's `target` element to its `partner`'s `source`
+    /// element; every lane of each warp must be active.
+    pub(super) fn shuffle(
         &mut self,
         (target, source): ((BufferId, ExprId), (BufferId, ExprId)),
-        offset: LaneOffset,
+        partner: LanePartner,
         active: &[usize],
     ) -> Result<(), RunError> {
-        let offset = usize::try_from(offset.get()).map_err(|_| RunError::Index)?;
         self.each_warp(active, |block, lead| {
             let lanes = lead..lead + WARP;
             let mut values = Vec::with_capacity(WARP);
@@ -26,10 +24,11 @@ impl Block<'_, '_> {
                 let position = block.index(source.1, thread)?;
                 values.push(block.load(source.0, position, thread)?);
             }
-            for (lane, thread) in lanes.enumerate() {
-                let value = values.get(lane + offset).unwrap_or(&values[lane]);
+            for (lane, thread) in (0..WARP_LANES).zip(lanes) {
+                let from = usize::try_from(partner.of(lane)).map_err(|_| RunError::Index)?;
+                let value = values[from];
                 let position = block.index(target.1, thread)?;
-                block.store(target.0, position, *value, thread)?;
+                block.store(target.0, position, value, thread)?;
             }
             Ok(())
         })
@@ -41,7 +40,7 @@ mod tests {
     #![allow(clippy::unwrap_used, reason = "test code: a panic is a test failure")]
 
     use crate::interp::{RunError, execute, run};
-    use crate::stmt::{Condition, Stmt};
+    use crate::stmt::{Condition, LaneOffset, LanePartner, Stmt};
     use crate::test_kernels::shuffle_kernel;
     use ptxc_core::{HostTensor, Idx, TensorData};
 
@@ -60,6 +59,19 @@ mod tests {
         let TensorData::F32(taken) = outputs[0].data() else { panic!() };
         let expected: Vec<f32> =
             (0..32_u16).map(|lane| f32::from(if lane < 28 { lane + 4 } else { lane })).collect();
+        assert_eq!(taken, &expected);
+    }
+
+    #[test]
+    fn a_butterfly_swaps_the_values_of_lanes_whose_numbers_differ_in_the_offsets_bits() {
+        let mut warp = shuffle_kernel();
+        let partner = LanePartner::Across(LaneOffset::new(5).unwrap());
+        let shuffle = warp.shuffle_with(warp.mine, partner);
+
+        let outputs = run(&warp.with(shuffle), &[lanes()]).unwrap();
+
+        let TensorData::F32(taken) = outputs[0].data() else { panic!() };
+        let expected: Vec<f32> = (0..32_u16).map(|lane| f32::from(lane ^ 5)).collect();
         assert_eq!(taken, &expected);
     }
 

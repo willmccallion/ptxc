@@ -105,10 +105,9 @@ pub enum Stmt {
     /// Waits for every thread of the block, as `__syncthreads`.
     Barrier,
     /// Sets `target[target_index]`, a local buffer's element, to the
-    /// `source[source_index]` of the lane `offset` above in the warp, or to
-    /// its own where that lane is past the warp's last, as
-    /// `shfl.sync.down` does; the whole warp executes it at once.
-    ShuffleDown {
+    /// `source[source_index]` of the lane's `partner` in the warp, as
+    /// `shfl.sync` does; the whole warp executes it at once.
+    Shuffle {
         /// The local buffer written.
         target: BufferId,
         /// The element written.
@@ -117,8 +116,8 @@ pub enum Stmt {
         source: BufferId,
         /// The element read.
         source_index: ExprId,
-        /// How many lanes above the value comes from.
-        offset: LaneOffset,
+        /// The lane the value comes from.
+        partner: LanePartner,
     },
     /// Starts copying `run` adjacent elements of `source`, a global buffer,
     /// from `source_index` into `target`, a shared buffer, from
@@ -258,6 +257,28 @@ impl LaneOffset {
     }
 }
 
+/// The lane of its warp a lane takes a shuffle's value from.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum LanePartner {
+    /// The lane the offset above, or itself where that is past the warp's
+    /// last, as `shfl.sync.down` takes.
+    Above(LaneOffset),
+    /// The lane whose number differs in the offset's bits, which takes this
+    /// one's in return: a butterfly, as `shfl.sync.bfly` takes.
+    Across(LaneOffset),
+}
+
+impl LanePartner {
+    /// The partner of lane `lane` of a warp.
+    pub(crate) const fn of(self, lane: u32) -> u32 {
+        match self {
+            Self::Above(offset) if lane + offset.get() < WARP_LANES => lane + offset.get(),
+            Self::Above(_) => lane,
+            Self::Across(offset) => lane ^ offset.get(),
+        }
+    }
+}
+
 /// The lanes of a warp.
 pub const WARP_LANES: u32 = 32;
 
@@ -276,7 +297,7 @@ impl Stmt {
             }
             Self::Mma { .. } => true,
             Self::Store { .. }
-            | Self::ShuffleDown { .. }
+            | Self::Shuffle { .. }
             | Self::Barrier
             | Self::FragmentFill { .. }
             | Self::FragmentLoad { .. }
@@ -308,7 +329,7 @@ impl Stmt {
             | Self::AsyncWait { .. } => false,
             Self::AsyncCopy { source, .. }
             | Self::FragmentLoad { source, .. }
-            | Self::ShuffleDown { source, .. } => *source == buffer,
+            | Self::Shuffle { source, .. } => *source == buffer,
             Self::Mma { a, b, accumulator, .. } => {
                 [a, b, accumulator].iter().any(|operand| operand.buffer == buffer)
             }

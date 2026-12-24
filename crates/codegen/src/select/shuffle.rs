@@ -1,4 +1,4 @@
-//! Values moved between a warp's lanes by `shfl.sync`, as `ShuffleDown`
+//! Values moved between a warp's lanes by `shfl.sync`, as `Shuffle`
 //! and row reductions move them: a 32-bit value as it is, an f32 as its
 //! bits, a 64-bit integer as two halves, and a predicate as 0 or 1.
 
@@ -7,18 +7,22 @@ use super::{CodegenError, Selector};
 use crate::ast::{
     B32, B64, BinaryOp, Compare, CvtMode, PtxType, Reg, ShuffleMode, Signedness, Value,
 };
-use ptxc_loop::{BufferId, ExprId, LaneOffset};
+use ptxc_loop::{BufferId, ExprId, LanePartner};
 
 impl Selector<'_> {
     /// `target[target_index]` set to the `source[source_index]` of the
-    /// lane `offset` above.
-    pub(super) fn shuffle_down(
+    /// lane's `partner`.
+    pub(super) fn shuffle(
         &mut self,
         (target, source): ((BufferId, ExprId), (BufferId, ExprId)),
-        offset: LaneOffset,
+        partner: LanePartner,
     ) -> Result<(), CodegenError> {
         let value = self.load(source.0, source.1)?;
-        let shuffled = self.shuffled(value, ShuffleMode::Down, offset.get());
+        let (mode, offset) = match partner {
+            LanePartner::Above(offset) => (ShuffleMode::Down, offset),
+            LanePartner::Across(offset) => (ShuffleMode::Butterfly, offset),
+        };
+        let shuffled = self.shuffled(value, mode, offset.get());
         self.store(target.0, target.1, shuffled)?;
         self.known.forget_reads_of(target.0);
         Ok(())

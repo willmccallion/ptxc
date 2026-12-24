@@ -7,7 +7,8 @@ use crate::expr::{ExprArena, VarId};
 use crate::schedule::{Primitive, Schedule, SplitFactor, ThreadAxis};
 use crate::stmt::{
     Access, Buffer, BufferId, Condition, ForKind, FragmentShape, FragmentTile, KernelParam,
-    KernelVar, LaunchShape, LoweredKernel, MemScope, Stmt, TileAccess, TileOrder, ValueExpr,
+    KernelVar, LaneOffset, LanePartner, LaunchShape, LoweredKernel, MemScope, Stmt, TileAccess,
+    TileOrder, ValueExpr,
 };
 use ptxc_core::{DType, Dim, ElementCount, Idx, IndexVec, KernelName, Shape};
 use ptxc_target::{
@@ -223,14 +224,18 @@ pub(crate) fn shuffle_kernel() -> ShuffleKernel {
 impl ShuffleKernel {
     /// `theirs[0] <- shuffle_down from[0] by offset`.
     pub(crate) fn shuffle(&mut self, from: BufferId, offset: u32) -> Stmt {
+        self.shuffle_with(from, LanePartner::Above(LaneOffset::new(offset).unwrap()))
+    }
+
+    /// `theirs[0]` from each lane's `partner`'s `from[0]`.
+    pub(crate) fn shuffle_with(&mut self, from: BufferId, partner: LanePartner) -> Stmt {
         let zero = self.kernel.exprs.constant(0);
-        let offset = crate::stmt::LaneOffset::new(offset).unwrap();
-        Stmt::ShuffleDown {
+        Stmt::Shuffle {
             target: self.theirs,
             target_index: zero,
             source: from,
             source_index: zero,
-            offset,
+            partner,
         }
     }
 
