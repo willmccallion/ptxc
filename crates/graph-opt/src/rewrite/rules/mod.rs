@@ -6,6 +6,7 @@ mod canonical;
 mod gelu;
 mod qdq;
 mod quantize_moves;
+mod rms_norm;
 mod sequence_major;
 mod unflattened_gemm;
 
