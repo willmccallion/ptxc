@@ -80,6 +80,9 @@ pub enum Keys {
         /// The keys before the rows' first.
         past: u64,
     },
+    /// The first keys, as many as a last input, `i64[1]`, counts, as a
+    /// query sees a cache as far as it is filled (D162).
+    Filled,
 }
 
 /// As `typed_attention`, each row seeing `keys`.
@@ -124,6 +127,13 @@ pub fn keyed_attention(
             Keys::UpToRow { past } => {
                 let past = compute.exprs().constant(i64::try_from(past).unwrap());
                 Some(compute.exprs().add(row, past))
+            }
+            Keys::Filled => {
+                let filled = compute.input(TensorName::new("filled"), DType::I64, shape(&[1]));
+                let first = compute.exprs().constant(0);
+                let count = compute.loaded_index(VarName::new("count"), filled, vec![first]);
+                let before = compute.exprs().constant(-1);
+                Some(compute.exprs().add(count, before))
             }
         },
     };

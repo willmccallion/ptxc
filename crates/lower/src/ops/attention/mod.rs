@@ -18,7 +18,7 @@ use crate::stage::{Binding, IntermediateId, LoweredGroup};
 use geometry::Geometry;
 use ptxc_core::{DType, Dim, Shape};
 use ptxc_graph::{AttentionAttrs, Causality, F32Attr, Presence, QkOutput, ValueId};
-use ptxc_loop::{ReduceOp, TensorExpr, UnaryOp};
+use ptxc_loop::{ExprId, ReduceOp, TensorExpr, UnaryOp};
 use reads::{Point, bias, key_or_value, query};
 
 /// `dims` as a shape; past `u64` the error `ComputeBuilder` would give.
@@ -143,9 +143,33 @@ fn probability(
     div(unary(UnaryOp::Exp, sub(score, max)), sum)
 }
 
+/// The last key query `at` of `batch` sees, if causality or the non-pad
+/// lengths say, and `geometry` without what that limit then carries.
+fn limited(
+    cx: &NodeContext<'_>,
+    stage: &mut StageBuilder<'_>,
+    geometry: &Geometry,
+    [batch, at]: [ExprId; 2],
+) -> Result<(Geometry, Option<ExprId>), LowerError> {
+    let (lengths, offset) = match (geometry.causality, geometry.lengths) {
+        (Causality::Causal, _) => {
+            let own = shifted(stage.exprs(), at, cx.signed(geometry.past)?);
+            return Ok((geometry.without_causality(), Some(own)));
+        }
+        (_, None) => return Ok((geometry.clone(), None)),
+        (Causality::Full, Some(lengths)) => (lengths, stage.constant(-1)),
+        (Causality::Trailing, Some(lengths)) => {
+            (lengths, shifted(stage.exprs(), at, -cx.signed(geometry.q_sequence)?))
+        }
+    };
+    let length = stage.loaded("length", Binding::Value(lengths), vec![batch]);
+    let last = stage.exprs().add(length, offset);
+    Ok((geometry.without_lengths(), Some(last)))
+}
+
 /// `Y`, laid out as `Y` is: the softmax sum over the keys of the values
 /// by the masked scores (D113), each query seeing the keys up to its own
-/// where attention is causal (D119).
+/// where attention is causal (D119), or to its batch's length.
 fn output_stage(
     cx: &NodeContext<'_>,
     group: &mut GroupBuilder<'_>,
@@ -156,13 +180,7 @@ fn output_stage(
     let mut stage = group.stage(cx.name(), ty.shape());
     let [batch, head, at, element] = geometry.y_point(cx, &mut stage)?;
     let (key_axis, key) = stage.reduce_axis(geometry.total());
-    let (scored, visible) = match geometry.causality {
-        Causality::Causal => {
-            let last_visible = shifted(stage.exprs(), at, cx.signed(geometry.past)?);
-            (geometry.without_causality(), Some(last_visible))
-        }
-        Causality::Full | Causality::Trailing => (geometry.clone(), None),
-    };
+    let (scored, visible) = limited(cx, &mut stage, geometry, [batch, at])?;
     let logit = masked_scores(cx, &mut stage, (&scored, attrs), [batch, head, at, key])?;
     let kv_head = geometry.kv_head(cx, &mut stage, head)?;
     let values = (geometry.v, geometry.past_value, geometry.v_head_size);

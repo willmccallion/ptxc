@@ -100,8 +100,9 @@ pub enum TensorExpr {
         value: Box<Self>,
         /// The last position along `axis` each output element sees, an
         /// index over the spatial axes, as causal attention lets a query
-        /// see its own key and those before it; the positions after it
-        /// weigh nothing (D119). Every position where `None`.
+        /// see its own key and those before it, or one loaded at run time,
+        /// as a cache's filled length is; the positions after it weigh
+        /// nothing (D119, D162). Every position where `None`.
         visible: Option<ExprId>,
     },
 }

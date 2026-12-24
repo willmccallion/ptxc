@@ -69,6 +69,7 @@ impl Lowerer<'_, '_> {
         let fragments = self.softmax_fragments(tile, &steps, once.is_some());
         let rows = self.warp_rows(tile);
         let init = self.initial_state(&rows, &fragments, &steps);
+        let limit = visible;
         let visible = visible.map(|visible| self.key_visible(axis, visible));
         let block: Vec<LoopId> = steps.block.into_iter().collect();
         let scored = Stmt::Seq(vec![
@@ -103,7 +104,12 @@ impl Lowerer<'_, '_> {
         let write_back = self.tensor_write_back(tile, &rows, &fragments, &steps);
         let buffers = fragments.buffers().into_iter().chain(rows.buffers());
         let body = Stmt::Seq(vec![init, keys, write_back]);
-        buffers.rev().fold(body, |body, buffer| Stmt::Alloc { buffer, body: Box::new(body) })
+        let body =
+            buffers.rev().fold(body, |body, buffer| Stmt::Alloc { buffer, body: Box::new(body) });
+        match limit {
+            Some(limit) => self.wrap_index_loads(limit, body),
+            None => body,
+        }
     }
 
     /// The serial loops outside the tile and its depth loop, by role.

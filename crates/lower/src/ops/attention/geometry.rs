@@ -118,6 +118,12 @@ impl Geometry {
         Self { causality: Causality::Full, ..self.clone() }
     }
 
+    /// `self` without causality or non-pad lengths, both of which a softmax
+    /// sum's limit carries (D162).
+    pub(super) fn without_lengths(&self) -> Self {
+        Self { lengths: None, ..self.without_causality() }
+    }
+
     /// Every key position: the past's, then the current ones.
     pub(super) const fn total(&self) -> Dim {
         Dim::new(self.past.get().saturating_add(self.kv_sequence.get()))

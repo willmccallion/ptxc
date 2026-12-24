@@ -75,3 +75,22 @@ fn packed_attention_writes_present_keys_values_and_the_softmax() {
 
     golden::check("attention/packed_outputs.txt", &definitions).unwrap();
 }
+
+/// The lengths limit the softmax sum, so the scores need no bias to hide the
+/// keys past them.
+#[test]
+fn non_pad_lengths_limit_the_keys_and_leave_the_scores_alone() {
+    let with_lengths =
+        AttentionAttrs { nonpad_lengths: Presence::Present, ..attrs(AttentionLayout::Heads) };
+    let definitions = lowered(
+        with_lengths,
+        &[
+            (DType::F32, &[2, 1, 2, 3]),
+            (DType::F32, &[2, 1, 4, 3]),
+            (DType::F32, &[2, 1, 4, 3]),
+            (DType::I64, &[2]),
+        ],
+    );
+
+    golden::check("attention/lengths.txt", &definitions).unwrap();
+}

@@ -10,7 +10,7 @@ use crate::stmt::{
 pub use error::VerifyError;
 use facts::Facts;
 use ptxc_core::{DType, Dim};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 mod async_copy;
 mod error;
@@ -30,6 +30,7 @@ pub fn verify(kernel: &LoweredKernel) -> Result<(), VerifyError> {
     let mut scope = Scope {
         kernel,
         bound: HashSet::new(),
+        loaded: HashMap::new(),
         facts: Facts::default(),
         allocated: HashSet::new(),
         agreement: Agreement::Block,
@@ -64,6 +65,8 @@ enum Agreement {
 struct Scope<'k> {
     kernel: &'k LoweredKernel,
     bound: HashSet<VarId>,
+    /// How far the threads agree on each integer loaded into a variable.
+    loaded: HashMap<VarId, Agreement>,
     facts: Facts,
     allocated: HashSet<BufferId>,
     /// How far the threads reaching this point agree on the conditions
@@ -160,7 +163,17 @@ impl Scope<'_> {
         }
         let mut inner = self.clone();
         let _new = inner.bound.insert(var);
+        let _new = inner.loaded.insert(var, self.agreement_of_load(buffer, index));
         inner.stmt(body)
+    }
+
+    /// How far the threads agree on the integer at `index` of `buffer`: as
+    /// far as on `index` where it is an input, which no thread changes.
+    fn agreement_of_load(&self, buffer: BufferId, index: ExprId) -> Agreement {
+        match self.kernel.buffers()[buffer].scope {
+            MemScope::Global => self.agreement_of(index),
+            _ => Agreement::Thread,
+        }
     }
 
     /// `stmts` in order, each allocation reusing a buffer's bytes behind a
@@ -310,7 +323,8 @@ impl Scope<'_> {
     /// variables are the same across a block; `threadIdx.y` across a warp
     /// where `threadIdx.x`'s extent is whole warps, as warps take
     /// consecutive threads x fastest, and `threadIdx.z` where x and y
-    /// together are; `threadIdx.x` and loaded indices may differ by thread.
+    /// together are; `threadIdx.x` may differ by thread; and a loaded index
+    /// is the same wherever its position is.
     fn agreement_of(&self, index: ExprId) -> Agreement {
         let [x, y, _] = self.kernel.launch().block.map(|extent| u64::from(extent.get()));
         let whole_warps = |threads: u64| threads.is_multiple_of(u64::from(WARP_LANES));
@@ -323,7 +337,9 @@ impl Scope<'_> {
                     Agreement::Thread
                 }
             },
-            Some(KernelVar::Loaded(_)) => Agreement::Thread,
+            Some(KernelVar::Loaded(_)) => {
+                self.loaded.get(&var).copied().unwrap_or(Agreement::Thread)
+            }
             Some(KernelVar::Loop(_)) | None => Agreement::Block,
         };
         self.kernel.exprs().vars(index).into_iter().map(of_var).max().unwrap_or(Agreement::Block)

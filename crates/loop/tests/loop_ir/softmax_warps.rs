@@ -1,13 +1,14 @@
 //! Softmax sums whose keys a block's warps share (D162): run on the loop
 //! interpreter against a direct f64 softmax, and the nests refused.
 
-use crate::interp::target;
+use crate::compute_build::shape;
+use crate::interp::{floats, target};
 use crate::softmax_lower::{assert_close, causal_hiding, expected, run_schedule};
 use proptest::prelude::Strategy;
-use ptxc_core::DType;
+use ptxc_core::{DType, Dim, HostTensor};
 use ptxc_loop::{
-    ComputeDef, LoopId, Open, Primitive, Schedule, ScheduleError, SoftmaxSumError, SplitFactor,
-    ThreadAxis,
+    ComputeBuilder, ComputeDef, ComputeName, LoopId, Open, Primitive, Schedule, ScheduleError,
+    SoftmaxSumError, SplitFactor, TensorExpr, TensorName, ThreadAxis, VarName, run,
 };
 use ptxc_testkit::golden;
 use ptxc_testkit::softmax_sum::{
@@ -159,6 +160,67 @@ fn each_row_of_a_limited_softmax_sum_sees_its_keys_from_every_warp() {
 
         assert_close(&actual, &expected(&reference, extents));
     }
+}
+
+/// `inputs` with a count of the keys filled, and the same with the keys
+/// past it hidden, which the reference reads.
+fn filled(
+    inputs: &AttentionInputs,
+    extents: Extents,
+    count: u64,
+) -> (Vec<HostTensor>, AttentionInputs) {
+    let hidden = (0..extents.rows).flat_map(|_| (0..extents.keys).map(|key| key >= count));
+    let reference = AttentionInputs { hidden: Some(hidden.collect()), ..inputs.clone() };
+    let mut tensors = inputs.tensors(extents);
+    tensors.push(HostTensor::vector(vec![i64::try_from(count).unwrap()].into()));
+    (tensors, reference)
+}
+
+#[test]
+fn a_limit_loaded_at_run_time_hides_the_keys_past_it_on_any_nest() {
+    let extents = Extents { rows: 2, keys: 13, depth: 32, width: 32 };
+    let compute = keyed_attention(extents, (false, Keys::Filled), DType::F32);
+    let inputs = AttentionInputs::new(extents, None);
+    let (mut inside, nest) = shared(&compute, 4);
+    let order = vec![nest.key_step, nest.warp, nest.row];
+    inside.apply(Primitive::Reorder { order }).unwrap();
+    let nests = [Schedule::new(Arc::clone(&compute)), inside, tiled(&compute, 2, 3)];
+
+    for schedule in nests {
+        let kernel = schedule.validate(&target()).unwrap().lower();
+        for count in [0, 1, 5, 12, 13] {
+            let (tensors, reference) = filled(&inputs, extents, count);
+
+            let actual = run(&kernel, &tensors).unwrap();
+
+            assert_close(&floats(&actual[0]), &expected(&reference, extents));
+        }
+    }
+}
+
+#[test]
+fn a_limit_loaded_inside_the_keys_is_refused() {
+    let mut compute = ComputeBuilder::new(ComputeName::new("inside"));
+    let value = compute.input(TensorName::new("v"), DType::F32, shape(&[4]));
+    let filled = compute.input(TensorName::new("filled"), DType::I64, shape(&[3]));
+    let (_, row) = compute.spatial(VarName::new("row"), Dim::new(3));
+    let (key_axis, key) = compute.reduce_axis(VarName::new("key"), Dim::new(4));
+    let last = compute.loaded_index(VarName::new("last"), filled, vec![row]);
+    let weighted = TensorExpr::SoftmaxSum {
+        axis: key_axis,
+        logit: Box::new(TensorExpr::load(value, vec![key])),
+        value: Box::new(TensorExpr::load(value, vec![key])),
+        visible: Some(last),
+    };
+    compute.output(TensorName::new("y"), weighted);
+    let compute = Arc::new(compute.finish().unwrap());
+    let outside = Schedule::new(Arc::clone(&compute));
+    let mut inside = Schedule::new(compute);
+    let [row, key]: [LoopId; 2] = inside.loops().nest().try_into().unwrap();
+    inside.apply(Primitive::Reorder { order: vec![key, row] }).unwrap();
+
+    assert!(outside.validate(&target()).is_ok());
+    assert_eq!(refusal(inside), SoftmaxSumError::Gather.into());
 }
 
 proptest::proptest! {
