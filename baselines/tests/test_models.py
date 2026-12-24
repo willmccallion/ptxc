@@ -14,6 +14,7 @@ def test_an_f32_export_keeps_the_model_s_name_and_others_are_suffixed():
 def test_an_exported_name_leads_back_to_its_model_and_dtype():
     assert models.target_of("bert-base") == ("bert-base", "f32")
     assert models.target_of("resnet50-unfolded-f16") == ("resnet50-unfolded", "f16")
+    assert models.target_of("qwen3-bf16") == ("qwen3", "bf16")
     assert models.target_of("resnet50-f64") is None
     assert models.target_of("model.onnx") is None
 

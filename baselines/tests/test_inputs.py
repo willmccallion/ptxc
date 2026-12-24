@@ -55,7 +55,11 @@ def test_a_directory_without_inputs_has_no_id(tmp_path):
 
 @pytest.mark.parametrize(
     ("model", "vocabulary"),
-    [("bert-base", inputs.BERT_VOCABULARY), ("gpt2", inputs.GPT2_VOCABULARY)],
+    [
+        ("bert-base", inputs.BERT_VOCABULARY),
+        ("gpt2", inputs.GPT2_VOCABULARY),
+        ("qwen3", inputs.QWEN3_VOCABULARY),
+    ],
 )
 def test_random_token_ids_stay_within_the_vocabulary(model, vocabulary):
     ids = inputs.random_inputs(model, batch=4, sequence=512, seed=0)[0]

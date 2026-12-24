@@ -1,4 +1,4 @@
-"""The target models (MLP, ResNet-50, BERT-base, GPT-2), exported to ONNX
+"""The target models (MLP, ResNet-50, BERT-base, GPT-2, Qwen3), exported to ONNX
 with named `batch` and `sequence` dims that ptxc binds at import (D3)."""
 
 import dataclasses
@@ -19,8 +19,11 @@ GPT2 = ("openai-community/gpt2", "607a30d783dfa663caf39e06633721c8d4cfcd7e")
 #: int8 models are scored by (D156).
 BERT_SST2 = ("textattack/bert-base-uncased-SST-2", "95f0f6f859b35c8ff0863ae3cd4e2dbc702c0ae2")
 
+#: Qwen3-0.6B, whose text generation M9 is measured on (D158).
+QWEN3 = ("Qwen/Qwen3-0.6B", "c1899de289a04d12100db370d81485cdf75e47ca")
+
 #: The element types a model is exported in, by the name `export` takes.
-DTYPES = {"f32": torch.float32, "f16": torch.float16}
+DTYPES = {"f32": torch.float32, "f16": torch.float16, "bf16": torch.bfloat16}
 
 #: The example sizes the exporter traces with; the dims stay symbolic. Both
 #: are above 1, which torch.export would specialise the dim to.
@@ -90,7 +93,7 @@ class SentenceLogits(torch.nn.Module):
 
 
 class Logits(torch.nn.Module):
-    """GPT-2's next-token logits, without a key-value cache."""
+    """A language model's next-token logits, without a key-value cache."""
 
     def __init__(self, model: torch.nn.Module) -> None:
         super().__init__()
@@ -168,6 +171,19 @@ def gpt2() -> Export:
     )
 
 
+def qwen3() -> Export:
+    from transformers import Qwen3ForCausalLM
+
+    name, revision = QWEN3
+    # The weights are bf16's; f32 holds them exactly.
+    model = Qwen3ForCausalLM.from_pretrained(
+        name, revision=revision, attn_implementation="eager", dtype=torch.float32
+    ).eval()
+    return Export(
+        Logits(model).eval(), (tokens(),), ["input_ids"], ["logits"], [{0: "batch", 1: "sequence"}]
+    )
+
+
 #: Every target model, by the name `export` takes.
 MODELS: dict[str, Callable[[], Export]] = {
     "mlp": mlp,
@@ -176,6 +192,7 @@ MODELS: dict[str, Callable[[], Export]] = {
     "bert-base": bert_base,
     "bert-sst2": bert_sst2,
     "gpt2": gpt2,
+    "qwen3": qwen3,
 }
 
 
@@ -213,7 +230,8 @@ def exported(name: str) -> Export:
 
 
 def export(spec: Export, path: Path) -> None:
-    """Exports `spec` to `path` as one self-contained ONNX file."""
+    """Exports `spec` to `path`, one self-contained ONNX file unless its
+    weights pass protobuf's 2 GB, which go to `<path>.data` beside it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     named = {name: Dim(name) for axes in spec.dims for name in axes.values()}
     # A tuple in input order: a dict would have to use forward's argument names.

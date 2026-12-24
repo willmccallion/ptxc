@@ -72,6 +72,8 @@ pub enum Precision {
     F32,
     /// The model halved, as `module.half()` makes it.
     F16,
+    /// The model converted to bf16, as `module.to(torch.bfloat16)` does.
+    Bf16,
     /// The f32 export quantized to int8 QDQ.
     Int8,
     /// The f32 export quantized to FP8 E4M3 QDQ.
@@ -84,6 +86,7 @@ impl Precision {
         match self {
             Self::F32 => "f32",
             Self::F16 => "f16",
+            Self::Bf16 => "bf16",
             Self::Int8 => "int8",
             Self::Fp8 => "fp8",
         }
@@ -94,7 +97,7 @@ impl Precision {
     pub fn suffixed(self, name: &str) -> String {
         match self {
             Self::F32 => name.to_owned(),
-            Self::F16 | Self::Int8 | Self::Fp8 => format!("{name}-{}", self.name()),
+            Self::F16 | Self::Bf16 | Self::Int8 | Self::Fp8 => format!("{name}-{}", self.name()),
         }
     }
 
@@ -102,7 +105,7 @@ impl Precision {
     pub(crate) fn option(self) -> String {
         match self {
             Self::F32 => String::new(),
-            Self::F16 | Self::Int8 | Self::Fp8 => format!(" --dtype {}", self.name()),
+            Self::F16 | Self::Bf16 | Self::Int8 | Self::Fp8 => format!(" --dtype {}", self.name()),
         }
     }
 

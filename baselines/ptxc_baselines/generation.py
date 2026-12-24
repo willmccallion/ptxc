@@ -17,9 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import gpu, paths, results, timing
-
-#: The model, at the revision its weights are pinned to.
-QWEN3 = ("Qwen/Qwen3-0.6B", "c1899de289a04d12100db370d81485cdf75e47ca")
+from .models import QWEN3
 
 #: The prompts' lengths, and the tokens written after each.
 PROMPTS = (128, 512, 2048)

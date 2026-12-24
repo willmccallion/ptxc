@@ -7,6 +7,7 @@ perplexity, each next token's log-probability is cached instead, as
 from collections.abc import Callable
 from pathlib import Path
 
+import ml_dtypes
 import numpy as np
 import torch
 
@@ -49,7 +50,16 @@ def run_module(module: torch.nn.Module, tensors: list[np.ndarray], device: str) 
         outputs = module(*arguments)
     if isinstance(outputs, torch.Tensor):
         outputs = (outputs,)
-    return [output.cpu().numpy() for output in outputs]
+    return [host_array(output) for output in outputs]
+
+
+def host_array(tensor: torch.Tensor) -> np.ndarray:
+    """`tensor` as an array in its own type, bf16 too, which `numpy()`
+    refuses."""
+    host = tensor.cpu()
+    if host.dtype == torch.bfloat16:
+        return host.view(torch.int16).numpy().view(ml_dtypes.bfloat16)
+    return host.numpy()
 
 
 def log_probs(module: torch.nn.Module, windows: np.ndarray, device: str) -> np.ndarray:

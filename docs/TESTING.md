@@ -175,6 +175,7 @@ A tolerance is never loosened to make a single test pass.
 | ResNet-50 | ImageNet validation subset (fixed list of 5,000 images) | top-1 | PyTorch, same weights and preprocessing | within 0.1 points (f16); quantized: see below |
 | BERT-base | fixed set of 256 sequences | final hidden states and pooled output | PyTorch | per-dtype tolerance |
 | GPT-2 124M | WikiText-2 test split | perplexity | PyTorch | within 0.5% |
+| Qwen3-0.6B | one random sequence of 128 tokens | every position's logits | ORT (f32), PyTorch (bf16) | per-dtype tolerance |
 | MLP | random inputs | outputs | interpreter and PyTorch | per-dtype tolerance |
 
 A quantized model's budget is its distance from the f32 model: no further
@@ -227,6 +228,17 @@ uv run --project baselines ptxc-baselines reference --tool torch --model bert-ba
 uv run --project baselines ptxc-baselines export --model gpt2 --dtype f16
 uv run --project baselines ptxc-baselines reference --tool torch --model gpt2-f16 --inputs gpt2-batch1-sequence128-seed0
 cargo test --release -p ptxc-runtime --features gpu --test gpu -- --ignored models::
+```
+
+Qwen3-0.6B is checked on the GPU alone, by the same tests: in f32 against
+ORT, and in bf16, the type it is published in, against PyTorch:
+
+```
+uv run --project baselines ptxc-baselines export --model qwen3
+uv run --project baselines ptxc-baselines export --model qwen3 --dtype bf16
+uv run --project baselines ptxc-baselines random --model qwen3 --batch 1 --sequence 128 --seed 0
+uv run --project baselines ptxc-baselines reference --model qwen3 --inputs qwen3-batch1-sequence128-seed0
+uv run --project baselines ptxc-baselines reference --tool torch --model qwen3-bf16 --inputs qwen3-batch1-sequence128-seed0
 ```
 
 The int8 QDQ models are quantized from the f32 exports with ONNX

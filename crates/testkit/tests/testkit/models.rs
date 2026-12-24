@@ -5,7 +5,7 @@ use ptxc_testkit::compare::OutputsMismatch;
 use ptxc_testkit::data::{DataError, Export, Precision};
 use ptxc_testkit::models::{
     BERT_BASE, BERT_BASE_F16, BERT_BASE_FP8, BERT_BASE_INT8, GPT2, GPT2_F16, MLP, ModelCheck,
-    RESNET50, RESNET50_F16, RESNET50_FP8, RESNET50_INT8, RESNET50_UNFOLDED,
+    QWEN3, QWEN3_BF16, RESNET50, RESNET50_F16, RESNET50_FP8, RESNET50_INT8, RESNET50_UNFOLDED,
     bert_base_against_pytorch, quantized,
 };
 use ptxc_testkit::reference::{ReferenceError, Tool};
@@ -18,6 +18,14 @@ fn f16_checks_read_pytorch_s_outputs_for_their_own_export() {
         assert_eq!(f16.tool, Tool::PyTorch(f16.export));
         assert_eq!(f16.longest_reduction, f32.longest_reduction);
     }
+}
+
+#[test]
+fn qwen3_in_bf16_reads_pytorch_s_outputs_on_the_f32_model_s_token_ids() {
+    assert_eq!(QWEN3.tool, Tool::OnnxRuntime);
+    assert_eq!(QWEN3_BF16.export, Export { model: "qwen3", precision: Precision::Bf16 });
+    assert_eq!(QWEN3_BF16.tool, Tool::PyTorch(QWEN3_BF16.export));
+    assert_eq!(QWEN3_BF16.inputs, QWEN3.inputs);
 }
 
 #[test]
