@@ -130,6 +130,7 @@ fn read_step(schedule: &Schedule<Open>, line: &str) -> Result<Primitive, TraceEr
         "reindex" => names.reindex(rest),
         "swizzle" => names.swizzle(rest),
         "pad_rows" => names.pad_rows(rest),
+        "widen" => Ok(Primitive::Widen { tensor: names.tensor(rest)? }),
         "pipeline" => names.pipeline(rest),
         "stage_output" if rest.is_empty() => Ok(Primitive::StageOutput),
         "stage_output" => Err(TraceErrorKind::Malformed(rest.to_owned())),

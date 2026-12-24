@@ -41,7 +41,7 @@ kernel product(%a: f32[2800] read, %b: f32[1800] read, %out: f32[6300] write)
                   for %k.2 in 4 unroll {
                     for %i.2 in 4 unroll {
                       for %j.2 in 4 unroll {
-                        %acc[%i.2 * 4 + %j.2] = fma(cast<f32>(%a_local[%i.2 + %k.2 * 4]), cast<f32>(%b_local[%j.2 + %k.2 * 4]), %acc[%i.2 * 4 + %j.2])
+                        %acc[%i.2 * 4 + %j.2] = fma(%a_local[%i.2 + %k.2 * 4], %b_local[%j.2 + %k.2 * 4], %acc[%i.2 * 4 + %j.2])
                       }
                     }
                   }
@@ -66,7 +66,7 @@ kernel product(%a: f32[2800] read, %b: f32[1800] read, %out: f32[6300] write)
                     if %k.2 + %k.1 * 4 + %k.0 * 32 < 20 {
                       for %i.2 in 4 unroll {
                         for %j.2 in 4 unroll {
-                          %acc[%i.2 * 4 + %j.2] = fma(cast<f32>(%a_local[%i.2 + %k.2 * 4]), cast<f32>(%b_local[%j.2 + %k.2 * 4]), %acc[%i.2 * 4 + %j.2])
+                          %acc[%i.2 * 4 + %j.2] = fma(%a_local[%i.2 + %k.2 * 4], %b_local[%j.2 + %k.2 * 4], %acc[%i.2 * 4 + %j.2])
                         }
                       }
                     }

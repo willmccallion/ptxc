@@ -34,7 +34,7 @@ pub(crate) use validate_softmax_tile::TensorizedSoftmax;
 pub(crate) use validate_tensorize::{Operand, TensorizedProduct};
 
 use crate::compute::{ComputeDef, TensorParamId};
-use ptxc_core::{ByteSize, Dim};
+use ptxc_core::{ByteSize, DType, Dim};
 use std::sync::Arc;
 
 /// A schedule being built: primitives can still be applied.
@@ -110,6 +110,10 @@ impl Schedule<Open> {
                 let compute = Arc::clone(&self.compute);
                 self.record(step, |tree| tree.pad_rows(&compute, tensor, padding))
             }
+            Primitive::Widen { tensor } => {
+                let compute = Arc::clone(&self.compute);
+                self.record(step, |tree| tree.widen(&compute, tensor))
+            }
             Primitive::Pipeline { loop_, stages } => {
                 self.record(step, |tree| tree.pipeline(loop_, stages))
             }
@@ -157,6 +161,12 @@ impl<S> Schedule<S> {
         Ok(staged.find(|(cache, _)| cache.tensor == tensor).map(|(_, tile)| tile))
     }
 
+    /// The type `tensor`'s staged tile holds its elements in, if it is
+    /// staged.
+    pub fn staged_dtype(&self, tensor: TensorParamId) -> Option<DType> {
+        self.loops.caches().iter().find(|cache| cache.tensor == tensor).map(|cache| cache.held)
+    }
+
     /// The bytes of one copy of every staged tile, each as its buffer
     /// stores it, rows padded.
     pub fn staged_bytes(&self) -> Result<ByteSize, ScheduleError> {
@@ -179,7 +189,7 @@ impl<S> Schedule<S> {
         let staged = self.loops.caches().iter().zip(&extents);
         let mut bytes: u64 = 0;
         for (cache, extents) in staged.filter(|(cache, _)| counted(cache.at)) {
-            let tile = validate_caches::tile_bytes(&self.compute, cache, extents);
+            let tile = validate_caches::tile_bytes(cache, extents);
             bytes = tile
                 .and_then(|tile| bytes.checked_add(tile))
                 .ok_or(ScheduleError::ExtentOverflow)?;

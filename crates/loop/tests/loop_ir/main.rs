@@ -43,6 +43,7 @@ mod transposed;
 mod unroll;
 mod validate;
 mod values;
+mod widened;
 mod workload_key;
 
 /// Property tests run `default` cases, or `PROPTEST_CASES` when set, so a

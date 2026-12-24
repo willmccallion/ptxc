@@ -4503,3 +4503,27 @@ the old one.
     hold, so an f16 model dequantizes its weights at run time.
 - **Cost:** the product is rounded before its scale as well as after it. The
   weights are no longer rounded, as int8 is exact in bf16.
+
+## D172. A staged tile widens its input's bytes as it is filled
+
+- **Context:** a bf16 product by int8 weights (D171) casts each weight to
+  bf16 as it loads it. An `mma` takes both operands in one type, and
+  `cp.async` and `ldmatrix` move elements without converting them.
+- **Options:**
+  - a kernel before the product that writes the weights in bf16: the traffic
+    D171 avoids;
+  - a tile of bytes, converted in registers after each load. `ldmatrix`
+    moves 16-bit elements, so the bytes arrive in pairs, in an order the
+    stored weights would have to be permuted for;
+  - a tile of bf16, converted as it is filled.
+- **Choice:** the third, as a schedule step, `Primitive::Widen`. The
+  definition keeps its cast; the step says where it happens, as
+  `CacheRead` says where a load does.
+  - `ComputeDef::widened_dtype` finds the type: every load of the tensor is
+    cast to it, and it is a float type, so it holds each byte exactly.
+  - The tensor-core rule widens each operand stored narrower than its
+    instruction's multiplicands. Swizzles, stages and `ldmatrix` rows are
+    those of a bf16 tile.
+- **Cost:** a widened tile takes the shared memory of its float type, and
+  its fill passes through registers, so it holds a thread until the bytes
+  arrive where an asynchronous copy does not.

@@ -138,6 +138,9 @@ fn write_step(out: &mut String, (compute, loops): (&ComputeDef, &LoopTree), step
         Primitive::PadRows { tensor, padding } => {
             write!(out, "pad_rows {} {}", compute.inputs()[*tensor].name, padding.get())
         }
+        Primitive::Widen { tensor } => {
+            write!(out, "widen {}", compute.inputs()[*tensor].name)
+        }
         Primitive::Pipeline { loop_, stages } => {
             write!(out, "pipeline {} {}", name(*loop_), stages.get())
         }

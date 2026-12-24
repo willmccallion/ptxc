@@ -14,9 +14,10 @@ use ptxc_core::{
 use ptxc_graph::{Op, QMatMulAttrs, QuantizedOutput};
 use ptxc_loop::TileOrder;
 use ptxc_schedule::{default_schedule, default_sketch};
+use ptxc_target::MmaShape;
 use ptxc_testkit::families::cases::single_node;
 use ptxc_testkit::lowered::run_lowered;
-use ptxc_testkit::tensorized::{Operands, exact_inputs, product};
+use ptxc_testkit::tensorized::{Operands, exact_inputs, product, stored_product};
 use std::sync::Arc;
 
 /// Rows, columns and depth: `[64, 50, 18]` copies f16 rows in 4-byte runs
@@ -60,6 +61,27 @@ fn every_mma_type_pipelined_over_two_to_four_stages_matches_the_interpreter_exac
                 let _outputs =
                     match_interpreter_exactly(&kernel, &exact_inputs(&compute), &case).unwrap();
             }
+        }
+    }
+}
+
+/// Weights stored in `i8` and widened to bf16 as their tile is filled (D172).
+#[test]
+fn a_bf16_product_by_int8_weights_matches_the_interpreter_exactly() {
+    let shape = MmaShape { m: Dim::new(16), n: Dim::new(8), k: Dim::new(16) };
+    let instruction = target().mma_instruction(shape, DType::Bf16, DType::F32).unwrap();
+    for extents in SHAPES {
+        for b_order in [TileOrder::RowMajor, TileOrder::Transposed] {
+            let operands = Operands::matmul(extents, b_order);
+            let stored = [DType::Bf16, DType::I8];
+            let compute = stored_product(instruction, stored, extents, operands);
+            let kernel = default_schedule(Arc::clone(&compute), &target()).unwrap().lower();
+            let case = format!("{extents:?}, b {b_order:?}");
+            let few_rows = extents[0] <= 4 && b_order == TileOrder::Transposed;
+
+            assert_eq!(kernel.multiplies_on_tensor_cores(), !few_rows, "{case}");
+            let _outputs =
+                match_interpreter_exactly(&kernel, &exact_inputs(&compute), &case).unwrap();
         }
     }
 }

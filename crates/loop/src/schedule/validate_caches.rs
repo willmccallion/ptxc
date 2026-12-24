@@ -31,7 +31,7 @@ pub(super) fn check_caches(
     let staged = staged_output(compute, tree, &tiles, target)?;
     let own =
         staged.as_ref().filter(|tile| tile.reuses.is_none()).map(|tile| tile.shared_bytes(tree));
-    check_shared_memory(compute, tree, (&tiles, own), target)?;
+    check_shared_memory(tree, (&tiles, own), target)?;
     Ok((tiles, staged))
 }
 
@@ -147,7 +147,7 @@ fn check_swizzles(
 ) -> Result<(), ScheduleError> {
     for (cache, extents) in tree.caches().iter().zip(tiles) {
         let Some(swizzle) = cache.swizzle else { continue };
-        let bytes = tile_bytes(compute, cache, extents);
+        let bytes = tile_bytes(cache, extents);
         if !bytes.is_some_and(|bytes| bytes.is_multiple_of(swizzle.block_bytes())) {
             return Err(ScheduleError::SwizzleLayout(compute.inputs()[cache.tensor].name.clone()));
         }
@@ -158,12 +158,11 @@ fn check_swizzles(
 /// The tiles together, each as many times as its loop's pipeline has
 /// stages, fit the shared memory a block has.
 fn check_shared_memory(
-    compute: &ComputeDef,
     tree: &LoopTree,
     (tiles, staged): (&[Vec<Dim>], Option<ByteSize>),
     target: &Target,
 ) -> Result<(), ScheduleError> {
-    let bytes = cache_bytes(compute, tree, tiles)?;
+    let bytes = cache_bytes(tree, tiles)?;
     let bytes = bytes.saturating_add(staged.map_or(0, ByteSize::get));
     let limit = target.limits().block.smem;
     if bytes > u64::from(limit.get()) {
@@ -174,15 +173,11 @@ fn check_shared_memory(
 
 /// The bytes the staged tiles take together, each as many times as its
 /// loop's pipeline has stages.
-fn cache_bytes(
-    compute: &ComputeDef,
-    tree: &LoopTree,
-    tiles: &[Vec<Dim>],
-) -> Result<u64, ScheduleError> {
+fn cache_bytes(tree: &LoopTree, tiles: &[Vec<Dim>]) -> Result<u64, ScheduleError> {
     let mut bytes: u64 = 0;
     for (cache, extents) in tree.caches().iter().zip(tiles) {
         let slots = slots_at(tree, cache.at).get();
-        let tile = tile_bytes(compute, cache, extents).and_then(|tile| tile.checked_mul(slots));
+        let tile = tile_bytes(cache, extents).and_then(|tile| tile.checked_mul(slots));
         bytes =
             tile.and_then(|tile| bytes.checked_add(tile)).ok_or(ScheduleError::ExtentOverflow)?;
     }
@@ -201,27 +196,23 @@ fn staged_output(
     if tree.output_write() == OutputWrite::Fragments {
         return Ok(None);
     }
-    let staged = cache_bytes(compute, tree, tiles)?;
+    let staged = cache_bytes(tree, tiles)?;
     let limit = u64::from(target.limits().block.smem.get());
     let budget = ByteSize::new(limit.saturating_sub(staged));
-    let host = largest_tile(compute, tree, tiles);
+    let host = largest_tile(tree, tiles);
     Ok(Some(staged_tile(compute, tree, SharedRoom { host, budget })?))
 }
 
 /// The staged input whose buffer, every slot of its pipeline, is the
 /// largest, and its bytes.
-fn largest_tile(
-    compute: &ComputeDef,
-    tree: &LoopTree,
-    tiles: &[Vec<Dim>],
-) -> Option<(CacheId, ByteSize)> {
+fn largest_tile(tree: &LoopTree, tiles: &[Vec<Dim>]) -> Option<(CacheId, ByteSize)> {
     tree.caches()
         .iter()
         .zip(tiles)
         .enumerate()
         .filter_map(|(at, (cache, extents))| {
             let slots = slots_at(tree, cache.at).get();
-            let bytes = tile_bytes(compute, cache, extents)?.checked_mul(slots)?;
+            let bytes = tile_bytes(cache, extents)?.checked_mul(slots)?;
             Some((CacheId::new(at), ByteSize::new(bytes)))
         })
         .max_by_key(|&(_, bytes)| bytes)
@@ -229,8 +220,8 @@ fn largest_tile(
 
 /// The bytes of one copy of `cache`'s tile of `extents` as its buffer
 /// stores it, rows padded, if they fit `u64`.
-pub(super) fn tile_bytes(compute: &ComputeDef, cache: &CacheRead, extents: &[Dim]) -> Option<u64> {
-    let element = compute.inputs()[cache.tensor].dtype.element_size().get();
+pub(super) fn tile_bytes(cache: &CacheRead, extents: &[Dim]) -> Option<u64> {
+    let element = cache.held.element_size().get();
     let stored = stored_extents(extents, cache.row_padding);
     stored.iter().try_fold(element, |size, dim| size.checked_mul(dim.get()))
 }

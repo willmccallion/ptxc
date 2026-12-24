@@ -1,4 +1,5 @@
-//! Applies `swizzle` and `pad_rows`, which place a staged tile's elements.
+//! Applies `swizzle` and `pad_rows`, which place a staged tile's elements,
+//! and `widen`, which picks the type it holds them in.
 
 use crate::compute::{ComputeDef, TensorParamId};
 use crate::schedule::error::ScheduleError;
@@ -41,6 +42,26 @@ impl LoopTree {
             return Err(ScheduleError::AlreadyPadded(input.name.clone()));
         }
         cache.row_padding = Some(padding);
+        Ok(())
+    }
+
+    /// Holds `tensor`'s staged tile in the float type its loads are cast to.
+    pub(crate) fn widen(
+        &mut self,
+        compute: &ComputeDef,
+        tensor: TensorParamId,
+    ) -> Result<(), ScheduleError> {
+        let input = compute.inputs().get(tensor).ok_or(ScheduleError::UnknownTensor(tensor))?;
+        let widened = compute
+            .widened_dtype(tensor)
+            .ok_or_else(|| ScheduleError::WidenRead(input.name.clone()))?;
+        let cache = self
+            .staged_mut(tensor)
+            .ok_or_else(|| ScheduleError::WidenUnstaged(input.name.clone()))?;
+        if cache.held == widened {
+            return Err(ScheduleError::AlreadyWidened(input.name.clone()));
+        }
+        cache.held = widened;
         Ok(())
     }
 

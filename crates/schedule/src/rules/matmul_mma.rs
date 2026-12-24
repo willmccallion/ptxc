@@ -29,8 +29,9 @@ pub(crate) const TILE: TensorCoreTile = TensorCoreTile {
 };
 
 /// The `mma` of `target` that computes the product of `operands` that
-/// `compute` sums: one whose multiplicands are both operands' type and
-/// whose accumulator is the type the products are summed in.
+/// `compute` sums: one whose multiplicands are the type both operands are
+/// read in, each its own or the float type its 8-bit integers are widened
+/// to (D171), and whose accumulator is the type the products are summed in.
 pub(crate) fn instruction(
     compute: &ComputeDef,
     [lhs, rhs]: [TensorParamId; 2],
@@ -38,10 +39,13 @@ pub(crate) fn instruction(
 ) -> Option<MmaInstruction> {
     let [output] = compute.outputs() else { return None };
     let Some(TensorExpr::Reduce { body, .. }) = output.expr.reduction() else { return None };
-    let inputs = compute.inputs();
-    let multiplicands = inputs[lhs].dtype;
+    let read_in = |operand: TensorParamId| {
+        let stored = compute.inputs()[operand].dtype;
+        compute.widened_dtype(operand).unwrap_or(stored)
+    };
+    let multiplicands = read_in(lhs);
     let accumulator = compute.dtype_of(body);
-    let same_operands = inputs[rhs].dtype == multiplicands;
+    let same_operands = read_in(rhs) == multiplicands;
     let matches = |mma: &&MmaInstruction| {
         mma.multiplicands == multiplicands && mma.accumulator == accumulator
     };
@@ -75,6 +79,7 @@ pub(crate) fn tiled_on_tensor_cores(
     bind(schedule, row_warp, ThreadAxis::ThreadY)?;
     bind(schedule, column_warp, ThreadAxis::ThreadZ)?;
     stage_operands(schedule, loops.operands, step)?;
+    widen_tiles(schedule, loops.operands, instruction)?;
     swizzle_tiles(schedule, &loops.operands)?;
     pipeline_step(schedule, (step, tile.stages), target)?;
     for loop_ in [step_depth, row_tile, column_tile] {
@@ -82,6 +87,21 @@ pub(crate) fn tiled_on_tensor_cores(
     }
     schedule.apply(Primitive::Tensorize { m, n, k, instruction })?;
     stage_output_where_it_fits(schedule, target)
+}
+
+/// Each of `operands`' staged tiles held in `instruction`'s multiplicand
+/// type, where the operand is stored in a narrower one.
+fn widen_tiles(
+    schedule: &mut Schedule<Open>,
+    operands: [TensorParamId; 2],
+    instruction: MmaInstruction,
+) -> Result<(), ScheduleError> {
+    for tensor in operands {
+        if schedule.compute().inputs()[tensor].dtype != instruction.multiplicands {
+            schedule.apply(Primitive::Widen { tensor })?;
+        }
+    }
+    Ok(())
 }
 
 /// The output written through shared memory in runs of adjacent elements

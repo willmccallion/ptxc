@@ -155,8 +155,8 @@ pub(super) fn swizzle_tiles(
 ) -> Result<(), ScheduleError> {
     for &tensor in tensors {
         let Some(extents) = schedule.staged_extents(tensor)? else { continue };
-        let element = schedule.compute().inputs()[tensor].dtype.element_size().get();
-        if let Some(swizzle) = Swizzle::for_tile(&extents, element) {
+        let Some(held) = schedule.staged_dtype(tensor) else { continue };
+        if let Some(swizzle) = Swizzle::for_tile(&extents, held.element_size().get()) {
             schedule.apply(Primitive::Swizzle { tensor, swizzle })?;
         }
     }

@@ -11,6 +11,7 @@ use crate::compute::{Scalar, TensorParamId, VarName};
 use crate::expr::{ExprId, Interval, VarId};
 use crate::schedule::{LoopAnnotation, LoopId, ThreadAxis};
 use crate::stmt::{BufferId, Condition, ForKind, KernelVar, Stmt, ValueExpr};
+use ptxc_core::float::Overflow;
 use ptxc_core::{Dim, Idx};
 
 /// The runs a thread copies at once where a tile allows, longest first:
@@ -90,12 +91,14 @@ impl Lowerer<'_, '_> {
     /// aligned, and whose
     /// elements are adjacent in one row of the input, aligned; and one
     /// element where none is, where the tile's padding is not zero, which
-    /// an asynchronous copy cannot fill, or where the input is empty, so
-    /// every element is padding.
+    /// an asynchronous copy cannot fill, where the tile is widened, as such
+    /// a copy moves bytes as they are, or where the input is empty, so every
+    /// element is padding.
     pub(super) fn run(&self, tile: &Tile) -> Run {
         let dtype = self.compute.inputs()[tile.tensor].dtype;
         let nonzero_padding = tile.padding.is_some_and(|padding| padding != Scalar::zero(dtype));
-        if nonzero_padding || self.empty_input(tile) {
+        let is_widened = tile.held != dtype;
+        if nonzero_padding || is_widened || self.empty_input(tile) {
             return Run { length: 1, copy: RunCopy::Direct };
         }
         let element = dtype.element_size().get();
@@ -169,14 +172,24 @@ impl Lowerer<'_, '_> {
         (first, (buffer, position)): (ExprId, (BufferId, ExprId)),
         in_input: Vec<Condition>,
     ) -> Stmt {
-        let value = ValueExpr::Load { buffer, index: position };
+        let value = self.widened(tile, ValueExpr::Load { buffer, index: position });
         let copied = Stmt::Store { buffer: tile.buffer, index: first, value };
         let guarded = guarded_by(in_input, copied);
-        let outside =
-            tile.padding.unwrap_or_else(|| Scalar::zero(self.compute.inputs()[tile.tensor].dtype));
-        let set =
-            Stmt::Store { buffer: tile.buffer, index: first, value: ValueExpr::Const(outside) };
+        let outside = tile.padding.map_or_else(
+            || ValueExpr::Const(Scalar::zero(tile.held)),
+            |padding| self.widened(tile, ValueExpr::Const(padding)),
+        );
+        let set = Stmt::Store { buffer: tile.buffer, index: first, value: outside };
         if self.empty_input(tile) { set } else { Stmt::Seq(vec![set, guarded]) }
+    }
+
+    /// `element` of `tile`'s input in the type the tile holds.
+    fn widened(&self, tile: &Tile, element: ValueExpr) -> ValueExpr {
+        if tile.held == self.compute.inputs()[tile.tensor].dtype {
+            return element;
+        }
+        let value = Box::new(element);
+        ValueExpr::Cast { to: tile.held, overflow: Overflow::Saturate, value }
     }
 
     /// Whether `tile`'s input has an empty axis, so holds no element.
@@ -258,7 +271,7 @@ impl Lowerer<'_, '_> {
         let locals = match along {
             None => self.delinearize(element, &tile.extents),
             Some(along) => {
-                let chunk = banked_rows(self.row_bytes(tile, along), tile.extents[along].get());
+                let chunk = banked_rows(row_bytes(tile, along), tile.extents[along].get());
                 self.delinearized_along(element, &tile.extents, (along, chunk))
             }
         };
@@ -292,13 +305,6 @@ impl Lowerer<'_, '_> {
         placed.push((along, self.simplify(along_local)));
         placed.sort_unstable_by_key(|&(at, _)| at);
         placed.into_iter().map(|(_, local)| local).collect()
-    }
-
-    /// The bytes one step of coordinate `along` moves in `tile`'s buffer.
-    fn row_bytes(&self, tile: &Tile, along: usize) -> u64 {
-        let element = self.compute.inputs()[tile.tensor].dtype.element_size().get();
-        let elements: u64 = tile.stored[along + 1..].iter().map(|dim| dim.get()).product();
-        elements * element
     }
 
     /// The coordinates of the tile element at `locals` from its origin.
@@ -335,6 +341,12 @@ impl Lowerer<'_, '_> {
         }
         open
     }
+}
+
+/// The bytes one step of coordinate `along` moves in `tile`'s buffer.
+fn row_bytes(tile: &Tile, along: usize) -> u64 {
+    let elements: u64 = tile.stored[along + 1..].iter().map(|dim| dim.get()).product();
+    elements * tile.held.element_size().get()
 }
 
 /// The bytes shared memory's banks serve in one wavefront: 32 words.
