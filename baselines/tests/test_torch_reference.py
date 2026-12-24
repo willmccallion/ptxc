@@ -2,6 +2,7 @@
 
 import json
 
+import ml_dtypes
 import numpy as np
 import onnx
 import pytest
@@ -34,6 +35,16 @@ def test_a_module_with_one_output_gives_a_list_of_one():
 
     assert len(outputs) == 1
     np.testing.assert_array_equal(outputs[0], [0.0, 2.0])
+
+
+def test_a_bf16_output_keeps_its_type_and_bits():
+    module = torch.nn.ReLU().to(torch.bfloat16)
+    values = np.array([-1.0, 0.333, 70000.0], dtype=ml_dtypes.bfloat16)
+
+    host = torch_reference.host_array(module(torch.tensor([-1.0, 0.333, 70000.0]).bfloat16()))
+
+    assert host.dtype == ml_dtypes.bfloat16
+    np.testing.assert_array_equal(host[1:], values[1:])
 
 
 class Bigram(torch.nn.Module):

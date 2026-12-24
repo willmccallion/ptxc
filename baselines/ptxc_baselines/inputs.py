@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 
+import ml_dtypes
 import numpy as np
 import onnx
 from onnx import numpy_helper
@@ -14,7 +15,7 @@ from onnx import numpy_helper
 DESCRIPTION = "input_set.json"
 
 #: Each export dtype's NumPy type, for the float inputs of a set made for it.
-NUMPY_DTYPES = {"f32": np.float32, "f16": np.float16}
+NUMPY_DTYPES = {"f32": np.float32, "f16": np.float16, "bf16": ml_dtypes.bfloat16}
 
 
 #: The disjoint calibration sets M8's exit averages over (D157). Set 0 is
@@ -92,12 +93,14 @@ def input_set_id(directory: Path) -> str:
 #: Tokenizer vocabulary sizes, so random token ids are valid.
 BERT_VOCABULARY = 30_522
 GPT2_VOCABULARY = 50_257
+#: Qwen3's ordinary tokens, which its control tokens follow.
+QWEN3_VOCABULARY = 151_643
 
 
 def random_inputs(model: str, batch: int, sequence: int, seed: int) -> list[np.ndarray]:
     """Seeded, valid inputs for one of the target models: normal floats for
-    the MLP and ResNet-50, token ids within the vocabulary for BERT and
-    GPT-2 (with BERT's mask all ones and its token types all zeros)."""
+    the MLP and ResNet-50, token ids within the vocabulary for BERT,
+    GPT-2 and Qwen3 (with BERT's mask all ones and its token types all zeros)."""
     rng = np.random.default_rng(seed)
     if model == "mlp":
         return [rng.standard_normal((batch, 784), dtype=np.float32)]
@@ -109,6 +112,8 @@ def random_inputs(model: str, batch: int, sequence: int, seed: int) -> list[np.n
         return [ids, np.ones(shape, dtype=np.int64), np.zeros(shape, dtype=np.int64)]
     if model == "gpt2":
         return [rng.integers(0, GPT2_VOCABULARY, shape, dtype=np.int64)]
+    if model == "qwen3":
+        return [rng.integers(0, QWEN3_VOCABULARY, shape, dtype=np.int64)]
     raise ValueError(f"no input recipe for {model!r}")
 
 

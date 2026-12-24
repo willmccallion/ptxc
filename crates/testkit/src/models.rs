@@ -145,6 +145,22 @@ const GPT2_F16_EXPORT: Export = Export { model: "gpt2", precision: Precision::F1
 pub const GPT2_F16: ModelCheck =
     ModelCheck { export: GPT2_F16_EXPORT, tool: Tool::PyTorch(GPT2_F16_EXPORT), ..GPT2 };
 
+/// Qwen3-0.6B on random token ids, against ONNX Runtime: RMS norms, rotary
+/// embeddings and grouped-query attention, whole sequences at a time.
+pub const QWEN3: ModelCheck = ModelCheck {
+    export: f32_export("qwen3"),
+    inputs: random("qwen3", 1),
+    tool: Tool::OnnxRuntime,
+    longest_reduction: ElementCount::new(3072),
+};
+
+const QWEN3_BF16_EXPORT: Export = Export { model: "qwen3", precision: Precision::Bf16 };
+
+/// Qwen3-0.6B in bf16, the type it is published in, on the f32 model's
+/// token ids, against PyTorch running the same module on the GPU.
+pub const QWEN3_BF16: ModelCheck =
+    ModelCheck { export: QWEN3_BF16_EXPORT, tool: Tool::PyTorch(QWEN3_BF16_EXPORT), ..QWEN3 };
+
 /// `check`'s model quantized to `precision` from its f32 export, on the
 /// same inputs, against ONNX Runtime running the same QDQ file.
 pub const fn quantized(check: ModelCheck, precision: Precision) -> ModelCheck {
