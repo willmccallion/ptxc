@@ -1,39 +1,39 @@
 //! The tensors a program keeps between runs: allocated as zeros, or shared
-//! with a program loaded before it.
+//! with a program loaded together with it.
 
 use crate::error::RuntimeError;
-use crate::load::{LoadedProgram, allocation};
+use crate::load::allocation;
 use ptxc_core::{ByteSize, IndexVec};
 use ptxc_cuda::{Context, DeviceBuffer};
 use ptxc_program::{IoBinding, Program, StateIndex};
 use std::sync::Arc;
 
+/// The device tensor of each of a program's states.
+pub(crate) type States = IndexVec<StateIndex, Arc<DeviceBuffer>>;
+
 /// A new tensor of zeros for each of `program`'s states.
-pub(crate) fn zeroed(
-    program: &Program,
-    context: &Context,
-) -> Result<IndexVec<StateIndex, Arc<DeviceBuffer>>, RuntimeError> {
+pub(crate) fn zeroed(program: &Program, context: &Context) -> Result<States, RuntimeError> {
     program.states().iter().map(|state| zeros(program, state, context).map(Arc::new)).collect()
 }
 
-/// `running`'s tensor for each of `program`'s states.
+/// The tensor in `held`, `first`'s, for each of `program`'s states.
 pub(crate) fn shared(
     program: &Program,
-    running: &LoadedProgram,
-) -> Result<IndexVec<StateIndex, Arc<DeviceBuffer>>, RuntimeError> {
+    (first, held): (&Program, &States),
+) -> Result<States, RuntimeError> {
     program
         .states()
         .iter()
         .map(|state| {
-            let kept = running.program.states().iter_enumerated();
+            let kept = first.states().iter_enumerated();
             let same = kept.into_iter().find(|(_, kept)| {
                 let dtype =
                     |program: &Program, state: &IoBinding| program.buffers()[state.buffer].dtype;
                 (&kept.name, &kept.shape, kept.layout) == (&state.name, &state.shape, state.layout)
-                    && dtype(&running.program, kept) == dtype(program, state)
+                    && dtype(first, kept) == dtype(program, state)
             });
             let (index, _) = same.ok_or_else(|| RuntimeError::State(state.name.clone()))?;
-            Ok(Arc::clone(&running.states[index]))
+            Ok(Arc::clone(&held[index]))
         })
         .collect()
 }

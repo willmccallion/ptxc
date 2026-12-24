@@ -14,5 +14,5 @@ pub use buffer_plan::{
 pub use dependencies::{StepIndex, dependencies};
 pub use format::{FORMAT_VERSION, FormatError, load, save};
 pub use kernel::{KernelId, KernelSpec, LaunchConfig, ParamAccess};
-pub use program::{IoBinding, Program, ProgramError, ProgramParts};
+pub use program::{Detached, IoBinding, Program, ProgramError, ProgramParts};
 pub use step::Step;

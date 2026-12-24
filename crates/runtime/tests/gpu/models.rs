@@ -10,7 +10,7 @@ use ptxc_core::{Dim, HostTensor, TensorData, TokenId};
 use ptxc_graph::Graph;
 use ptxc_graph_opt::{PassManager, cached};
 use ptxc_onnx::{ImportOptions, import_model};
-use ptxc_runtime::{Decoder, Executor, load};
+use ptxc_runtime::{Decoder, Executor, LoadedProgram, load_together};
 use ptxc_target::{SmVersion, preset};
 use ptxc_testkit::models::{BERT_BASE_F16, GPT2_F16, ModelCheck, QWEN3, QWEN3_BF16, RESNET50_F16};
 use ptxc_testkit::quantized::{
@@ -78,9 +78,9 @@ fn qwen3_in_bf16_read_through_its_cache_matches_pytorch_reading_it_whole() {
     let _reports = PassManager::standard().run(&mut whole).unwrap();
     let program =
         |chunk: usize| compiled(cached(&whole, Dim::new(u64::try_from(chunk).unwrap())).unwrap());
-    let several = load(program(PROMPT_CHUNK), device()).unwrap();
-    let one = Executor::eager(several.load_beside(program(1)).unwrap());
-    let several = Executor::eager(several);
+    let programs = vec![program(PROMPT_CHUNK), program(1)];
+    let loaded: [LoadedProgram; 2] = load_together(programs, device()).unwrap().try_into().unwrap();
+    let [several, one] = loaded.map(Executor::eager);
 
     let logits =
         read_in_runs((&vec![tokens.clone()], PROMPT_CHUNK), &PROMPT_AND_TOKENS, |reads, inputs| {

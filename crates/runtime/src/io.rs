@@ -6,14 +6,14 @@ use crate::error::RuntimeError;
 use crate::load::allocation;
 use ptxc_core::{HostTensor, TensorData};
 use ptxc_cuda::{Context, DeviceBuffer, Stream};
-use ptxc_program::{IoBinding, Program};
+use ptxc_program::{Detached, IoBinding, Program};
 
 /// `inputs` copied to the device on `stream`, after checking each is the
 /// type and shape its binding declares.
 pub(crate) fn upload(
     context: &Context,
     stream: &Stream,
-    program: &Program,
+    program: &Program<Detached>,
     inputs: &[HostTensor],
 ) -> Result<Vec<DeviceBuffer>, RuntimeError> {
     let mut buffers = input_buffers(context, program)?;
@@ -25,7 +25,7 @@ pub(crate) fn upload(
 /// checking each is the type and shape its binding declares.
 pub(crate) fn stage(
     stream: &Stream,
-    program: &Program,
+    program: &Program<Detached>,
     buffers: &mut [DeviceBuffer],
     inputs: &[HostTensor],
 ) -> Result<(), RuntimeError> {
@@ -50,7 +50,7 @@ pub(crate) fn stage(
 /// A device allocation for each output.
 pub(crate) fn output_buffers(
     context: &Context,
-    program: &Program,
+    program: &Program<Detached>,
 ) -> Result<Vec<DeviceBuffer>, RuntimeError> {
     io_buffers(context, program, program.outputs().iter())
 }
@@ -58,7 +58,7 @@ pub(crate) fn output_buffers(
 /// A device allocation for each input.
 pub(crate) fn input_buffers(
     context: &Context,
-    program: &Program,
+    program: &Program<Detached>,
 ) -> Result<Vec<DeviceBuffer>, RuntimeError> {
     io_buffers(context, program, program.inputs().iter())
 }
@@ -66,7 +66,7 @@ pub(crate) fn input_buffers(
 /// A device allocation for each of `bindings`, as large as its buffer.
 fn io_buffers<'p>(
     context: &Context,
-    program: &Program,
+    program: &Program<Detached>,
     bindings: impl Iterator<Item = &'p IoBinding>,
 ) -> Result<Vec<DeviceBuffer>, RuntimeError> {
     bindings
@@ -83,7 +83,7 @@ fn io_buffers<'p>(
 /// binding's shape.
 pub(crate) fn download(
     stream: &Stream,
-    program: &Program,
+    program: &Program<Detached>,
     outputs: &[DeviceBuffer],
 ) -> Result<Vec<HostTensor>, RuntimeError> {
     program

@@ -3,42 +3,28 @@
 
 use crate::constants::Constants;
 use crate::error::RuntimeError;
-use crate::states;
+use crate::states::{self, States};
 use ptxc_core::{ByteSize, IndexVec};
 use ptxc_cuda::{Context, Device, DeviceBuffer, Function};
-use ptxc_program::{KernelId, Program, StateIndex};
-use std::sync::Arc;
+use ptxc_program::{Detached, KernelId, Program};
+use ptxc_target::SmVersion;
+use std::iter;
 
-/// A program on a device, ready to run.
+/// A program on a device, ready to run. Its constants are there alone: a
+/// model's weights take no host memory once it is loaded.
 #[derive(Debug)]
 pub struct LoadedProgram {
-    pub(crate) program: Program,
+    pub(crate) program: Program<Detached>,
     pub(crate) context: Context,
     pub(crate) functions: IndexVec<KernelId, Function>,
     pub(crate) arena: DeviceBuffer,
     pub(crate) constants: Constants,
-    pub(crate) states: IndexVec<StateIndex, Arc<DeviceBuffer>>,
+    pub(crate) states: States,
 }
 
 impl LoadedProgram {
-    /// `program` loaded onto the same device, keeping the same tensors
-    /// between runs: each of its states is this program's of the same name,
-    /// so one reads what the other wrote, as a model's prompt and one-token
-    /// programs share its caches. A constant this program holds too, such as
-    /// a weight, is not uploaded again.
-    ///
-    /// Neither orders its work against the other's: a run that reads what
-    /// another program wrote must be queued on that run's stream, or after
-    /// it has finished.
-    pub fn load_beside(&self, program: Program) -> Result<Self, RuntimeError> {
-        let states = states::shared(&program, self)?;
-        let held = (&self.program, &self.constants);
-        let constants = Constants::share(&program, held, &self.context)?;
-        with_tensors(program, self.context.clone(), (constants, states))
-    }
-
     /// The bytes of constants uploaded for this program, those it shares
-    /// with one loaded before it left out.
+    /// with the first it was loaded together with left out.
     pub const fn uploaded_constants(&self) -> ByteSize {
         self.constants.uploaded()
     }
@@ -47,24 +33,83 @@ impl LoadedProgram {
 /// `program` loaded onto `device`, whose compute capability must be the
 /// program's target.
 pub fn load(program: Program, device: &Device) -> Result<LoadedProgram, RuntimeError> {
+    check_target(program.target(), device)?;
+    let context = device.primary_context();
+    let tensors = Tensors::new(&program, &context)?;
+    assemble(program, context, tensors)
+}
+
+/// `programs` loaded onto `device`, all keeping the same tensors between
+/// runs.
+///
+/// Each state is the first program's of the same name, so one reads what
+/// another wrote, as a model's prompt and one-token programs share its
+/// caches. A constant the first holds too, such as a weight, is uploaded
+/// once.
+///
+/// None orders its work against another's: a run that reads what another
+/// program wrote must be queued on that run's stream, or after it has
+/// finished.
+pub fn load_together(
+    programs: Vec<Program>,
+    device: &Device,
+) -> Result<Vec<LoadedProgram>, RuntimeError> {
+    let Some((first, others)) = programs.split_first() else { return Ok(Vec::new()) };
+    programs.iter().try_for_each(|program| check_target(program.target(), device))?;
+    let context = device.primary_context();
+    let held = Tensors::new(first, &context)?;
+    let shared = others
+        .iter()
+        .map(|program| Tensors::shared(program, (first, &held), &context))
+        .collect::<Result<Vec<_>, _>>()?;
+    programs
+        .into_iter()
+        .zip(iter::once(held).chain(shared))
+        .map(|(program, tensors)| assemble(program, context.clone(), tensors))
+        .collect()
+}
+
+fn check_target(target: SmVersion, device: &Device) -> Result<(), RuntimeError> {
     let capability = device.compute_capability()?;
-    let target = program.target();
     if (capability.major, capability.minor) != (target.major(), target.minor()) {
         return Err(RuntimeError::Target { program: target, device: capability });
     }
-    let context = device.primary_context();
-    let states = states::zeroed(&program, &context)?;
-    let constants = Constants::upload(&program, &context)?;
-    with_tensors(program, context, (constants, states))
+    Ok(())
 }
 
-/// `program` loaded into `context`, reading `constants` and keeping
-/// `states`.
-fn with_tensors(
+/// The tensors a program finds on the device each time it runs.
+struct Tensors {
+    constants: Constants,
+    states: States,
+}
+
+impl Tensors {
+    /// `program`'s own.
+    fn new(program: &Program, context: &Context) -> Result<Self, RuntimeError> {
+        let states = states::zeroed(program, context)?;
+        Ok(Self { constants: Constants::upload(program, context)?, states })
+    }
+
+    /// `program`'s, those `first` has too being the ones it `held`.
+    fn shared(
+        program: &Program,
+        (first, held): (&Program, &Self),
+        context: &Context,
+    ) -> Result<Self, RuntimeError> {
+        let states = states::shared(program, (first, &held.states))?;
+        let constants = Constants::share(program, (first, &held.constants), context)?;
+        Ok(Self { constants, states })
+    }
+}
+
+/// `program` loaded into `context` with its `tensors`, its host copy of the
+/// constants freed.
+fn assemble(
     program: Program,
     context: Context,
-    (constants, states): (Constants, IndexVec<StateIndex, Arc<DeviceBuffer>>),
+    Tensors { constants, states }: Tensors,
 ) -> Result<LoadedProgram, RuntimeError> {
+    let program = program.detach();
     let functions = program
         .kernels()
         .iter()

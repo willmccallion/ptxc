@@ -13,4 +13,4 @@ mod states;
 pub use decoder::Decoder;
 pub use error::RuntimeError;
 pub use executor::{Bound, Eager, Executor, Graphed};
-pub use load::{LoadedProgram, load};
+pub use load::{LoadedProgram, load, load_together};

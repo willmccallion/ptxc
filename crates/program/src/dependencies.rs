@@ -13,7 +13,7 @@ define_index!(
     pub StepIndex
 );
 
-impl Program {
+impl<C> Program<C> {
     /// The earlier steps each step must follow, as [`dependencies`] gives
     /// them for buffers that share memory where their bytes do.
     pub fn dependencies(&self) -> Result<IndexVec<StepIndex, Vec<StepIndex>>, SizeError> {

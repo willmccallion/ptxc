@@ -17,6 +17,22 @@ fn consistent_pieces_form_a_program() {
 }
 
 #[test]
+fn a_program_detached_from_its_constants_is_otherwise_the_same() {
+    let program = Program::new(sample()).unwrap();
+
+    let detached = program.clone().detach();
+
+    assert_eq!(detached.target(), program.target());
+    assert_eq!(detached.arena(), program.arena());
+    assert_eq!(detached.kernels(), program.kernels());
+    assert_eq!(detached.buffers(), program.buffers());
+    assert_eq!(detached.steps(), program.steps());
+    assert_eq!(detached.inputs(), program.inputs());
+    assert_eq!(detached.outputs(), program.outputs());
+    assert_eq!(detached.states(), program.states());
+}
+
+#[test]
 fn a_step_naming_a_missing_kernel_or_buffer_is_rejected() {
     let missing_kernel =
         rejection(|p| p.steps[0] = Step::Launch { kernel: KernelId::new_index(1), args: vec![] });

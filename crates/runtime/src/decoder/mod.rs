@@ -6,7 +6,7 @@ mod plan;
 mod reader;
 
 use crate::error::RuntimeError;
-use crate::load::{LoadedProgram, load};
+use crate::load::load_together;
 use chunk::Chunk;
 use plan::plan;
 use ptxc_core::{Dim, HostTensor, TokenId};
@@ -80,19 +80,4 @@ impl Decoder {
             context: self.context,
         })
     }
-}
-
-/// `programs` loaded onto `device`, each after the first beside it.
-fn load_together(
-    programs: Vec<Program>,
-    device: &Device,
-) -> Result<Vec<LoadedProgram>, RuntimeError> {
-    let mut loaded: Vec<LoadedProgram> = Vec::with_capacity(programs.len());
-    for program in programs {
-        loaded.push(match loaded.first() {
-            Some(first) => first.load_beside(program)?,
-            None => load(program, device)?,
-        });
-    }
-    Ok(loaded)
 }
