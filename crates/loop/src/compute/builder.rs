@@ -2,6 +2,7 @@
 
 use super::check::Checker;
 use super::compute_def::{ComputeDef, IndexVar, OutputDef, TensorParam};
+use super::destination::Destination;
 use super::error::ComputeError;
 use super::iter_var::{IterKind, IterVar, IterVarId};
 use super::names::{ComputeName, TensorName, VarName};
@@ -19,7 +20,15 @@ pub struct ComputeBuilder {
     vars: IndexVec<VarId, IndexVar>,
     iter_vars: IndexVec<IterVarId, IterVar>,
     inputs: IndexVec<TensorParamId, TensorParam>,
-    outputs: Vec<(TensorName, TensorExpr)>,
+    outputs: Vec<PendingOutput>,
+}
+
+/// An output not yet checked.
+#[derive(Debug)]
+struct PendingOutput {
+    name: TensorName,
+    expr: TensorExpr,
+    destination: Option<Destination>,
 }
 
 impl ComputeBuilder {
@@ -55,7 +64,7 @@ impl ComputeBuilder {
     fn names_are_unique(&self) -> Result<(), ComputeError> {
         let inputs = self.inputs.iter().map(|input| &input.name);
         let mut tensors = HashSet::new();
-        for name in inputs.chain(self.outputs.iter().map(|(name, _)| name)) {
+        for name in inputs.chain(self.outputs.iter().map(|output| &output.name)) {
             if !tensors.insert(name) {
                 return Err(ComputeError::DuplicateTensorName(name.clone()));
             }
@@ -93,13 +102,20 @@ impl ComputeBuilder {
 
     /// Adds an output.
     pub fn output(&mut self, name: TensorName, expr: TensorExpr) {
-        self.outputs.push((name, expr));
+        self.outputs.push(PendingOutput { name, expr, destination: None });
+    }
+
+    /// Adds an output written into `destination`, a larger tensor.
+    pub fn output_into(&mut self, name: TensorName, expr: TensorExpr, destination: Destination) {
+        self.outputs.push(PendingOutput { name, expr, destination: Some(destination) });
     }
 
     /// The definition, if it is well-formed: every tensor, axis and index
     /// variable exists, loads have one index per axis, element types fit
     /// every operation, and each reduction axis is reduced over exactly once
-    /// and read only inside that reduction.
+    /// and read only inside that reduction. A destination holds the
+    /// output's shape but along its axis, and no definition with one
+    /// reduces.
     pub fn finish(self) -> Result<ComputeDef, ComputeError> {
         if self.outputs.is_empty() {
             return Err(ComputeError::NoOutputs);
@@ -107,9 +123,10 @@ impl ComputeBuilder {
         self.names_are_unique()?;
         let mut checker = Checker::new(&self.exprs, &self.vars, &self.iter_vars, &self.inputs);
         let mut outputs = Vec::with_capacity(self.outputs.len());
-        for (name, expr) in self.outputs {
+        for PendingOutput { name, expr, destination } in self.outputs {
             let dtype = checker.output(&expr)?;
-            outputs.push(OutputDef { name, dtype, expr, layout: Layout::RowMajor });
+            let layout = Layout::RowMajor;
+            outputs.push(OutputDef { name, dtype, expr, layout, destination });
         }
         checker.every_reduce_axis_used()?;
         if checker.has_reduction() && outputs.len() > 1 {
@@ -122,10 +139,16 @@ impl ComputeBuilder {
             .map(|var| var.extent)
             .collect();
         let output_shape = Shape::new(dims)?;
+        for output in &outputs {
+            let Some(destination) = &output.destination else { continue };
+            checker.destination(&output.name, destination, &output_shape)?;
+        }
         let sizes = self.iter_vars.iter().map(|var| var.extent);
         let sizes = sizes
             .chain(self.inputs.iter().map(|input| Dim::new(input.shape.element_count().get())));
         let sizes = sizes.chain(std::iter::once(Dim::new(output_shape.element_count().get())));
+        let stored = outputs.iter().filter_map(|output| output.destination.as_ref());
+        let sizes = sizes.chain(stored.map(|into| Dim::new(into.shape.element_count().get())));
         if let Some(too_large) = sizes.into_iter().find(|size| i64::try_from(size.get()).is_err()) {
             return Err(ComputeError::ExtentTooLarge(too_large));
         }

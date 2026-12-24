@@ -1,5 +1,6 @@
 //! `ComputeDef`: iteration domain, inputs and output expressions.
 
+use super::destination::Destination;
 use super::error::ComputeError;
 use super::iter_var::{IterVar, IterVarId};
 use super::names::{ComputeName, TensorName, VarName};
@@ -47,8 +48,12 @@ pub struct OutputDef {
     pub dtype: DType,
     /// Each element's value.
     pub expr: TensorExpr,
-    /// The order its elements are stored in.
+    /// The order its elements are stored in: its destination's, if it has
+    /// one.
     pub layout: Layout,
+    /// The larger tensor its elements are written into, if not one of its
+    /// own shape.
+    pub destination: Option<Destination>,
 }
 
 /// What a kernel computes, without saying how, as Halide's and TVM's
@@ -102,6 +107,12 @@ impl ComputeDef {
     /// The shape every output has: the spatial axes' extents.
     pub const fn output_shape(&self) -> &Shape {
         &self.output_shape
+    }
+
+    /// The shape of the tensor `output`, one of this definition's, is
+    /// stored in: its destination's, or its own.
+    pub fn stored_shape<'d>(&'d self, output: &'d OutputDef) -> &'d Shape {
+        output.destination.as_ref().map_or(&self.output_shape, |into| &into.shape)
     }
 
     /// The definition with its inputs stored in `inputs`' layouts and its

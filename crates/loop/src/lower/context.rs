@@ -124,10 +124,10 @@ impl<'s, 'k> Lowerer<'s, 'k> {
                 self.kernel.global(param.name.clone(), param.dtype, &param.shape, Access::Read);
             let _input: TensorParamId = self.inputs.push(InputSource::Global(buffer));
         }
-        let shape = self.compute.output_shape().clone();
         for output in self.compute.outputs() {
+            let shape = self.compute.stored_shape(output);
             let buffer =
-                self.kernel.global(output.name.clone(), output.dtype, &shape, Access::Write);
+                self.kernel.global(output.name.clone(), output.dtype, shape, Access::Write);
             self.outputs.push(buffer);
         }
     }
@@ -328,15 +328,20 @@ impl<'s, 'k> Lowerer<'s, 'k> {
         self.global_position(&translated, &dims, layout)
     }
 
-    /// The flat position of the current spatial point in output `output`.
-    pub(super) fn output_position(&mut self, output: usize) -> ExprId {
-        let indices: Vec<ExprId> = self
-            .compute
+    /// The current spatial point: each spatial axis's index over the loops.
+    pub(super) fn spatial_point(&self) -> Vec<ExprId> {
+        self.compute
             .iter_vars()
             .iter_enumerated()
             .filter(|(_, iter)| iter.kind == IterKind::Spatial)
             .map(|(axis, _)| self.tree.axis_index(axis))
-            .collect();
+            .collect()
+    }
+
+    /// The flat position of the current spatial point in output `output`,
+    /// one with no destination.
+    pub(super) fn output_position(&mut self, output: usize) -> ExprId {
+        let indices = self.spatial_point();
         if let Placement::Attached { region, .. } = &self.placement {
             let extents = region.extents.clone();
             return self.linearize(&indices, &extents);
@@ -443,9 +448,21 @@ impl<'s, 'k> Lowerer<'s, 'k> {
         self.wrap_loaded_in(expr, ReductionBodies::Skip, body)
     }
 
+    /// As `wrap_loaded`, for the indices `index` reads.
+    pub(super) fn wrap_index_loads(&mut self, index: ExprId, body: Stmt) -> Stmt {
+        let mut used = BTreeSet::new();
+        self.collect_index_loads(index, &mut used);
+        self.bind_loaded(used, body)
+    }
+
     fn wrap_loaded_in(&mut self, expr: &TensorExpr, bodies: ReductionBodies, body: Stmt) -> Stmt {
         let mut used = BTreeSet::new();
         self.collect_loaded(expr, bodies, &mut used);
+        self.bind_loaded(used, body)
+    }
+
+    /// `body` inside a `LoadIndex` for each of `used`, earliest first.
+    fn bind_loaded(&mut self, used: BTreeSet<VarId>, body: Stmt) -> Stmt {
         used.into_iter().rev().fold(body, |body, var| {
             let IndexVar::Loaded { tensor, index, .. } = self.compute.vars()[var].clone() else {
                 return body;

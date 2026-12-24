@@ -4,13 +4,15 @@
 //! the iteration domain.
 
 use super::compute_def::{IndexVar, TensorParam};
+use super::destination::Destination;
 use super::error::ComputeError;
 use super::iter_var::{IterKind, IterVar, IterVarId};
+use super::names::TensorName;
 use super::scalar::Scalar;
 use super::tensor_expr::{TensorExpr, TensorParamId};
 use super::types;
 use crate::expr::{ExprArena, ExprId, Interval, VarId, VarRanges};
-use ptxc_core::{Axis, DType, Dim, IndexVec, Rank};
+use ptxc_core::{Axis, DType, Dim, IndexVec, Rank, Shape};
 use std::collections::HashSet;
 use std::mem;
 
@@ -76,6 +78,52 @@ impl<'a> Checker<'a> {
     /// The element type of an output's expression.
     pub(super) fn output(&mut self, expr: &TensorExpr) -> Result<DType, ComputeError> {
         self.dtype(expr, &[])
+    }
+
+    /// Fails unless `destination` can hold `output`, of shape `written`, at
+    /// one place per element: the shapes agree but along the axis, and the
+    /// start does not move along it, so no two elements share a place.
+    pub(super) fn destination(
+        &self,
+        output: &TensorName,
+        destination: &Destination,
+        written: &Shape,
+    ) -> Result<(), ComputeError> {
+        let Destination { shape, axis, start } = destination;
+        if self.has_reduction() {
+            return Err(ComputeError::ReductionIntoDestination(output.clone()));
+        }
+        let same_rank = shape.rank() == written.rank() && shape.dim(*axis).is_some();
+        let others_agree = written
+            .rank()
+            .axes()
+            .all(|other| other == *axis || shape.dim(other) == written.dim(other));
+        if !same_rank || !others_agree {
+            return Err(ComputeError::DestinationShape(output.clone()));
+        }
+        for var in self.exprs.vars(*start) {
+            self.check_var(var, &[])?;
+        }
+        if self.moves_along(*start, *axis) {
+            return Err(ComputeError::DestinationStart(output.clone()));
+        }
+        Ok(())
+    }
+
+    /// Whether `index`, an expression over checked variables, reads the
+    /// spatial axis at position `axis`, itself or through a loaded index.
+    fn moves_along(&self, index: ExprId, axis: Axis) -> bool {
+        self.exprs.vars(index).into_iter().any(|var| match self.vars.get(var) {
+            Some(IndexVar::Iter(read)) => {
+                let spatial = self.iter_vars.iter_enumerated();
+                let mut spatial = spatial.filter(|(_, iter)| iter.kind == IterKind::Spatial);
+                spatial.nth(axis.index()).is_some_and(|(id, _)| id == *read)
+            }
+            Some(IndexVar::Loaded { index, .. }) => {
+                index.iter().any(|&inner| self.moves_along(inner, axis))
+            }
+            None => false,
+        })
     }
 
     /// Fails if a reduction axis was never reduced over.

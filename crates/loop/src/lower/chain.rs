@@ -92,7 +92,7 @@ impl ChainSchedule<Validated> {
             .outputs()
             .iter()
             .map(|output| {
-                let shape = root.output_shape();
+                let shape = root.stored_shape(output);
                 parts.global(output.name.clone(), output.dtype, shape, Access::Write)
             })
             .collect();
