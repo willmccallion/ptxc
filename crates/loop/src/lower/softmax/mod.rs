@@ -145,6 +145,10 @@ impl Lowerer<'_, '_> {
             Stmt::Seq(vec![init, keys, write_back]),
             |body, buffer| Stmt::Alloc { buffer, body: Box::new(body) },
         );
+        let body = match visible {
+            Some(visible) => self.wrap_index_loads(visible, body),
+            None => body,
+        };
         self.wrap_loops(outer, body)
     }
 

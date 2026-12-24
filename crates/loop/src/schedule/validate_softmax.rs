@@ -9,6 +9,7 @@ use super::loop_tree::{LoopAnnotation, LoopId, LoopKind, LoopTree};
 use super::validate_softmax_tile::{TensorizedSoftmax, check_tensorized_softmax};
 use super::validate_softmax_warps::check_warps_of_keys;
 use crate::compute::{ComputeDef, IndexVar, IterVarId, TensorExpr};
+use crate::expr::ExprId;
 use ptxc_core::Dim;
 use ptxc_target::{SmemBytes, Target, ThreadsPerBlock};
 use thiserror::Error;
@@ -51,8 +52,9 @@ pub enum SoftmaxSumError {
     /// apart with adjacent elements along them or across them.
     #[error("a staged operand's tile is not laid out as an mma loads it")]
     Layout,
-    /// A gather, which no attention reads.
-    #[error("a softmax sum does not read loaded indices")]
+    /// A gather in the logit or value, which no attention reads, or a
+    /// limit on the keys loaded at a loop inside them.
+    #[error("a softmax sum loads no index but its limit's, once outside its keys")]
     Gather,
     /// A reduction loop bound to threads, whose partial sums would need
     /// combining.
@@ -90,12 +92,10 @@ pub(super) fn check_softmax_sum(
     tiles: (&[Vec<Dim>], ThreadsPerBlock),
     target: &Target,
 ) -> Result<Option<TensorizedSoftmax>, ScheduleError> {
-    let Some(TensorExpr::SoftmaxSum { axis, logit, value, .. }) = reduction(compute) else {
+    let Some(TensorExpr::SoftmaxSum { axis, logit, value, visible }) = reduction(compute) else {
         return Ok(None);
     };
-    if compute.vars().iter().any(|var| matches!(var, IndexVar::Loaded { .. })) {
-        return Err(SoftmaxSumError::Gather.into());
-    }
+    check_gathers(compute, tree, (&[logit.as_ref(), value.as_ref()], *visible))?;
     let keys = key_loops(tree, *axis)?;
     if shares_keys(compute, tree) {
         check_warps_of_keys((compute, tree), (&keys, logit), target)?;
@@ -115,6 +115,36 @@ pub(super) fn check_softmax_sum(
     }
     check_key_order(tree, &keys)?;
     Ok(None)
+}
+
+/// Fails where `operands` read a loaded index, or `visible` one loaded at a
+/// loop the nest runs inside the keys.
+fn check_gathers(
+    compute: &ComputeDef,
+    tree: &LoopTree,
+    (operands, visible): (&[&TensorExpr], Option<ExprId>),
+) -> Result<(), SoftmaxSumError> {
+    let loaded = |index: ExprId| {
+        let vars = compute.exprs().vars(index).into_iter();
+        vars.filter_map(|var| match &compute.vars()[var] {
+            IndexVar::Loaded { index, .. } => Some(index),
+            IndexVar::Iter(_) => None,
+        })
+    };
+    let gathers = operands
+        .iter()
+        .flat_map(|operand| operand.indices())
+        .any(|index| loaded(index).next().is_some());
+    let inside = inside_keys(tree);
+    let position_moves = |position: ExprId| {
+        compute.exprs().vars(position).into_iter().any(|var| match compute.vars()[var] {
+            IndexVar::Iter(axis) => tree.loops_over(axis).iter().any(|id| inside.contains(id)),
+            IndexVar::Loaded { .. } => true,
+        })
+    };
+    let limit_moves =
+        visible.into_iter().flat_map(loaded).flatten().any(|&position| position_moves(position));
+    if gathers || limit_moves { Err(SoftmaxSumError::Gather) } else { Ok(()) }
 }
 
 /// The serial loops from the first reduction loop, the first key loop, on.

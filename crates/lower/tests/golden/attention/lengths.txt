@@ -1,0 +1,10 @@
+compute attention_0(%in0: i64[2], %in1: f32[2, 1, 2, 3], %in2: f32[2, 1, 4, 3], %in3: f32[2, 1, 4, 3]) {
+  %i0 = spatial 2
+  %i1 = spatial 1
+  %i2 = spatial 2
+  %i3 = spatial 3
+  %k0 = reduce 4
+  %length = load %in0[%i0]
+  %k1 = reduce 3
+  %out0: f32[2, 1, 2, 3] = softmax_sum[%k0]<to %length + -1>(mul(0.5:f32, sum[%k1](mul(%in1[%i0, %i1, %i2, %k1], %in2[%i0, %i1, min(max(%k0, 0), 3), %k1]))), %in3[%i0, %i1, min(max(%k0, 0), 3), %i3])
+}
