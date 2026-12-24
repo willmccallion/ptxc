@@ -163,15 +163,17 @@ pub(crate) fn quantized_params(graph: &Graph, value: ValueId) -> Option<&QuantPa
 /// The grid of a matrix's transpose: maps varying along one axis vary
 /// along the other.
 fn transposed(params: &QuantParams) -> Option<QuantParams> {
+    permuted(params, &[Axis::new(1), Axis::new(0)])
+}
+
+/// The grid of a tensor's transpose by `permutation`, whose maps vary along
+/// the axis their own is moved to.
+pub(super) fn permuted(params: &QuantParams, permutation: &[Axis]) -> Option<QuantParams> {
     let Granularity::PerAxis { axis, maps } = params.granularity() else {
         return Some(params.clone());
     };
-    let swapped = match axis.index() {
-        0 => Axis::new(1),
-        1 => Axis::new(0),
-        _ => return None,
-    };
-    let granularity = Granularity::PerAxis { axis: swapped, maps: maps.clone() };
+    let moved = Axis::new(permutation.iter().position(|source| source == axis)?);
+    let granularity = Granularity::PerAxis { axis: moved, maps: maps.clone() };
     QuantParams::new(params.dtype(), granularity).ok()
 }
 

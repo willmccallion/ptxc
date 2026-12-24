@@ -60,6 +60,11 @@ pub(crate) enum Guard {
     LastAxisSoftmax(Capture),
     /// The value's elements are f16 or bf16, which tensor cores multiply.
     HalfPrecision(Capture),
+    /// The value's elements are f32 or bf16, whose range holds any sum of
+    /// products by 8-bit integers a float one of the same terms is near.
+    WideRange(Capture),
+    /// The value is a `Gather` along its first operand's first axis.
+    GathersRows(Capture),
     /// The value is a transpose by this permutation.
     Transposes(Capture, &'static [usize]),
     /// The value is an `Attention` of 4-D operands with no past or present
@@ -146,6 +151,12 @@ impl Guard {
             }
             Self::HalfPrecision(capture) => value(capture).is_some_and(|half| {
                 matches!(graph.value(half).ty().dtype(), DType::F16 | DType::Bf16)
+            }),
+            Self::WideRange(capture) => value(capture).is_some_and(|wide| {
+                matches!(graph.value(wide).ty().dtype(), DType::F32 | DType::Bf16)
+            }),
+            Self::GathersRows(capture) => value(capture).is_some_and(|gathered| {
+                matches!(producer_op(graph, gathered), Some(Op::Gather(axis)) if axis.index() == 0)
             }),
             Self::Transposes(capture, permutation) => value(capture)
                 .is_some_and(|transposed| is_transpose_by(graph, transposed, permutation)),

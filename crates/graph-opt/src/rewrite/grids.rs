@@ -20,6 +20,8 @@ const LARGEST_EXACT_SCALE: f32 = 1.0e30;
 pub(crate) enum GridGuard {
     /// The value's elements are integers.
     IntegerElements(Capture),
+    /// The value's elements are 8-bit integers, exact in f16 and bf16.
+    ByteElements(Capture),
     /// The value's elements are FP8.
     Fp8Elements(Capture),
     /// The dequantizations giving a convolution's bias, input and weights
@@ -53,6 +55,9 @@ impl GridGuard {
         match self {
             Self::IntegerElements(capture) => {
                 matches!(dtype(capture), Some(DType::I8 | DType::U8 | DType::I32 | DType::I64))
+            }
+            Self::ByteElements(capture) => {
+                matches!(dtype(capture), Some(DType::I8 | DType::U8))
             }
             Self::Fp8Elements(capture) => {
                 matches!(dtype(capture), Some(DType::F8E4M3Fn | DType::F8E5M2))

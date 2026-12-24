@@ -69,7 +69,12 @@ fn quantized(returned: &str) -> String {
 
 /// Checks that the folded graph gives what the graph `text` gives on
 /// `inputs` in the interpreter, within `tolerance`.
-fn assert_matches_unfolded(folded: &str, text: &str, inputs: &[HostTensor], tolerance: Tolerance) {
+pub(crate) fn assert_matches_unfolded(
+    folded: &str,
+    text: &str,
+    inputs: &[HostTensor],
+    tolerance: Tolerance,
+) {
     let evaluate = |text| Interpreter::new(&graph(text)).evaluate(inputs).unwrap();
     for (actual, expected) in evaluate(folded).iter().zip(&evaluate(text)) {
         compare(actual, expected, tolerance).unwrap();
@@ -77,14 +82,14 @@ fn assert_matches_unfolded(folded: &str, text: &str, inputs: &[HostTensor], tole
 }
 
 /// Checks that folding leaves the graph `text` as it was.
-fn assert_unchanged(text: &str) {
+pub(crate) fn assert_unchanged(text: &str) {
     let (after, report) = run(&FoldQdq, text);
 
     assert_eq!(after, print(&graph(text)), "{text}");
     assert_eq!(report, UNCHANGED, "{text}");
 }
 
-fn tensor(dims: &[u64], data: TensorData) -> HostTensor {
+pub(crate) fn tensor(dims: &[u64], data: TensorData) -> HostTensor {
     let shape = Shape::new(dims.iter().copied().map(Dim::new).collect()).unwrap();
     HostTensor::new(shape, data).unwrap()
 }
@@ -188,7 +193,7 @@ fn operands_on_an_integer_grid_and_an_fp8_grid_stay_unfolded() {
 }
 
 #[test]
-fn a_left_grid_varying_by_row_folds_and_one_varying_along_the_sum_stays() {
+fn a_left_grid_varying_by_row_folds_and_one_varying_along_the_sum_stays_dequantized() {
     let by_row = Grid { dtype: "u8", params: "[u8, 0, [[0.05, 128], [0.1, 120]]]" };
     let along_sum = Grid {
         dtype: "u8",
@@ -198,7 +203,13 @@ fn a_left_grid_varying_by_row_folds_and_one_varying_along_the_sum_stays() {
     let (_, report) = run(&FoldQdq, &product(by_row, I8_WEIGHTS, "  return %3\n"));
 
     assert_eq!(report, CHANGED);
-    assert_unchanged(&product(along_sum, I8_WEIGHTS, "  return %3\n"));
+
+    let text = product(along_sum, I8_WEIGHTS, "  return %3\n");
+    let (after, _) = run(&FoldQdq, &text);
+
+    let dequantized = format!("dequantize<params={}, output=f32> %a : f32[2, 4]", along_sum.params);
+    assert!(after.contains(&dequantized) && !after.contains("qmatmul"), "{after}");
+    assert_matches_unfolded(&after, &text, &[activations()], F32);
 }
 
 /// A `Gemm` of the dequantized input `%a`, on `a_grid`, and constant `i8`
