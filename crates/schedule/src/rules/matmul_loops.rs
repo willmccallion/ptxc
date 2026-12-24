@@ -7,6 +7,7 @@
 use super::matmul_shape::Product;
 use super::{RESIDENT_GRID, bind, fused};
 use crate::pipeline::stages_for;
+use ptxc_core::ByteSize;
 use ptxc_loop::{
     IterVarId, LoopId, LoopKind, Open, Primitive, Schedule, ScheduleError, SplitFactor, StageCount,
     Swizzle, TensorParamId, ThreadAxis,
@@ -115,17 +116,19 @@ fn grouped(
     Ok(order)
 }
 
-/// `step`, at which the operands are staged, pipelined over `wanted`
-/// stages where it wants them, or as many as fit shared memory if fewer,
-/// each stage the staged tiles as their buffers store them.
+/// `step`, at which operands are staged, pipelined over `wanted` stages
+/// where it wants them, or as many as fit shared memory if fewer, each
+/// stage the tiles staged at `step` as their buffers store them, beside one
+/// copy of those staged elsewhere.
 pub(super) fn pipeline_step(
     schedule: &mut Schedule<Open>,
     (step, wanted): (LoopId, Option<StageCount>),
     target: &Target,
 ) -> Result<(), ScheduleError> {
     let Some(wanted) = wanted else { return Ok(()) };
-    let bytes = schedule.staged_bytes()?;
-    if let Some(stages) = stages_for(bytes, wanted, target) {
+    let stage = schedule.staged_bytes_at(step)?;
+    let held = ByteSize::new(schedule.staged_bytes()?.get().saturating_sub(stage.get()));
+    if let Some(stages) = stages_for((stage, held), wanted, target) {
         schedule.apply(Primitive::Pipeline { loop_: step, stages })?;
     }
     Ok(())

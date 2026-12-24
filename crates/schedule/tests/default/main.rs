@@ -6,6 +6,7 @@
 mod banks;
 mod chains;
 mod conv;
+mod flash;
 mod matmul;
 mod matmul_mma;
 mod records;

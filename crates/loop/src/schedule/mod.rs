@@ -158,12 +158,27 @@ impl<S> Schedule<S> {
     }
 
     /// The bytes of one copy of every staged tile, each as its buffer
-    /// stores it, rows padded: what one stage of a pipeline at their loop
-    /// takes of shared memory.
+    /// stores it, rows padded.
     pub fn staged_bytes(&self) -> Result<ByteSize, ScheduleError> {
+        self.staged_bytes_where(|_| true)
+    }
+
+    /// The bytes of one copy of every tile staged at loop `at`: what one
+    /// stage of a pipeline over it takes of shared memory.
+    pub fn staged_bytes_at(&self, at: LoopId) -> Result<ByteSize, ScheduleError> {
+        self.staged_bytes_where(|staged_at| staged_at == at)
+    }
+
+    /// The bytes of one copy of every tile staged at a loop `counted`
+    /// accepts.
+    fn staged_bytes_where(
+        &self,
+        counted: impl Fn(LoopId) -> bool,
+    ) -> Result<ByteSize, ScheduleError> {
         let extents = crate::lower::tile_extents(&self.compute, &self.loops)?;
+        let staged = self.loops.caches().iter().zip(&extents);
         let mut bytes: u64 = 0;
-        for (cache, extents) in self.loops.caches().iter().zip(&extents) {
+        for (cache, extents) in staged.filter(|(cache, _)| counted(cache.at)) {
             let tile = validate_caches::tile_bytes(&self.compute, cache, extents);
             bytes = tile
                 .and_then(|tile| bytes.checked_add(tile))

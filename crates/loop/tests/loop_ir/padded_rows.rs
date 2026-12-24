@@ -7,8 +7,8 @@ use crate::interp::target;
 use crate::lower::lower;
 use ptxc_core::{ByteSize, Idx};
 use ptxc_loop::{
-    Primitive, RowPadding, ScheduleError, StageCount, TensorName, TensorParamId, print_kernel,
-    print_schedule,
+    Primitive, RowPadding, ScheduleError, SplitFactor, StageCount, TensorName, TensorParamId,
+    print_kernel, print_schedule,
 };
 
 const fn pad(tensor: TensorParamId, elements: u64) -> Primitive {
@@ -102,4 +102,21 @@ fn a_stage_of_staged_tiles_counts_their_padded_rows() {
 
     assert_eq!(unpadded, ByteSize::new((16 * 4 + 4 * 16) * 4));
     assert_eq!(padded, ByteSize::new((16 * 5 + 4 * 20) * 4));
+}
+
+#[test]
+fn a_stage_of_one_loop_counts_only_the_tiles_staged_at_it() {
+    // i32 tiles: `a`'s whole 16-deep rows held outside the steps, `b`'s 4
+    // by 16 staged at each.
+    let compute = matmul([32, 32, 16]);
+    let (mut schedule, [ko, _]) = tiled(&compute, [16, 4]);
+    let once = schedule.split(ko, vec![SplitFactor::new(4).unwrap()]).unwrap();
+    stage(&mut schedule, a(), once[0]);
+    stage(&mut schedule, b(), once[1]);
+
+    let [held, step] = [once[0], once[1]].map(|at| schedule.staged_bytes_at(at).unwrap());
+
+    assert_eq!(held, ByteSize::new(16 * 16 * 4));
+    assert_eq!(step, ByteSize::new(4 * 16 * 4));
+    assert_eq!(schedule.staged_bytes().unwrap(), ByteSize::new(held.get() + step.get()));
 }
