@@ -13,8 +13,17 @@ const MOST_SAMPLES: u64 = 3;
 
 /// `TensorScatter` along any axis but the batch.
 pub fn tensor_scatter_cases() -> impl Strategy<Value = (Op, Vec<HostTensor>)> {
-    let mode = select(vec![ScatterMode::Linear, ScatterMode::Circular]);
-    (select(DType::ALL.to_vec()), mode, 1..=MOST_SAMPLES, axis_dims())
+    scatter_cases(vec![ScatterMode::Linear, ScatterMode::Circular])
+}
+
+/// `TensorScatter` as `tensor_scatter_cases`, never wrapping: the updates a
+/// cache kept between runs takes in place.
+pub fn linear_scatter_cases() -> impl Strategy<Value = (Op, Vec<HostTensor>)> {
+    scatter_cases(vec![ScatterMode::Linear])
+}
+
+fn scatter_cases(modes: Vec<ScatterMode>) -> impl Strategy<Value = (Op, Vec<HostTensor>)> {
+    (select(DType::ALL.to_vec()), select(modes), 1..=MOST_SAMPLES, axis_dims())
         .prop_flat_map(|(dtype, mode, batch, rest)| {
             let axes = 1..=rest.len();
             let dims = [vec![batch], rest].concat();

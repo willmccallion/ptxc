@@ -36,6 +36,8 @@ struct Groups<'g> {
     order: Vec<NodeId>,
     group_of: HashMap<NodeId, usize>,
     members: Vec<Vec<NodeId>>,
+    /// The nodes updating the graph's states in place.
+    updates: HashSet<NodeId>,
 }
 
 impl<'g> Groups<'g> {
@@ -44,7 +46,9 @@ impl<'g> Groups<'g> {
         let order = graph.topological_order()?;
         let group_of = order.iter().enumerate().map(|(group, &node)| (node, group)).collect();
         let members = order.iter().map(|&node| vec![node]).collect();
-        Ok(Self { graph, order, group_of, members })
+        let updates =
+            graph.states().iter().filter_map(|&state| graph.update_of(state).ok()).collect();
+        Ok(Self { graph, order, group_of, members, updates })
     }
 
     /// The groups after each, from the last, has absorbed every producer
@@ -82,15 +86,14 @@ impl<'g> Groups<'g> {
     /// and the products reading through them, take it.
     fn absorbs(&self, group: usize, producer: usize) -> bool {
         let roles: Vec<Role> = self.roles(producer).collect();
-        if roles.contains(&Role::Apart) {
+        if roles.iter().any(|role| matches!(role, Role::Apart | Role::Update)) {
             return false;
         }
         let Some(readers) = self.readers(producer, group) else { return false };
         let reduces = roles.iter().any(|role| matches!(role, Role::Anchor(_)));
         if !reduces {
             let host = self.host(group);
-            let taken =
-                readers.iter().all(|&(reader, _)| self.takes_into_reads(reader, host, &roles));
+            let taken = readers.iter().all(|&read| self.takes_into_reads(read, host, &roles));
             return taken && self.products_read_through(group, producer);
         }
         self.host(group) == Host::Loop { picks: 0 }
@@ -122,10 +125,24 @@ impl<'g> Groups<'g> {
         Some(readers)
     }
 
-    /// Whether `reader` may have a group of ops of `roles` inlined into its
-    /// loads.
-    fn takes_into_reads(&self, reader: NodeId, host: Host, roles: &[Role]) -> bool {
-        self.graph.node(reader).is_some_and(|node| takes_into_reads(node, host, roles))
+    /// Whether `reader` may have a group of ops of `roles`, computing
+    /// `value`, inlined into its loads of it. An update loads its starts to
+    /// place what it stores, which must stay a plain read.
+    fn takes_into_reads(
+        &self,
+        (reader, value): (NodeId, ValueId),
+        host: Host,
+        roles: &[Role],
+    ) -> bool {
+        let Some(node) = self.graph.node(reader) else { return false };
+        let role = self.role(reader, node);
+        let places = role == Role::Update && node.operands().iter().nth(1) != Some(&value);
+        !places && takes_into_reads((node, role), host, roles)
+    }
+
+    /// The role of `node`, node `id`.
+    fn role(&self, id: NodeId, node: &Node) -> Role {
+        if self.updates.contains(&id) { Role::Update } else { role(node) }
     }
 
     /// Whether every product of `group` reading an operand through a
@@ -209,7 +226,7 @@ impl<'g> Groups<'g> {
 
     /// The roles of `group`'s ops.
     fn roles(&self, group: usize) -> impl Iterator<Item = Role> + '_ {
-        self.members[group].iter().filter_map(|&node| Some(role(self.graph.node(node)?)))
+        self.members[group].iter().filter_map(|&id| Some(self.role(id, self.graph.node(id)?)))
     }
 
     /// Moves `producer`'s nodes into `group`.

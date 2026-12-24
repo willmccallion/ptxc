@@ -1,7 +1,7 @@
 //! `LowerError`: a group that cannot be lowered.
 
 use ptxc_core::DType;
-use ptxc_graph::{GroupId, NodeId, ValueId};
+use ptxc_graph::{GroupId, NodeId, StateError, ValueId};
 use ptxc_loop::{ComputeError, InlineError};
 use thiserror::Error;
 
@@ -27,6 +27,9 @@ pub enum LowerError {
         /// The element type.
         dtype: DType,
     },
+    /// A tensor kept between runs that cannot be updated in place.
+    #[error(transparent)]
+    State(#[from] StateError),
     /// A node whose operands its op's type rule would have rejected.
     #[error("{0:?} has operands its op does not take")]
     Operands(NodeId),
