@@ -75,3 +75,12 @@ fn a_copy_between_different_sizes_is_rejected() {
         ProgramError::CopySize { from: BufferId::new_index(2), to: BufferId::new_index(3) }
     );
 }
+
+#[test]
+fn a_launch_must_give_each_of_its_kernel_s_parameters_an_argument() {
+    let kernel = KernelId::new_index(0);
+    let error =
+        rejection(|p| p.steps[0] = Step::Launch { kernel, args: vec![BufferId::new_index(0)] });
+
+    assert_eq!(error, ProgramError::Arity { kernel, taken: 3, given: 1 });
+}

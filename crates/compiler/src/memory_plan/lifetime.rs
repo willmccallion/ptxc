@@ -4,8 +4,10 @@ use ptxc_core::{ByteSize, Idx, IndexVec, define_index};
 use ptxc_program::{BufferId, Step};
 
 define_index!(
-    /// A step's position in a program's order.
-    pub(crate) StepIndex
+    /// When a step runs: the steps of a level may run at once, and each
+    /// level runs after the one before. A program run one step at a time
+    /// has a level for each.
+    pub(crate) Level
 );
 
 /// The steps a buffer is live over, from the first that touches it to the
@@ -16,8 +18,8 @@ define_index!(
 // tiled or fused kernel's threads read elements other threads write.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) struct Lifetime {
-    first: StepIndex,
-    last: StepIndex,
+    first: Level,
+    last: Level,
 }
 
 impl Lifetime {
@@ -27,12 +29,12 @@ impl Lifetime {
     }
 
     /// The first step touching the buffer.
-    pub(crate) const fn first(self) -> StepIndex {
+    pub(crate) const fn first(self) -> Level {
         self.first
     }
 
     /// The last step touching the buffer.
-    pub(crate) const fn last(self) -> StepIndex {
+    pub(crate) const fn last(self) -> Level {
         self.last
     }
 
@@ -43,14 +45,14 @@ impl Lifetime {
     }
 
     /// `self` stretched to include `step`, a step after its first.
-    const fn through(self, step: StepIndex) -> Self {
+    const fn through(self, step: Level) -> Self {
         Self { first: self.first, last: step }
     }
 
     /// The steps from `first` to `last`, by position.
     #[cfg(test)]
     pub(crate) fn between(first: usize, last: usize) -> Self {
-        Self { first: StepIndex::new(first), last: StepIndex::new(last) }
+        Self { first: Level::new(first), last: Level::new(last) }
     }
 }
 
@@ -63,22 +65,27 @@ pub(crate) fn live_together(first: Option<Lifetime>, second: Option<Lifetime>) -
     }
 }
 
-/// The lifetime of each of `buffers`, `None` for one `steps` never touch.
-pub(crate) fn lifetimes<T>(
-    steps: &[Step],
+/// The lifetime of each of `buffers`, `None` for one `steps`, in the order
+/// of their levels, never touch.
+pub(crate) fn lifetimes<'s, T>(
+    steps: impl IntoIterator<Item = (Level, &'s Step)>,
     buffers: &IndexVec<BufferId, T>,
 ) -> IndexVec<BufferId, Option<Lifetime>> {
     let mut found: IndexVec<BufferId, Option<Lifetime>> = buffers.iter().map(|_| None).collect();
-    for (position, step) in steps.iter().enumerate() {
-        let step_index = StepIndex::new(position);
+    for (level, step) in steps {
         for buffer in touched(step) {
             if let Some(lifetime) = found.get_mut(buffer) {
-                let fresh = Lifetime { first: step_index, last: step_index };
-                *lifetime = Some(lifetime.map_or(fresh, |earlier| earlier.through(step_index)));
+                let fresh = Lifetime { first: level, last: level };
+                *lifetime = Some(lifetime.map_or(fresh, |earlier| earlier.through(level)));
             }
         }
     }
     found
+}
+
+/// `steps`, run one at a time.
+pub(crate) fn in_turn(steps: &[Step]) -> impl Iterator<Item = (Level, &Step)> {
+    steps.iter().enumerate().map(|(position, step)| (Level::new(position), step))
 }
 
 /// The buffers `step` reads or writes.
@@ -94,10 +101,10 @@ fn touched(step: &Step) -> Vec<BufferId> {
 pub(crate) fn peak_live_bytes(
     buffers: impl IntoIterator<Item = (ByteSize, Lifetime)>,
 ) -> Option<ByteSize> {
-    let mut changes: Vec<(StepIndex, Change)> = Vec::new();
+    let mut changes: Vec<(Level, Change)> = Vec::new();
     for (size, lifetime) in buffers {
         changes.push((lifetime.first, Change::Live(size)));
-        changes.push((StepIndex::new(lifetime.last.index() + 1), Change::Dead(size)));
+        changes.push((Level::new(lifetime.last.index() + 1), Change::Dead(size)));
     }
     // Bytes freed at a step are counted before bytes taken at it.
     changes.sort_unstable_by_key(|&(step, change)| (step, matches!(change, Change::Live(_))));
@@ -121,7 +128,7 @@ enum Change {
 
 #[cfg(test)]
 mod tests {
-    use super::{Lifetime, lifetimes, peak_live_bytes};
+    use super::{Lifetime, in_turn, lifetimes, peak_live_bytes};
     use ptxc_core::{ByteSize, Idx, IndexVec};
     use ptxc_program::{BufferId, KernelId, Step};
 
@@ -141,7 +148,7 @@ mod tests {
         ];
         let buffers: IndexVec<BufferId, ()> = (0..4).map(|_| ()).collect();
 
-        let found = lifetimes(&steps, &buffers);
+        let found = lifetimes(in_turn(&steps), &buffers);
 
         let expected = [
             Some(Lifetime::between(0, 1)),

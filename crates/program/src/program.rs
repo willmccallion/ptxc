@@ -74,6 +74,16 @@ pub enum ProgramError {
     /// buffer.
     #[error("{0:?}'s binding has a different element count")]
     Shape(BufferId),
+    /// A launch with another number of arguments than its kernel takes.
+    #[error("a step launches {kernel:?} with {given} arguments, but it takes {taken}")]
+    Arity {
+        /// The kernel.
+        kernel: KernelId,
+        /// The parameters it takes.
+        taken: usize,
+        /// The arguments the step gives.
+        given: usize,
+    },
     /// A copy between buffers of different sizes.
     #[error("a copy from {from:?} to {to:?} changes size")]
     CopySize {
@@ -204,8 +214,10 @@ fn check_binding(
 fn check_step(parts: &ProgramParts, step: &Step) -> Result<(), ProgramError> {
     match step {
         Step::Launch { kernel, args } => {
-            if parts.kernels.get(*kernel).is_none() {
-                return Err(ProgramError::Kernel(*kernel));
+            let spec = parts.kernels.get(*kernel).ok_or(ProgramError::Kernel(*kernel))?;
+            let (taken, given) = (spec.params.len(), args.len());
+            if taken != given {
+                return Err(ProgramError::Arity { kernel: *kernel, taken, given });
             }
             args.iter().try_for_each(|&arg| buffer(parts, arg).map(|_| ()))
         }

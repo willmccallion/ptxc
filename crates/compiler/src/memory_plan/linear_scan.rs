@@ -1,6 +1,6 @@
 //! Linear-scan offset assignment.
 
-use super::lifetime::{Lifetime, StepIndex};
+use super::lifetime::{Level, Lifetime};
 use super::planner::{ArenaPlan, MemoryPlanner, Request};
 use ptxc_core::{ByteOffset, ByteSize};
 use ptxc_program::BUFFER_ALIGNMENT;
@@ -41,14 +41,14 @@ struct Arena {
     /// Its end.
     end: u64,
     /// The bytes of each live buffer, with its last step.
-    active: Vec<(StepIndex, Range<u64>)>,
+    active: Vec<(Level, Range<u64>)>,
     /// The ranges below the end no live buffer holds, sorted, none touching.
     free: Vec<Range<u64>>,
 }
 
 impl Arena {
     /// Frees the bytes of the live buffers whose last step is before `step`.
-    fn free_dead_before(&mut self, step: StepIndex) {
+    fn free_dead_before(&mut self, step: Level) {
         let (dead, live): (Vec<_>, Vec<_>) =
             self.active.drain(..).partition(|&(last, _)| last < step);
         self.active = live;

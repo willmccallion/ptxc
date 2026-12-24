@@ -17,6 +17,15 @@ pub struct LaunchConfig {
     pub block: [ThreadsPerBlock; 3],
 }
 
+/// How a kernel uses the buffer a parameter points to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ParamAccess {
+    /// It only loads from it.
+    Read,
+    /// It only stores to it.
+    Write,
+}
+
 /// A kernel: the PTX module defining it, its entry point, and how it
 /// launches.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -25,6 +34,8 @@ pub struct KernelSpec {
     pub name: KernelName,
     /// The PTX module's text.
     pub ptx: String,
+    /// How it uses each of its parameters, in order.
+    pub params: Vec<ParamAccess>,
     /// The launch shape.
     pub launch: LaunchConfig,
 }
