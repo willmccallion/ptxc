@@ -285,6 +285,14 @@ uv run --project baselines ptxc-baselines quantize --model bert-base --dtype int
 cargo test --release -p ptxc-cli --features gpu --test model -- --ignored quantize
 ```
 
+`ptxc quantize --weights-only int8` calibrates nothing: it stores the
+matrices `MatMul`s multiply and the embeddings in int8 and leaves the rest
+of the model as it was (D170). It needs no GPU:
+
+```
+cargo run --release -p ptxc-cli -- quantize data/models/qwen3-bf16/model.onnx --weights-only int8 -o data/models/qwen3-bf16-int8/model.onnx
+```
+
 `ptxc check-quantized resnet50|bert-sst2 --model A --reference B` runs
 two QDQ files of the same classifier, such as ptxc's and ONNX Runtime's
 calibrations, on its labelled set in f32 inputs, and passes if their

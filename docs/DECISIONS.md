@@ -4461,3 +4461,25 @@ the old one.
   none can keep them by accident.
 - **Cost:** which programs share tensors must be known when the first is
   loaded. Until then each compiled `Program` still holds its own copy.
+
+## D170. A weights-only model keeps its scales per output channel, in its own float type
+
+- **Context:** a language model writes a token by reading every weight once,
+  so its speed is set by its weights' bytes. Calibrated int8 (D153) also
+  quantizes what the model computes, which costs accuracy and needs
+  calibration data. M9 also wants models whose weights alone are quantized.
+- **Options, for the scales of int8 weights:**
+  - one for each block of 32, as llama.cpp's Q8_0 has, the most accurate,
+    whose products must dequantize inside their sums;
+  - one for each output channel, which a product can apply to its result.
+- **Choice:** per output channel. Int8 has levels to spare for a whole
+  channel, and a scale outside the sum leaves the product as it is.
+  - **What is quantized:** the matrices `MatMul`s multiply and embeddings, if
+    every reader wants scales along the same axis. An embedding that is also
+    the output layer does: a token's row is an output channel. Convolutions
+    and `Gemm`s stay in float.
+  - **Scales are of the weights' type,** since ONNX gives the values
+    `DequantizeLinear` reads back its scale's type, so a bf16 model stays in
+    bf16. Each is rounded up, so no weight is clipped.
+- **Cost:** f16 and bf16 models need opset 19, the first whose
+  `DequantizeLinear` takes their scales.

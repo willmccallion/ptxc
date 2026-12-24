@@ -7,3 +7,4 @@ mod models;
 mod qdq;
 mod sites;
 mod weights;
+mod weights_only;

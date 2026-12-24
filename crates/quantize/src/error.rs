@@ -29,9 +29,27 @@ pub enum QuantizeError {
     /// A name the quantized model would add that the model already uses.
     #[error("the model already has a tensor named {0}")]
     NameTaken(String),
-    /// Weights of a type other than f32.
+    /// A model without a matrix that a weights-only model would quantize.
+    #[error("the model has no weight matrix to quantize")]
+    NoMatrices,
+    /// A node with graphs of its own, such as an `If`, whose readings of the
+    /// weights are not rewired.
+    #[error("the weights of a model with a {0} node cannot be quantized")]
+    NestedGraph(String),
+    /// A model of an opset whose `DequantizeLinear` cannot give its weights'
+    /// type.
+    #[error("weights of {dtype:?} quantize from opset {needed}, but the model is of opset {opset}")]
+    Opset {
+        /// The model's opset.
+        opset: i64,
+        /// The first opset that can.
+        needed: i64,
+        /// The weights' type.
+        dtype: DType,
+    },
+    /// Weights that are not floats, or a bias that is not f32.
     #[error("weights of {0:?} cannot be quantized")]
-    NotF32(DType),
+    NotFloat(DType),
     /// Weights holding an infinity or NaN.
     #[error("weights holding non-finite values cannot be quantized")]
     NonFiniteWeights,

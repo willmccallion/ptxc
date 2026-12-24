@@ -4,14 +4,14 @@ use ptxc_core::{HostTensor, TensorData};
 use ptxc_onnx_proto::ModelProto;
 use ptxc_quantize::{QuantizeError, Sites, quantized_model};
 
-fn f32s(tensor: HostTensor) -> Vec<f32> {
+pub(crate) fn f32s(tensor: HostTensor) -> Vec<f32> {
     match tensor.into_parts().1 {
         TensorData::F32(values) => values,
         other => panic!("not f32: {other:?}"),
     }
 }
 
-fn int8s(tensor: HostTensor) -> Vec<i8> {
+pub(crate) fn int8s(tensor: HostTensor) -> Vec<i8> {
     match tensor.into_parts().1 {
         TensorData::I8(values) => values,
         other => panic!("not int8: {other:?}"),

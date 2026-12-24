@@ -4,15 +4,16 @@
 
 use crate::error::QuantizeError;
 use crate::threshold::Threshold;
-use ptxc_core::float::Overflow;
+use ptxc_core::float::{Bf16, F16, Overflow};
 use ptxc_core::{
-    Affine, Axis, Granularity, HostTensor, QuantDType, QuantParams, Scale, TensorData, ZeroPoint,
+    Affine, Axis, DType, Granularity, HostTensor, QuantDType, QuantParams, Scale, TensorData,
+    ZeroPoint,
 };
 use ptxc_graph::{Layout, Op, QuantizeAttrs, TensorType, TypeRule};
 use ptxc_interp::evaluate_op;
 
-/// The scale of each channel along `axis` of `weights`, f32: its largest
-/// magnitude over 127.
+/// The scale of each channel along `axis` of `weights`: its largest
+/// magnitude over 127, which the weights' type holds exactly.
 pub(crate) fn channel_scales(
     weights: &HostTensor,
     axis: Axis,
@@ -21,9 +22,28 @@ pub(crate) fn channel_scales(
         .into_iter()
         .map(|magnitude| {
             let threshold = Threshold::new(magnitude).ok_or(QuantizeError::NonFiniteWeights)?;
-            Ok(threshold.int8_scale())
+            Ok(representable(threshold.int8_scale(), weights.dtype()))
         })
         .collect()
+}
+
+/// The least scale from `scale` up that `dtype` holds, so that no weight is
+/// clipped and dequantizing in `dtype` rounds no scale.
+fn representable(scale: Scale, dtype: DType) -> Scale {
+    let wanted = scale.get();
+    let nearest_or_next = |nearest: u16, widen: fn(u16) -> f32| {
+        let rounded_down = widen(nearest) < wanted;
+        widen(nearest + u16::from(rounded_down))
+    };
+    Scale::new(match dtype {
+        DType::F16 => {
+            nearest_or_next(F16::from_f32(wanted).to_bits(), |bits| F16::from_bits(bits).to_f32())
+        }
+        DType::Bf16 => {
+            nearest_or_next(Bf16::from_f32(wanted).to_bits(), |bits| Bf16::from_bits(bits).to_f32())
+        }
+        _ => wanted,
+    })
 }
 
 /// The int8 grids of `scales`, one per channel along `axis`.
@@ -46,14 +66,22 @@ pub(crate) fn quantize_on(
     quantized.pop().ok_or(QuantizeError::NoOutput)
 }
 
-/// The largest magnitude in each channel along `axis` of `weights`, f32.
-fn channel_magnitudes(weights: &HostTensor, axis: Axis) -> Result<Vec<f32>, QuantizeError> {
-    let TensorData::F32(values) = weights.data() else {
-        return Err(QuantizeError::NotF32(weights.dtype()));
+/// Each element's magnitude, if all are finite.
+fn magnitudes(weights: &HostTensor) -> Result<Vec<f32>, QuantizeError> {
+    let magnitudes: Vec<f32> = match weights.data() {
+        TensorData::F32(values) => values.iter().map(|value| value.abs()).collect(),
+        TensorData::F16(values) => values.iter().map(|value| value.to_f32().abs()).collect(),
+        TensorData::Bf16(values) => values.iter().map(|value| value.to_f32().abs()).collect(),
+        _ => return Err(QuantizeError::NotFloat(weights.dtype())),
     };
-    if !values.iter().all(|value| value.is_finite()) {
+    if !magnitudes.iter().all(|magnitude| magnitude.is_finite()) {
         return Err(QuantizeError::NonFiniteWeights);
     }
+    Ok(magnitudes)
+}
+
+/// The largest magnitude in each channel along `axis` of `weights`.
+fn channel_magnitudes(weights: &HostTensor, axis: Axis) -> Result<Vec<f32>, QuantizeError> {
     let extents = weights
         .shape()
         .dims()
@@ -63,11 +91,11 @@ fn channel_magnitudes(weights: &HostTensor, axis: Axis) -> Result<Vec<f32>, Quan
         .map_err(|_| QuantizeError::TooLarge)?;
     let channels = *extents.get(axis.index()).ok_or(QuantizeError::Axis(axis))?;
     let inner: usize = extents[axis.index() + 1..].iter().product();
-    let mut magnitudes = vec![0.0_f32; channels];
+    let mut largest_of = vec![0.0_f32; channels];
     // Row-major elements come in runs of `inner`, cycling through the channels.
-    for (run, elements) in values.chunks(inner.max(1)).enumerate() {
-        let largest = &mut magnitudes[run % channels];
-        *largest = elements.iter().fold(*largest, |largest, value| largest.max(value.abs()));
+    for (run, elements) in magnitudes(weights)?.chunks(inner.max(1)).enumerate() {
+        let largest = &mut largest_of[run % channels];
+        *largest = elements.iter().copied().fold(*largest, f32::max);
     }
-    Ok(magnitudes)
+    Ok(largest_of)
 }
