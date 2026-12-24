@@ -33,7 +33,7 @@ impl Selector<'_> {
         let _row = self.vars.insert(row, at_row);
         let _column = self.vars.insert(column, at_column);
         let slot = self.slot(fragment, element)?;
-        let dtype = self.kernel.buffers()[fragment.buffer].dtype;
+        let dtype = self.kernel.buffers()[fragment.buffer].dtype.get();
         let value = self.load_at(dtype, &slot)?;
         let _previous = self.elements.insert(fragment.buffer, value);
         self.places.push(ElementPlace { layout, element });
@@ -66,7 +66,7 @@ impl Selector<'_> {
         value: &ValueExpr,
     ) -> Result<(), CodegenError> {
         let layout = self.fragment(fragment.buffer)?.layout();
-        let dtype = self.kernel.buffers()[fragment.buffer].dtype;
+        let dtype = self.kernel.buffers()[fragment.buffer].dtype.get();
         self.bound_within(fragment, place);
         for element in 0..layout.elements() {
             let slot = self.enter_element(fragment, place, (layout, element))?;
@@ -90,7 +90,7 @@ impl Selector<'_> {
         let found = &self.kernel.buffers()[tile.buffer];
         let one_column =
             matches!(found.scope, MemScope::Fragment(shape) if shape.columns.get() == 1);
-        let dtype = found.dtype;
+        let dtype = found.dtype.get();
         let beside = (0..layout.elements()).find(|&element| {
             let [other_row, other_column] = layout.place(element);
             other_row == row && (one_column || other_column == column)
@@ -111,7 +111,8 @@ impl Selector<'_> {
         let (from, to) =
             (self.fragment(source.buffer)?.layout(), self.fragment(target.buffer)?.layout());
         let buffers = self.kernel.buffers();
-        let (from_dtype, to_dtype) = (buffers[source.buffer].dtype, buffers[target.buffer].dtype);
+        let (from_dtype, to_dtype) =
+            (buffers[source.buffer].dtype.get(), buffers[target.buffer].dtype.get());
         let MemScope::Fragment(shape) = buffers[source.buffer].scope else {
             return Err(CodegenError::Unsupported { op: "a pack of no fragment" });
         };

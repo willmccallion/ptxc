@@ -57,7 +57,7 @@ impl Selector<'_> {
 
     fn cast_float(&mut self, x: Reg<F32>, to: DType, overflow: Overflow) -> Held {
         match to {
-            DType::I8 => Held::Int32(self.truncated(x, PtxType::S8)),
+            DType::I4 | DType::I8 => Held::Int32(self.truncated(x, PtxType::S8)),
             DType::U8 => Held::Int32(self.truncated(x, PtxType::U8)),
             DType::I32 => Held::Int32(self.truncated(x, PtxType::S32)),
             DType::I64 => Held::Int64(self.truncated_to_i64(x)),

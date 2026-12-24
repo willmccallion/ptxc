@@ -1,6 +1,7 @@
 //! Each element type's text form and the bytes its content hash reads.
 
 use super::attr::{format_f32, parse_f32, push_formatted};
+use ptxc_core::I4;
 use ptxc_core::float::{Bf16, F8E4M3Fn, F8E5M2, F16, Overflow};
 
 /// The 64-bit FNV-1a hash.
@@ -104,6 +105,20 @@ macro_rules! integer_text {
 }
 
 integer_text!(i8, u8, i32, i64);
+
+impl ElementText for I4 {
+    fn write(self, out: &mut String) {
+        self.get().write(out);
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        i8::parse(text).and_then(Self::new)
+    }
+
+    fn hash(self, hash: &mut Fnv64) {
+        self.get().hash(hash);
+    }
+}
 
 impl ElementText for bool {
     fn write(self, out: &mut String) {

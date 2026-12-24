@@ -2,7 +2,7 @@
 
 use super::swizzle::Swizzle;
 use crate::compute::TensorName;
-use ptxc_core::{DType, Dim, ElementCount};
+use ptxc_core::{ByteDType, Dim, ElementCount};
 
 ptxc_core::define_index!(
     /// A buffer of a lowered kernel.
@@ -52,7 +52,7 @@ pub struct Buffer {
     /// The name it prints with.
     pub name: TensorName,
     /// The element type.
-    pub dtype: DType,
+    pub dtype: ByteDType,
     /// Where it lives.
     pub scope: MemScope,
     /// Its elements.

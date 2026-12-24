@@ -61,7 +61,7 @@ fn attention_is_one_definition_of_an_f32_output() {
     let compute = attention();
 
     assert_eq!(compute.output_shape(), &shape(&[3, 5]));
-    assert_eq!(compute.outputs()[0].dtype, DType::F32);
+    assert_eq!(compute.outputs()[0].dtype.get(), DType::F32);
     golden::check("compute/attention.txt", &print_compute(&compute)).unwrap();
 }
 

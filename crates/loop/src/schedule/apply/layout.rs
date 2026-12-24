@@ -6,6 +6,7 @@ use crate::schedule::error::ScheduleError;
 use crate::schedule::loop_tree::{CacheRead, LoopTree};
 use crate::schedule::primitive::RowPadding;
 use crate::stmt::Swizzle;
+use ptxc_core::ByteDType;
 
 impl LoopTree {
     /// Places the bytes of `tensor`'s staged tile by `swizzle`.
@@ -54,6 +55,7 @@ impl LoopTree {
         let input = compute.inputs().get(tensor).ok_or(ScheduleError::UnknownTensor(tensor))?;
         let widened = compute
             .widened_dtype(tensor)
+            .map(ByteDType::holding)
             .ok_or_else(|| ScheduleError::WidenRead(input.name.clone()))?;
         let cache = self
             .staged_mut(tensor)

@@ -2,20 +2,34 @@ use crate::{add_one, stages, tensor_type};
 use ptxc_core::DType;
 use ptxc_core::float::Overflow;
 use ptxc_graph::{
-    BinaryOp, CastAttrs, GraphBuilder, InfDetection, ModKind, Op, UnaryOp, VariadicOp,
+    BinaryOp, CastAttrs, Graph, GraphBuilder, InfDetection, ModKind, Op, UnaryOp, VariadicOp,
 };
 use ptxc_loop::print_compute;
+use ptxc_lower::LowerError;
 use ptxc_testkit::golden;
 
 /// The printed definitions of a graph whose one node is `op` on inputs of
 /// `operands`' types.
 pub(crate) fn lowered(op: Op, operands: &[(DType, &[u64])]) -> String {
+    let stages = stages(one_node(op, operands)).unwrap();
+    stages.iter().map(|stage| print_compute(stage.compute())).collect()
+}
+
+fn one_node(op: Op, operands: &[(DType, &[u64])]) -> Graph {
     let mut builder = GraphBuilder::new();
     let inputs: Vec<_> =
         operands.iter().map(|&(dtype, dims)| builder.add_input(tensor_type(dtype, dims))).collect();
     let out = add_one(&mut builder, op, &inputs);
-    let graph = builder.finish(vec![out]).unwrap();
-    stages(graph).unwrap().iter().map(|stage| print_compute(stage.compute())).collect()
+    builder.finish(vec![out]).unwrap()
+}
+
+#[test]
+fn an_op_computing_4_bit_integers_is_unsupported() {
+    let to_i4 = Op::Cast(CastAttrs::new(DType::I4, Overflow::Saturate));
+
+    let error = stages(one_node(to_i4, &[(DType::F32, &[2])])).unwrap_err();
+
+    assert_eq!(error, LowerError::UnsupportedDType { op: "cast", dtype: DType::I4 });
 }
 
 #[test]

@@ -6,7 +6,7 @@ use super::*;
 use crate::compute::TensorName;
 use crate::stmt::{Buffer, Condition, LoweredKernel};
 use crate::test_kernels::kernel;
-use ptxc_core::{Dim, ElementCount, Idx};
+use ptxc_core::{ByteDType, Dim, ElementCount, Idx};
 
 const X: usize = 0;
 const Y: usize = 1;
@@ -14,7 +14,7 @@ const Y: usize = 1;
 /// A buffer of `size` elements of `dtype` in `scope`, named `tile`.
 fn buffer(kernel: &mut LoweredKernel, scope: MemScope, dtype: DType, size: u64) -> BufferId {
     let (name, size) = (TensorName::new("tile"), ElementCount::new(size));
-    kernel.buffers.push(Buffer { name, dtype, scope, size })
+    kernel.buffers.push(Buffer { name, dtype: ByteDType::holding(dtype), scope, size })
 }
 
 /// `threadIdx.x` times `factor`, plus `offset`.

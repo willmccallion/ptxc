@@ -2,7 +2,7 @@
 //! rule admits, with broadcasting.
 
 use super::cases::{Case, OperandSpec, admitted};
-use super::values::Domain;
+use super::values::{Domain, written_types};
 use ptxc_core::DType;
 use ptxc_core::float::Overflow;
 use ptxc_graph::{BinaryOp, CastAttrs, InfDetection, ModKind, Op, UnaryOp, VariadicOp};
@@ -92,13 +92,13 @@ pub fn variadic_cases() -> Vec<Case> {
 
 /// `Where` choosing between two operands of each type.
 pub fn where_cases() -> Vec<Case> {
-    admitted(DType::ALL.into_iter().map(|dtype| Case::new(Op::Where, &[DType::Bool, dtype, dtype])))
+    admitted(written_types().map(|dtype| Case::new(Op::Where, &[DType::Bool, dtype, dtype])))
 }
 
 /// `Cast` between every pair of types, saturating and not.
 pub fn cast_cases() -> Vec<Case> {
-    admitted(DType::ALL.into_iter().flat_map(|from| {
-        DType::ALL.into_iter().flat_map(move |to| {
+    admitted(written_types().flat_map(|from| {
+        written_types().flat_map(move |to| {
             [Overflow::Saturate, Overflow::NonFinite]
                 .map(|overflow| Case::new(Op::Cast(CastAttrs::new(to, overflow)), &[from]))
         })

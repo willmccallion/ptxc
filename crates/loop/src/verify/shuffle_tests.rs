@@ -7,7 +7,7 @@ use crate::compute::VarName;
 use crate::expr::{ExprArena, ExprId};
 use crate::stmt::{Condition, KernelVar, LoweredKernel, Stmt};
 use crate::test_kernels::shuffle_kernel;
-use ptxc_core::{DType, Idx};
+use ptxc_core::{ByteDType, DType, Idx};
 use ptxc_target::ThreadsPerBlock;
 
 #[test]
@@ -42,7 +42,7 @@ fn every_lane_of_a_warp_reaches_a_shuffle() {
 fn shuffle_under_a_loaded_count(at: impl Fn(&mut ExprArena, ExprId) -> ExprId) -> LoweredKernel {
     let mut warp = shuffle_kernel();
     let shuffle = warp.shuffle(warp.mine, 4);
-    warp.kernel.buffers[warp.input].dtype = DType::I64;
+    warp.kernel.buffers[warp.input].dtype = ByteDType::holding(DType::I64);
     let lane = warp.kernel.exprs.var(crate::expr::VarId::new(0));
     let index = at(&mut warp.kernel.exprs, lane);
     let var = warp.kernel.vars.push(KernelVar::Loaded(VarName::new("count")));
@@ -69,7 +69,7 @@ fn a_shuffle_moves_only_between_locals_of_one_type() {
     let mut global = shuffle_kernel();
     let from_global = global.shuffle(global.input, 4);
     let mut mixed = shuffle_kernel();
-    mixed.kernel.buffers[mixed.mine].dtype = DType::I32;
+    mixed.kernel.buffers[mixed.mine].dtype = ByteDType::holding(DType::I32);
     let from_ints = mixed.shuffle(mixed.mine, 4);
 
     let name = global.kernel.buffers()[global.input].name.clone();

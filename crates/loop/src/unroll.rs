@@ -244,14 +244,14 @@ mod tests {
         TileOrder,
     };
     use crate::test_kernels::warp_kernel;
-    use ptxc_core::{DType, Dim, ElementCount, Idx};
+    use ptxc_core::{ByteDType, DType, Dim, ElementCount, Idx};
 
     #[test]
     fn an_unrolled_loop_puts_each_copy_of_a_tile_load_at_its_own_origin_and_tile() {
         let mut kernel = warp_kernel();
         let mut buffer = |name: &str, scope| {
             let (name, size) = (TensorName::new(name), ElementCount::new(512));
-            kernel.buffers.push(Buffer { name, dtype: DType::F16, scope, size })
+            kernel.buffers.push(Buffer { name, dtype: ByteDType::holding(DType::F16), scope, size })
         };
         let tile = buffer("tile", MemScope::Shared { swizzle: None });
         let shape = FragmentShape { rows: Dim::new(16), columns: Dim::new(16) };

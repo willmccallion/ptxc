@@ -5,7 +5,7 @@
 
 use super::WEIGHTS_OPERAND;
 use crate::pass::{Pass, PassError, PassReport};
-use ptxc_core::{Axis, ByteSize, Idx};
+use ptxc_core::{Axis, DType, Idx};
 use ptxc_graph::{
     Graph, Layout, Node, NodeId, Op, OperandIndex, RewriteError, TransposeAttrs, Use, ValueDef,
     ValueId,
@@ -59,7 +59,7 @@ fn depth_strided_weights(graph: &Graph, node: NodeId) -> Option<ValueId> {
     let ty = value.ty();
     let stored = matches!(value.def(), ValueDef::Constant(_)) && ty.layout() == Layout::RowMajor;
     let matrix = ty.shape().rank().get() >= 2;
-    let only_weights = are_only_weights(graph, weights, ty.dtype().element_size());
+    let only_weights = are_only_weights(graph, weights, ty.dtype());
     (stored && matrix && only_weights).then_some(weights)
 }
 
@@ -69,9 +69,9 @@ fn cast_from(graph: &Graph, value: ValueId) -> Option<ValueId> {
     matches!(node.op(), Op::Cast(_)).then(|| node.operands().iter().next().copied())?
 }
 
-/// Whether `value`, of `element` bytes each, is read only as the weights of
+/// Whether `value`, of type `element`, is read only as the weights of
 /// products that gain from them, directly or through casts.
-fn are_only_weights(graph: &Graph, value: ValueId, element: ByteSize) -> bool {
+fn are_only_weights(graph: &Graph, value: ValueId, element: DType) -> bool {
     graph.uses(value).iter().all(|usage| match *usage {
         Use::Operand { node, index } => match graph.node(node).map(|node| (node.op(), node)) {
             Some((Op::Cast(_), cast)) => {
@@ -83,12 +83,14 @@ fn are_only_weights(graph: &Graph, value: ValueId, element: ByteSize) -> bool {
     })
 }
 
-/// Whether `node` is a product whose weights, of `element` bytes each, load
+/// Whether `node` is a product whose weights, of type `element`, load
 /// faster stored depth-innermost.
-fn gains(graph: &Graph, node: NodeId, element: ByteSize) -> bool {
+fn gains(graph: &Graph, node: NodeId, element: DType) -> bool {
     let is_decoder = !graph.states().is_empty();
     match graph.node(node).map(Node::op) {
-        Some(Op::QMatMul(_) | Op::MatMulInteger(_)) => is_decoder || element == ByteSize::new(1),
+        Some(Op::QMatMul(_) | Op::MatMulInteger(_)) => {
+            is_decoder || element.bits() == DType::I8.bits()
+        }
         Some(Op::MatMul) => is_decoder,
         _ => false,
     }

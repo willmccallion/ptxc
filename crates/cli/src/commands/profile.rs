@@ -54,9 +54,10 @@ fn zeros(program: &Program) -> anyhow::Result<Vec<HostTensor>> {
         .iter()
         .map(|binding| {
             let dtype = program.buffers()[binding.buffer].dtype;
-            let size = binding.shape.element_count().in_bytes(dtype)?;
+            let count = binding.shape.element_count();
+            let size = count.in_bytes(dtype)?;
             let bytes = vec![0; usize::try_from(size.get())?];
-            let data = TensorData::from_le_bytes(dtype, &bytes)?;
+            let data = TensorData::from_le_bytes(dtype, count, &bytes)?;
             HostTensor::new(binding.shape.clone(), data)
                 .with_context(|| format!("zeros for the input {}", binding.name))
         })

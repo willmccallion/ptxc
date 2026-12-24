@@ -33,7 +33,7 @@ pub fn print_compute(def: &ComputeDef) -> String {
         printer.write_var(&mut out, var, definition);
     }
     for output in def.outputs() {
-        let ty = type_text(output.dtype.name(), def.stored_shape(output), output.layout);
+        let ty = type_text(output.dtype.get().name(), def.stored_shape(output), output.layout);
         let _infallible = write!(out, "  %{}", output.name);
         if let Some(destination) = &output.destination {
             printer.write_destination(&mut out, destination);

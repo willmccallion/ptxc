@@ -15,7 +15,7 @@ use crate::schedule::{LoopId, ROW_PADDING_WORDS, StagedTile, ThreadAxis};
 use crate::stmt::{
     BufferId, Condition, ForKind, FragmentTile, KernelVar, MemScope, Stmt, ValueExpr,
 };
-use ptxc_core::{DType, Dim, Idx};
+use ptxc_core::{ByteDType, Dim, Idx};
 use std::collections::HashMap;
 
 /// The bytes one vector load or store moves: `.v4.b32`.
@@ -105,7 +105,7 @@ impl Lowerer<'_, '_> {
             rows: staged.rows.clone(),
             columns: staged.columns.iter().rev().copied().collect(),
             run: staged.run.get(),
-            shared: self.scratch("staged", dtype, scope, size),
+            shared: self.scratch("staged", dtype.get(), scope, size),
             stride,
         }
     }
@@ -268,7 +268,8 @@ impl Lowerer<'_, '_> {
         place: &RunPlace,
     ) -> (Vec<Stmt>, Vec<BufferId>, ValueExpr) {
         let accumulator = self.kernel.buffers[drain.shared].dtype;
-        let accumulators = self.scratch("staged_acc", accumulator, MemScope::Local, drain.run);
+        let accumulators =
+            self.scratch("staged_acc", accumulator.get(), MemScope::Local, drain.run);
         let tile_start = self.staged_position(drain, place.row, place.first);
         let mut copies = vec![self.vector_copy(
             (accumulators, None),
@@ -281,7 +282,7 @@ impl Lowerer<'_, '_> {
         let mut locals = vec![accumulators];
         for (input, index) in self.contiguous_loads(&value, drain) {
             let dtype = self.kernel.buffers[input].dtype;
-            let local = self.scratch("staged_in", dtype, MemScope::Local, drain.run);
+            let local = self.scratch("staged_in", dtype.get(), MemScope::Local, drain.run);
             let at_origin = self.substituted_index(index, &place.origin);
             let start = self.added(at_origin, place.first);
             copies.push(self.vector_copy((local, None), (input, start), (drain.run, dtype)));
@@ -300,7 +301,7 @@ impl Lowerer<'_, '_> {
         value: &ValueExpr,
     ) -> (BufferId, Stmt) {
         let dtype = self.compute.outputs()[0].dtype;
-        let outputs = self.scratch("staged_out", dtype, MemScope::Local, drain.run);
+        let outputs = self.scratch("staged_out", dtype.get(), MemScope::Local, drain.run);
         let column = self.added(place.first, place.element_index);
         let element_columns = self.column_values(drain, column);
         let at_element = with_columns_at(&place.values, element_columns);
@@ -403,7 +404,7 @@ impl Lowerer<'_, '_> {
         &mut self,
         (target, target_start): (BufferId, Option<ExprId>),
         (source, source_start): (BufferId, ExprId),
-        (length, dtype): (u64, DType),
+        (length, dtype): (u64, ByteDType),
     ) -> Stmt {
         let element = dtype.element_size().get();
         let piece = (VECTOR_BYTES / element).clamp(1, length);

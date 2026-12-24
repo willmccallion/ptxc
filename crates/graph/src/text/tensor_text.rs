@@ -7,7 +7,7 @@ use super::error::{ParseError, ParseErrorKind};
 use super::lexer::Token;
 use crate::tensor_type::{Layout, TensorType};
 use ptxc_core::float::{Bf16, F8E4M3Fn, F8E5M2, F16};
-use ptxc_core::{DType, Dim, HostTensor, Shape, TensorData, with_tensor_data};
+use ptxc_core::{DType, Dim, HostTensor, I4, Shape, TensorData, with_tensor_data};
 
 /// Constants with at most this many elements print their values; larger
 /// ones print a content hash, so golden files stay readable.
@@ -17,7 +17,7 @@ const INLINE_LIMIT: usize = 16;
 /// text.
 impl TextWord for DType {
     const EXPECTED: &'static str =
-        "`f32` `f16` `bf16` `f8e4m3fn` `f8e5m2` `i8` `u8` `i32` `i64` `bool` ";
+        "`f32` `f16` `bf16` `f8e4m3fn` `f8e5m2` `i4` `i8` `u8` `i32` `i64` `bool` ";
 
     fn word(self) -> &'static str {
         self.name()
@@ -166,6 +166,7 @@ fn parse_elements(dtype: DType, texts: &[String]) -> Option<TensorData> {
         DType::Bf16 => each::<Bf16>(texts)?.into(),
         DType::F8E4M3Fn => each::<F8E4M3Fn>(texts)?.into(),
         DType::F8E5M2 => each::<F8E5M2>(texts)?.into(),
+        DType::I4 => each::<I4>(texts)?.into(),
         DType::I8 => each::<i8>(texts)?.into(),
         DType::U8 => each::<u8>(texts)?.into(),
         DType::I32 => each::<i32>(texts)?.into(),

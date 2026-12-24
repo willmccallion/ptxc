@@ -40,7 +40,7 @@ impl Block<'_, '_> {
         [source, target]: [FragmentTile; 2],
         active: &[usize],
     ) -> Result<(), RunError> {
-        let dtype = self.grid.kernel.buffers()[target.buffer].dtype;
+        let dtype = self.grid.kernel.buffers()[target.buffer].dtype.get();
         self.each_warp(active, |block, lead| {
             let (first, target) = (block.placed(source, lead)?, block.placed(target, lead)?);
             let width = first.shape.columns.get();

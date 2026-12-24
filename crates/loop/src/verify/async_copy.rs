@@ -35,7 +35,7 @@ impl Scope<'_> {
             return Err(VerifyError::AsyncUnaligned(written.name.clone()));
         }
         let place = format!("an asynchronous copy to {}", written.name);
-        same_type(&place, written.dtype, read.dtype)?;
+        same_type(&place, written.dtype.get(), read.dtype.get())?;
         self.load(source, source_index)?;
         self.access_run(target, target_index, run)
     }

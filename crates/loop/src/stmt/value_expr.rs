@@ -77,7 +77,7 @@ impl ValueExpr {
         match self {
             Self::Load { buffer, .. }
             | Self::Element(buffer)
-            | Self::Aligned(FragmentTile { buffer, .. }) => buffers[*buffer].dtype,
+            | Self::Aligned(FragmentTile { buffer, .. }) => buffers[*buffer].dtype.get(),
             Self::Const(scalar) => scalar.dtype(),
             Self::Index { dtype, .. } | Self::Cast { to: dtype, .. } => *dtype,
             Self::Unary(UnaryOp::Not | UnaryOp::IsNaN | UnaryOp::IsInf(_), _) => DType::Bool,

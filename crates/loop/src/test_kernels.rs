@@ -10,7 +10,7 @@ use crate::stmt::{
     KernelVar, LaneOffset, LanePartner, LaunchShape, LoweredKernel, MemScope, Stmt, TileAccess,
     TileOrder, ValueExpr,
 };
-use ptxc_core::{DType, Dim, ElementCount, Idx, IndexVec, KernelName, Shape};
+use ptxc_core::{ByteDType, DType, Dim, ElementCount, Idx, IndexVec, KernelName, Shape};
 use ptxc_target::{
     BlockCount, MmaInstruction, MmaShape, SmVersion, SmemBytes, ThreadsPerBlock, preset,
 };
@@ -100,7 +100,12 @@ pub(crate) fn mma_kernel_storing(
     let fragment = |rows, columns| MemScope::Fragment(FragmentShape { rows, columns });
     let mut buffer = |name: &str, dtype, scope, size: u64| {
         let name = TensorName::new(name);
-        kernel.buffers.push(Buffer { name, dtype, scope, size: ElementCount::new(size) })
+        kernel.buffers.push(Buffer {
+            name,
+            dtype: ByteDType::holding(dtype),
+            scope,
+            size: ElementCount::new(size),
+        })
     };
     let a = buffer("a", multiplicands, MemScope::Global, rows * depth);
     let b = buffer("b", multiplicands, MemScope::Global, depth * columns);
@@ -208,7 +213,7 @@ pub(crate) fn shuffle_kernel() -> ShuffleKernel {
     let mut kernel = warp_kernel();
     let mut buffer = |name: &str, scope, size| {
         let (name, size) = (TensorName::new(name), ElementCount::new(size));
-        kernel.buffers.push(Buffer { name, dtype: DType::F32, scope, size })
+        kernel.buffers.push(Buffer { name, dtype: ByteDType::holding(DType::F32), scope, size })
     };
     let input = buffer("input", MemScope::Global, 32);
     let output = buffer("output", MemScope::Global, 32);

@@ -21,7 +21,7 @@ mod window;
 use crate::builder::{GroupBuilder, Locals, Operand, StageBuilder};
 use crate::error::LowerError;
 use crate::stage::{Binding, LoweredGroup, Stage};
-use ptxc_core::{DType, Dim, Idx, IndexVec};
+use ptxc_core::{ByteDType, DType, Dim, Idx, IndexVec};
 use ptxc_graph::{Graph, Node, NodeId, Op, ValueId};
 use ptxc_loop::{ComputeError, ComputeName, TensorExpr};
 
@@ -33,8 +33,12 @@ pub(crate) struct NodeContext<'g> {
     needed: &'g [ValueId],
 }
 
-/// The stages computing `cx`'s needed outputs.
+/// The stages computing `cx`'s needed outputs, whose elements must fill whole
+/// bytes: kernels only read 4-bit ones (D174).
 pub(crate) fn lower_node(cx: &NodeContext<'_>) -> Result<LoweredGroup, LowerError> {
+    if let Some(packed) = cx.packed_output() {
+        return Err(cx.unsupported(packed));
+    }
     match cx.node.op() {
         Op::Unary(op) => elementwise::unary(cx, *op),
         Op::Binary(op) => elementwise::binary(cx, *op),
@@ -102,6 +106,12 @@ impl<'g> NodeContext<'g> {
     /// The node's single output, if its group must compute it.
     fn needed_output(&self) -> Option<ValueId> {
         self.node.outputs().iter().copied().find(|value| self.needed.contains(value))
+    }
+
+    /// The type of a needed output whose elements share bytes, if one does.
+    fn packed_output(&self) -> Option<DType> {
+        let dtypes = self.needed.iter().map(|&value| self.graph.value(value).ty().dtype());
+        dtypes.into_iter().find(|&dtype| ByteDType::new(dtype).is_none())
     }
 
     /// The node's operands, in order.

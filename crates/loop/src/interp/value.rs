@@ -74,7 +74,9 @@ pub(crate) fn round_int(value: i64, dtype: DType, overflow: Overflow) -> Value {
         DType::Bf16 => Bf16::from_i64(value).to_f64(),
         DType::F8E4M3Fn => F8E4M3Fn::from_i64(value, overflow).to_f64(),
         DType::F8E5M2 => F8E5M2::from_i64(value, overflow).to_f64(),
-        DType::I8 | DType::U8 | DType::I32 | DType::I64 => return wrap(value.into(), dtype),
+        DType::I4 | DType::I8 | DType::U8 | DType::I32 | DType::I64 => {
+            return wrap(value.into(), dtype);
+        }
         DType::Bool => return Value::Bool(value != 0),
     };
     Value::Float(rounded)
@@ -89,7 +91,7 @@ pub(crate) fn round(value: f64, dtype: DType, overflow: Overflow) -> Value {
         DType::Bf16 => Bf16::from_f64(value).to_f64(),
         DType::F8E4M3Fn => F8E4M3Fn::from_f64(value, overflow).to_f64(),
         DType::F8E5M2 => F8E5M2::from_f64(value, overflow).to_f64(),
-        DType::I8 | DType::U8 | DType::I32 | DType::I64 => {
+        DType::I4 | DType::I8 | DType::U8 | DType::I32 | DType::I64 => {
             return wrap(i128::from(ptxc_core::convert::truncate(value)), dtype);
         }
         DType::Bool => return Value::Bool(value != 0.0),
@@ -99,12 +101,7 @@ pub(crate) fn round(value: f64, dtype: DType, overflow: Overflow) -> Value {
 
 /// `value` wrapped to the integer type `dtype`, as two's complement does.
 pub(crate) fn wrap(value: i128, dtype: DType) -> Value {
-    let bits = match dtype {
-        DType::I8 | DType::U8 => 8,
-        DType::I32 => 32,
-        _ => 64,
-    };
-    let modulus = 1_i128 << bits;
+    let modulus = 1_i128 << dtype.bits().get();
     let unsigned = value.rem_euclid(modulus);
     let wrapped =
         if dtype != DType::U8 && unsigned >= modulus / 2 { unsigned - modulus } else { unsigned };
@@ -114,6 +111,7 @@ pub(crate) fn wrap(value: i128, dtype: DType) -> Value {
 /// `value` clamped to the integer type `dtype`'s range.
 pub(crate) fn saturate(value: i64, dtype: DType) -> Value {
     let (low, high) = match dtype {
+        DType::I4 => (-8, 7),
         DType::I8 => (-128, 127),
         DType::U8 => (0, 255),
         DType::I32 => (i64::from(i32::MIN), i64::from(i32::MAX)),

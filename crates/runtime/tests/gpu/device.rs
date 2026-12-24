@@ -48,7 +48,7 @@ pub(crate) fn run_on_device(kernel: &LoweredKernel, inputs: &[HostTensor]) -> Ve
         .iter()
         .map(|param| {
             let buffer = &kernel.buffers()[param.buffer];
-            let bytes = buffer.size.in_bytes(buffer.dtype).unwrap();
+            let bytes = buffer.size.in_bytes(buffer.dtype.get()).unwrap();
             // NOTE: the driver refuses zero-byte allocations; an empty
             // tensor gets one byte it never touches.
             let mut device = context.alloc(ByteSize::new(bytes.get().max(1))).unwrap();
@@ -78,12 +78,14 @@ pub(crate) fn run_on_device(kernel: &LoweredKernel, inputs: &[HostTensor]) -> Ve
         .filter(|(param, _)| param.access == Access::Write)
         .map(|(param, (_, device))| {
             let buffer = &kernel.buffers()[param.buffer];
-            let bytes = buffer.size.in_bytes(buffer.dtype).unwrap();
+            let bytes = buffer.size.in_bytes(buffer.dtype.get()).unwrap();
             let mut host = vec![0_u8; usize::try_from(bytes.get()).unwrap()];
             if !host.is_empty() {
                 stream.copy_to_host(device, &mut host).unwrap();
             }
-            HostTensor::vector(TensorData::from_le_bytes(buffer.dtype, &host).unwrap())
+            HostTensor::vector(
+                TensorData::from_le_bytes(buffer.dtype.get(), buffer.size, &host).unwrap(),
+            )
         })
         .collect()
 }

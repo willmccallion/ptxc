@@ -9,7 +9,7 @@ use crate::compute::Scalar;
 use crate::expr::ExprId;
 use crate::stmt::{Buffer, MemScope, Stmt, ValueExpr};
 use crate::test_kernels::kernel;
-use ptxc_core::{ElementCount, Idx, TensorData};
+use ptxc_core::{ByteDType, ElementCount, Idx, TensorData};
 
 /// The output buffer of the test kernel.
 pub(super) const Y: usize = 1;
@@ -40,7 +40,7 @@ pub(super) fn thread(base: &mut LoweredKernel) -> ExprId {
 pub(super) fn shared(base: &mut LoweredKernel, size: u64) -> BufferId {
     base.buffers.push(Buffer {
         name: TensorName::new("tile"),
-        dtype: DType::F32,
+        dtype: ByteDType::holding(DType::F32),
         scope: MemScope::Shared { swizzle: None },
         size: ElementCount::new(size),
     })

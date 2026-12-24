@@ -128,8 +128,8 @@ mod tests {
     fn on_loop_interpreter(
         graph: &Graph,
         inputs: &[HostTensor],
-    ) -> Result<Vec<HostTensor>, String> {
-        run_lowered(graph.clone(), inputs, ptxc_loop::run).map_err(|error| error.to_string())
+    ) -> anyhow::Result<Vec<HostTensor>> {
+        Ok(run_lowered(graph.clone(), inputs, ptxc_loop::run)?)
     }
 
     fn integers(values: Vec<i32>) -> Input {
@@ -177,7 +177,7 @@ mod tests {
     #[test]
     fn a_failing_backend_mismatches_and_each_seed_is_written_shrunk() {
         let dir = tempfile::tempdir().unwrap();
-        let broken = |_: &Graph, _: &[HostTensor]| Err("broken".to_owned());
+        let broken = |_: &Graph, _: &[HostTensor]| Err(anyhow::anyhow!("broken"));
 
         let tally = fuzz(0..6, Some(&broken), dir.path()).unwrap();
 
@@ -254,7 +254,7 @@ mod tests {
                 operands: vec![Operand::Input(0), Operand::Input(1)],
             }],
         };
-        let unreachable = |_: &Graph, _: &[HostTensor]| Err("the backend ran".to_owned());
+        let unreachable = |_: &Graph, _: &[HostTensor]| Err(anyhow::anyhow!("the backend ran"));
 
         let verdict = check(&recipe, Some(&unreachable));
 

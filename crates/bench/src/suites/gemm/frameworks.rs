@@ -156,7 +156,11 @@ impl Operands {
         let mut bytes =
             vec![0; usize::try_from(self.c.size().get()).map_err(|_| SweepError::TooLarge)?];
         stream.copy_to_host(&self.c, &mut bytes)?;
-        Ok(ptxc_core::TensorData::from_le_bytes(problem.dtype.output(), &bytes)?)
+        Ok(ptxc_core::TensorData::from_le_bytes(
+            problem.dtype.output(),
+            problem.output_elements(),
+            &bytes,
+        )?)
     }
 }
 

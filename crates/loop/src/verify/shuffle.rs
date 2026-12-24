@@ -20,7 +20,7 @@ impl Scope<'_> {
             }
             self.access(buffer, index)?;
         }
-        let dtype = |buffer: BufferId| self.kernel.buffers()[buffer].dtype;
+        let dtype = |buffer: BufferId| self.kernel.buffers()[buffer].dtype.get();
         same_type("a shuffle", dtype(target.0), dtype(source.0))
     }
 }

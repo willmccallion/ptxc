@@ -1,9 +1,10 @@
-//! The element types each scalar operation takes and gives. FP8 is
-//! storage only, as in the graph IR: it reaches arithmetic through `Cast`.
+//! The element types each scalar operation takes and gives. FP8 and
+//! 4-bit integers are storage only, as in the graph IR: they reach arithmetic
+//! through `Cast`.
 
 use super::error::ComputeError;
 use super::scalar_op::{BinaryOp, ReduceOp, UnaryOp};
-use ptxc_core::DType;
+use ptxc_core::{ByteDType, DType};
 
 const fn is_float(dtype: DType) -> bool {
     matches!(dtype, DType::F32 | DType::F16 | DType::Bf16)
@@ -25,6 +26,12 @@ const fn accept(
     result: DType,
 ) -> Result<DType, ComputeError> {
     if accepted { Ok(result) } else { Err(ComputeError::UnsupportedDType { op, dtype }) }
+}
+
+/// `dtype`, if its elements fill whole bytes, as registers and buffers hold
+/// them; `op` rejects it otherwise.
+pub(super) const fn whole(op: &'static str, dtype: DType) -> Result<DType, ComputeError> {
+    accept(ByteDType::new(dtype).is_some(), op, dtype, dtype)
 }
 
 /// The type `op` gives for an operand of `dtype`.
@@ -78,6 +85,19 @@ pub(crate) fn binary(op: BinaryOp, lhs: DType, rhs: DType) -> Result<DType, Comp
             accept(lhs == DType::Bool, name, lhs, DType::Bool)
         }
     }
+}
+
+/// The type a selection between `then` and `otherwise`, which must match,
+/// gives under a boolean `condition`.
+pub(super) fn select(
+    condition: DType,
+    then: DType,
+    otherwise: DType,
+) -> Result<DType, ComputeError> {
+    if then != otherwise {
+        return Err(ComputeError::MixedDTypes { op: "select", lhs: then, rhs: otherwise });
+    }
+    accept(condition == DType::Bool, "select", condition, then)
 }
 
 /// The type an index read as a value gives: `dtype`, if an integer type.

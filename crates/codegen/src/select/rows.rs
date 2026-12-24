@@ -19,7 +19,7 @@ impl Selector<'_> {
     ) -> Result<(), CodegenError> {
         let source_layout = self.fragment(source.buffer)?.layout();
         let rows_layout = self.fragment(rows.buffer)?.layout();
-        let dtype = self.kernel.buffers()[source.buffer].dtype;
+        let dtype = self.kernel.buffers()[source.buffer].dtype.get();
         for block in 0..rows_layout.elements() {
             let row = rows_layout.place(block)[0].offset;
             let partial = self.lane_partial(op, (source, source_layout), row)?;
@@ -40,7 +40,7 @@ impl Selector<'_> {
         (source, layout): (FragmentTile, LaneLayout),
         row: u64,
     ) -> Result<Held, CodegenError> {
-        let dtype = self.kernel.buffers()[source.buffer].dtype;
+        let dtype = self.kernel.buffers()[source.buffer].dtype.get();
         let mut partial = None;
         for element in
             (0..layout.elements()).filter(|&element| layout.place(element)[0].offset == row)

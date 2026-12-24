@@ -5,6 +5,7 @@ use crate::compute::{ComputeDef, IndexVar, Scalar, TensorExpr, TensorParamId};
 use crate::expr::ExprId;
 use crate::schedule::error::ScheduleError;
 use crate::schedule::loop_tree::{CacheRead, LocalCache, LoopId, LoopTree};
+use ptxc_core::ByteDType;
 
 /// Where a load sits in its output's expression.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -54,7 +55,7 @@ impl LoopTree {
             at,
             index,
             padding,
-            held: input.dtype,
+            held: ByteDType::holding(input.dtype),
             swizzle: None,
             row_padding: None,
         });

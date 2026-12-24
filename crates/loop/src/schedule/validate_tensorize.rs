@@ -132,7 +132,7 @@ fn loads(
 fn widened_load(compute: &ComputeDef, tree: &LoopTree, read: &TensorExpr) -> Option<TensorParamId> {
     let TensorExpr::Load { tensor, .. } = read else { return None };
     let cache = tree.caches().iter().find(|cache| cache.tensor == *tensor)?;
-    (cache.held != compute.inputs()[*tensor].dtype).then_some(*tensor)
+    (cache.held.get() != compute.inputs()[*tensor].dtype).then_some(*tensor)
 }
 
 /// The stage of `tensor`, at a loop outside the tile, whose first loop is

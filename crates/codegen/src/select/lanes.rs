@@ -78,7 +78,7 @@ impl LaneLayout {
     /// 32 bits; the accumulator's is two elements.
     pub(super) const fn of(role: Role, instruction: MmaInstruction) -> Self {
         let shape = instruction.shape;
-        let multiplicand_run = 4 / instruction.multiplicands.element_size().get();
+        let multiplicand_run = 32 / instruction.multiplicands.bits().get();
         let (group_axis, run, [group_extent, run_extent]) = match role {
             Role::Lhs => (TileAxis::Rows, multiplicand_run, [shape.m, shape.k]),
             Role::Rhs => (TileAxis::Columns, multiplicand_run, [shape.n, shape.k]),

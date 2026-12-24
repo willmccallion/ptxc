@@ -85,6 +85,15 @@ pub enum ComputeError {
         /// The axis's extent.
         extent: Dim,
     },
+    /// An output whose elements share bytes, which two threads could write
+    /// halves of at once.
+    #[error("{output} holds {dtype:?}, whose elements share bytes, which kernels only read")]
+    PackedOutput {
+        /// The output.
+        output: TensorName,
+        /// Its element type.
+        dtype: DType,
+    },
     /// A load whose padding is not of its tensor's element type.
     #[error("{tensor} holds {} but is padded with {}", .expected.name(), .actual.name())]
     PaddingType {

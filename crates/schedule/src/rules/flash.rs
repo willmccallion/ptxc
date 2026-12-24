@@ -10,7 +10,7 @@ use super::matmul_loops::{own_loop, parts, pipeline_step, swizzle_tiles};
 use super::{bind, fused};
 use crate::rule::{RuleError, ScheduleRule, values};
 use crate::space::{Knob, Point, SearchSpace};
-use ptxc_core::{ByteSize, DType};
+use ptxc_core::{ByteDType, ByteSize, DType};
 use ptxc_loop::{
     BinaryOp, ComputeDef, IndexVar, IterVarId, LoopId, Open, Primitive, ReduceOp, Schedule,
     ScheduleError, StageCount, TensorExpr, TensorParamId, ThreadAxis,
@@ -144,7 +144,7 @@ fn staged_bytes(compute: &ComputeDef, found: &Attention, tiles: BlockTiles) -> B
     let (depth, elements) = (extent(found.depth), extent(found.elements));
     let queries = depth.saturating_mul(tiles.warps * TILE);
     let step = depth.saturating_add(elements).saturating_mul(tiles.key_step);
-    let element = compute.inputs()[found.queries].dtype.element_size().get();
+    let element = ByteDType::holding(compute.inputs()[found.queries].dtype).element_size().get();
     ByteSize::new(queries.saturating_add(step).saturating_mul(element))
 }
 

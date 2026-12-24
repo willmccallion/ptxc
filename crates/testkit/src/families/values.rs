@@ -5,7 +5,7 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use ptxc_core::convert::f64_to_f32;
 use ptxc_core::float::{Bf16, F8E4M3Fn, F8E5M2, F16, Overflow};
-use ptxc_core::{DType, Dim, HostTensor, Shape, TensorData};
+use ptxc_core::{ByteDType, DType, Dim, HostTensor, Shape, TensorData};
 
 /// The values an operand takes.
 #[derive(Clone, Copy, Debug)]
@@ -25,6 +25,12 @@ pub enum Domain {
     /// Moderate values without NaN or infinities: floats from -8 to 8,
     /// integers within ±2^20.
     Finite,
+}
+
+/// The element types a kernel may write: those whose elements fill whole
+/// bytes.
+pub fn written_types() -> impl Iterator<Item = DType> + Clone {
+    DType::ALL.into_iter().filter(|&dtype| ByteDType::new(dtype).is_some())
 }
 
 /// An output shape: rank 0 to 3, extents mostly 1 to 3, sometimes 0.

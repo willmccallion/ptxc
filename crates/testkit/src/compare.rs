@@ -44,7 +44,9 @@ impl Tolerance {
             DType::F16 => Self::Relative { atol: 1e-3, rtol: 1e-2 },
             DType::Bf16 => Self::Relative { atol: 1e-2, rtol: 2e-2 },
             DType::F8E4M3Fn | DType::F8E5M2 => Self::Steps(1),
-            DType::I8 | DType::U8 | DType::I32 | DType::I64 | DType::Bool => Self::Exact,
+            DType::I4 | DType::I8 | DType::U8 | DType::I32 | DType::I64 | DType::Bool => {
+                Self::Exact
+            }
         }
     }
 
@@ -120,6 +122,7 @@ fn elements(data: &TensorData) -> Vec<Element> {
         TensorData::F8E5M2(v) => {
             v.iter().map(|x| float(x.to_f64(), u32::from(x.to_bits()), 1 << 7)).collect()
         }
+        TensorData::I4(v) => v.iter().map(|x| int(i64::from(x.get()))).collect(),
         TensorData::I8(v) => v.iter().map(|&x| int(i64::from(x))).collect(),
         TensorData::U8(v) => v.iter().map(|&x| int(i64::from(x))).collect(),
         TensorData::I32(v) => v.iter().map(|&x| int(i64::from(x))).collect(),

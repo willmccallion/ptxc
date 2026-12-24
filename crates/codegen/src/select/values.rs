@@ -35,7 +35,13 @@ impl Narrow {
             DType::Bf16 => Some(Self::Bf16),
             DType::F8E4M3Fn => Some(Self::Fp8(Fp8::E4m3)),
             DType::F8E5M2 => Some(Self::Fp8(Fp8::E5m2)),
-            DType::F32 | DType::I8 | DType::U8 | DType::I32 | DType::I64 | DType::Bool => None,
+            DType::F32
+            | DType::I4
+            | DType::I8
+            | DType::U8
+            | DType::I32
+            | DType::I64
+            | DType::Bool => None,
         }
     }
 }
@@ -50,13 +56,14 @@ pub(super) enum Stored {
     Int64(Reg<B64>),
 }
 
-/// The type a load or store of `dtype` uses.
+/// The type a load or store of `dtype` uses, a 4-bit integer in the byte
+/// that holds it.
 pub(super) const fn memory_type(dtype: DType) -> PtxType {
     match dtype {
         DType::F32 => PtxType::F32,
         DType::F16 | DType::Bf16 => PtxType::B16,
         DType::F8E4M3Fn | DType::F8E5M2 => PtxType::B8,
-        DType::I8 => PtxType::S8,
+        DType::I4 | DType::I8 => PtxType::S8,
         DType::U8 | DType::Bool => PtxType::U8,
         DType::I32 => PtxType::S32,
         DType::I64 => PtxType::S64,

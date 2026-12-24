@@ -73,7 +73,7 @@ impl KernelPrinter<'_> {
     /// `%x: f32[1000]`.
     fn buffer_type(&self, buffer: BufferId) -> String {
         let found = &self.kernel.buffers()[buffer];
-        format!("%{}: {}[{}]", found.name, found.dtype.name(), found.size.get())
+        format!("%{}: {}[{}]", found.name, found.dtype.get().name(), found.size.get())
     }
 
     pub(super) fn access(&self, out: &mut String, buffer: BufferId, index: ExprId) {

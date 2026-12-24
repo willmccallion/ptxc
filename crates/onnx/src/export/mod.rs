@@ -20,6 +20,7 @@ const fn dtype_to_onnx(dtype: DType) -> DataType {
         DType::Bf16 => DataType::Bfloat16,
         DType::F8E4M3Fn => DataType::Float8e4m3fn,
         DType::F8E5M2 => DataType::Float8e5m2,
+        DType::I4 => DataType::Int4,
         DType::I8 => DataType::Int8,
         DType::U8 => DataType::Uint8,
         DType::I32 => DataType::Int32,

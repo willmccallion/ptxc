@@ -1,5 +1,5 @@
-//! Size and offset newtypes: `ElementCount`, `ByteSize`, `ByteOffset` and
-//! `Alignment`.
+//! Size and offset newtypes: `ElementCount`, `BitSize`, `ByteSize`,
+//! `ByteOffset` and `Alignment`.
 
 use crate::dtype::DType;
 use thiserror::Error;
@@ -49,12 +49,41 @@ impl ElementCount {
         self.0 as f32
     }
 
-    /// The bytes `self` elements of `dtype` occupy.
+    /// The bytes `self` elements of `dtype` occupy, side by side.
     pub const fn in_bytes(self, dtype: DType) -> Result<ByteSize, SizeError> {
-        match self.0.checked_mul(dtype.element_size().get()) {
-            Some(bytes) => Ok(ByteSize(bytes)),
-            None => Err(SizeError::ByteSizeOverflow { count: self, dtype }),
+        // Eight elements of `b` bits fill `b` bytes, so no size that fits in
+        // bytes overflows on the way.
+        let bits = dtype.bits().0;
+        let rest = BitSize(self.0 % BITS_PER_BYTE * bits).in_bytes().0;
+        if let Some(whole) = (self.0 / BITS_PER_BYTE).checked_mul(bits)
+            && let Some(bytes) = whole.checked_add(rest)
+        {
+            return Ok(ByteSize(bytes));
         }
+        Err(SizeError::ByteSizeOverflow { count: self, dtype })
+    }
+}
+
+const BITS_PER_BYTE: u64 = 8;
+
+/// A size in bits.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct BitSize(u64);
+
+impl BitSize {
+    /// Wraps a size.
+    pub const fn new(bits: u64) -> Self {
+        Self(bits)
+    }
+
+    /// The size.
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+
+    /// The whole bytes that hold it.
+    pub const fn in_bytes(self) -> ByteSize {
+        ByteSize(self.0.div_ceil(BITS_PER_BYTE))
     }
 }
 

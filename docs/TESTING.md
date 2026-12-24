@@ -81,7 +81,8 @@ right value.
     mismatch, or an import, evaluation or loading error) or
     `unsupported { reason }`, where the reason is an op, an element type,
     an attribute value, an opset, control flow, a dynamic shape, or a
-    shape computed from values no input fixes;
+    shape computed from values no input fixes, or on the GPU a result of
+    4-bit integers, which kernels only read (D174);
   - `report.md`: totals by status and by ONNX op (`composite` for the
     multi-node `_expanded` tests), every failure, and the unsupported tests
     by reason.

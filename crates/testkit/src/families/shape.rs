@@ -2,7 +2,7 @@
 //! type.
 
 use super::cases::single_node;
-use super::values::{Domain, axis_dims, operand_dims, output_dims, shape, tensor};
+use super::values::{Domain, axis_dims, operand_dims, output_dims, shape, tensor, written_types};
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::sample::select;
@@ -14,7 +14,7 @@ use ptxc_graph::{
 };
 
 fn any_dtype() -> impl Strategy<Value = DType> {
-    select(DType::ALL.to_vec())
+    select(written_types().collect::<Vec<_>>())
 }
 
 fn any_tensor(dtype: DType, dims: Vec<u64>) -> BoxedStrategy<HostTensor> {

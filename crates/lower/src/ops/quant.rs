@@ -139,10 +139,10 @@ pub(super) fn quantize(
     Ok(group.finish())
 }
 
-/// `x - zero_point` exactly, and its type: `i32` for an 8-bit `x`, whose
-/// difference fits it, and `i64` for an `i32` one, whose may not (D140).
+/// `x - zero_point` exactly, and its type: `i32` for an `x` of at most 8 bits,
+/// whose difference fits it, and `i64` for an `i32` one, whose may not (D140).
 fn narrow_centered(x: &Operand, zero_point: TensorExpr) -> (TensorExpr, DType) {
-    if x.dtype.element_size().get() == 1 {
+    if x.dtype.bits() <= DType::I8.bits() {
         (sub(convert(x.expr.clone(), x.dtype, DType::I32), zero_point), DType::I32)
     } else {
         (centered(x, zero_point), DType::I64)

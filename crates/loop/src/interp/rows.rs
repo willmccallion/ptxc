@@ -29,7 +29,7 @@ impl Block<'_, '_> {
         lead: usize,
     ) -> Result<(), RunError> {
         let (source, rows) = (self.placed(source, lead)?, self.placed(rows, lead)?);
-        let dtype = self.grid.kernel.buffers()[source.buffer].dtype;
+        let dtype = self.grid.kernel.buffers()[source.buffer].dtype.get();
         for row in 0..source.shape.rows.get() {
             let own = rows.position(row, 0)?;
             let mut values = vec![self.load(rows.buffer, own, lead)?];

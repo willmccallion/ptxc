@@ -8,7 +8,7 @@ use super::iter_var::{IterKind, IterVar, IterVarId};
 use super::names::{ComputeName, TensorName, VarName};
 use super::tensor_expr::{TensorExpr, TensorParamId};
 use crate::expr::{ExprArena, ExprId, VarId};
-use ptxc_core::{DType, Dim, IndexVec, Layout, Shape};
+use ptxc_core::{ByteDType, DType, Dim, IndexVec, Layout, Shape};
 use std::collections::HashSet;
 
 /// Builds a compute definition: inputs, axes, index variables and outputs,
@@ -125,6 +125,8 @@ impl ComputeBuilder {
         let mut outputs = Vec::with_capacity(self.outputs.len());
         for PendingOutput { name, expr, destination } in self.outputs {
             let dtype = checker.output(&expr)?;
+            let dtype = ByteDType::new(dtype)
+                .ok_or_else(|| ComputeError::PackedOutput { output: name.clone(), dtype })?;
             let layout = Layout::RowMajor;
             outputs.push(OutputDef { name, dtype, expr, layout, destination });
         }

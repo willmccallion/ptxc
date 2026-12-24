@@ -10,6 +10,7 @@ use ptxc_loop::TensorExpr;
 pub(crate) const fn arithmetic_dtype(dtype: DType) -> DType {
     match dtype {
         DType::F16 | DType::Bf16 | DType::F8E4M3Fn | DType::F8E5M2 => DType::F32,
+        DType::I4 => DType::I8,
         DType::F32 | DType::I8 | DType::U8 | DType::I32 | DType::I64 | DType::Bool => dtype,
     }
 }

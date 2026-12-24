@@ -4558,3 +4558,35 @@ the old one.
   quantized model rightly is checked apart, against its weights dequantized
   first (D171). The 1% catches a quantizer or a rewrite that went wrong; it
   is not a claim about the loss.
+
+## D174. 4-bit integers are a type, and whole-byte storage is another
+
+- **Context:** int4 weights take half the bytes of int8 ones, two elements to
+  a byte. Every size in ptxc was a count of elements times whole bytes each.
+- **Options:**
+  - `i8` tensors of half the length, with the packing known only to the ops
+    that read them: no pass, interpreter or importer could check such a
+    tensor, and each new reader would learn the packing again;
+  - `DType::I4` with sizes rounded up to a byte an element, packed only in
+    kernels: the sizes would be wrong wherever memory is planned;
+  - `DType::I4` with sizes in bits, and a second type for the elements
+    that must fill whole bytes.
+- **Choice:** the third.
+  - `DType::bits` replaces the size of an element in bytes, and
+    `ElementCount::in_bytes` rounds a tensor's packed bits up to a byte, as
+    ONNX pads an odd count.
+  - `ByteDType` is a `DType` whose elements fill whole bytes, and only it has
+    an `element_size`. Buffers, tiles and what a kernel writes are typed by
+    it, so code that addresses elements one by one cannot be handed a 4-bit
+    type. MLIR's narrow-type emulation and XLA draw the same line, by
+    rewriting such accesses late; here the compiler refuses the mistake.
+  - A host tensor holds one `I4` a byte, as an XLA literal does, and packs
+    them where it meets a file or a device: the first element in the low
+    half, as ONNX orders them.
+  - 4-bit integers are storage only, as FP8 is: they reach arithmetic through
+    `Cast`, and ONNX's arithmetic ops take none either.
+- **Limit:** kernels never write 4-bit elements, since two threads would
+  share a byte. Lowering refuses a node computing them by its type, as a
+  `ComputeDef` does such an output.
+- **Supersedes:** D5's rejection of `INT4` at import. `UINT4` is still
+  rejected.

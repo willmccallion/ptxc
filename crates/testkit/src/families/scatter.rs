@@ -1,11 +1,11 @@
 //! `TensorScatter` of updates that fit the cache, wrapping only where the
 //! mode lets them, on every element type.
 
-use super::values::{Domain, axis_dims, tensor};
+use super::values::{Domain, axis_dims, tensor, written_types};
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::sample::select;
-use ptxc_core::{Axis, DType, HostTensor};
+use ptxc_core::{Axis, HostTensor};
 use ptxc_graph::{Op, ScatterMode, TensorScatterAttrs};
 
 /// The most samples a case scatters into.
@@ -23,7 +23,7 @@ pub fn linear_scatter_cases() -> impl Strategy<Value = (Op, Vec<HostTensor>)> {
 }
 
 fn scatter_cases(modes: Vec<ScatterMode>) -> impl Strategy<Value = (Op, Vec<HostTensor>)> {
-    (select(DType::ALL.to_vec()), select(modes), 1..=MOST_SAMPLES, axis_dims())
+    (select(written_types().collect::<Vec<_>>()), select(modes), 1..=MOST_SAMPLES, axis_dims())
         .prop_flat_map(|(dtype, mode, batch, rest)| {
             let axes = 1..=rest.len();
             let dims = [vec![batch], rest].concat();

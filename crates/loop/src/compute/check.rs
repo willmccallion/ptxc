@@ -156,18 +156,12 @@ impl<'a> Checker<'a> {
             TensorExpr::Binary(op, lhs, rhs) => {
                 types::binary(*op, self.dtype(lhs, scope)?, self.dtype(rhs, scope)?)
             }
-            TensorExpr::Cast { to, value, .. } => self.dtype(value, scope).map(|_| *to),
+            TensorExpr::Cast { to, value, .. } => {
+                self.dtype(value, scope).and_then(|_| types::whole("cast", *to))
+            }
             TensorExpr::Select { condition, then, otherwise } => {
                 let condition = self.dtype(condition, scope)?;
-                if condition != DType::Bool {
-                    return Err(ComputeError::UnsupportedDType { op: "select", dtype: condition });
-                }
-                let (then, otherwise) = (self.dtype(then, scope)?, self.dtype(otherwise, scope)?);
-                if then == otherwise {
-                    Ok(then)
-                } else {
-                    Err(ComputeError::MixedDTypes { op: "select", lhs: then, rhs: otherwise })
-                }
+                types::select(condition, self.dtype(then, scope)?, self.dtype(otherwise, scope)?)
             }
             TensorExpr::Reduce { op, axes, body } => {
                 if let Some(dtype) = self.repeated(expr) {
@@ -246,7 +240,7 @@ impl<'a> Checker<'a> {
             }
             Some(_) => {}
         }
-        Ok(param.dtype)
+        types::whole("load", param.dtype)
     }
 
     /// The element type of `reduction` if it repeats the definition's one

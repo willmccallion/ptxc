@@ -47,7 +47,7 @@ impl Scope<'_> {
     pub(super) fn element(&self, fragment: BufferId) -> Result<DType, VerifyError> {
         let found = &self.kernel.buffers()[fragment];
         if self.elements.contains(&fragment) {
-            Ok(found.dtype)
+            Ok(found.dtype.get())
         } else {
             Err(VerifyError::ElementOutsideEach(found.name.clone()))
         }
@@ -66,7 +66,7 @@ impl Scope<'_> {
             return Err(VerifyError::TileNotShared(found.name.clone()));
         }
         self.tile(source, at, shape)?;
-        same_type("a fragment load", self.dtype(fragment), found.dtype)
+        same_type("a fragment load", self.dtype(fragment), found.dtype.get())
     }
 
     /// `accumulator += a · b`: each fragment of the shape and type
@@ -134,7 +134,7 @@ impl Scope<'_> {
 
     /// The element type of `fragment`'s buffer.
     pub(super) fn dtype(&self, fragment: FragmentTile) -> DType {
-        self.kernel.buffers()[fragment.buffer].dtype
+        self.kernel.buffers()[fragment.buffer].dtype.get()
     }
 
     /// A tile of `shape` at `at` in `buffer`, which is not a fragment: its

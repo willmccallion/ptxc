@@ -1,7 +1,7 @@
 use super::assert_round_trips;
 use crate::common::{add_one, binary, f32_type, shape, tensor_type, unary};
 use ptxc_core::float::{F8E4M3Fn, F16};
-use ptxc_core::{Axis, DType, Dim, HostTensor, TensorData};
+use ptxc_core::{Axis, DType, Dim, HostTensor, I4, TensorData};
 use ptxc_graph::text::{format_type, parse, print};
 use ptxc_graph::{BinaryOp, GraphBuilder, Layout, Op, SplitAttrs, UnaryOp, ValueDef, ValueName};
 
@@ -34,6 +34,14 @@ graph(%x: f32[2, 3]) {
 fn a_type_formats_as_the_text_writes_it() {
     assert_eq!(format_type(&f32_type(&[2, 3])), "f32[2, 3]");
     assert_eq!(format_type(&tensor_type(DType::I64, &[])), "i64[]");
+}
+
+#[test]
+fn a_4_bit_constant_prints_its_values_and_reads_only_those_in_range() {
+    let text = "graph() {\n  %0 = const i4[3] [-8, 0, 7]\n  return %0\n}\n";
+
+    assert_eq!(print(&parse(text, &[]).unwrap()), text);
+    assert!(parse(&text.replace("7]", "8]"), &[]).is_err());
 }
 
 #[test]
@@ -162,10 +170,15 @@ fn large_constants_are_elided_and_parse_from_supplied_tensors() {
 fn content_hashes_match_an_independent_fnv_1a() {
     let pattern: Vec<bool> = (0..17).map(|index| index % 3 == 0).collect();
     let mut builder = GraphBuilder::new();
-    let value = builder.add_constant(tensor(&[17], pattern));
-    let graph = builder.finish(vec![value]).unwrap();
+    let bools = builder.add_constant(tensor(&[17], pattern));
+    let every_i4: Vec<I4> = (-8..=8).map(I4::wrapping).collect();
+    let int4s = builder.add_constant(tensor(&[17], every_i4));
+    let graph = builder.finish(vec![bools, int4s]).unwrap();
 
-    assert!(print(&graph).contains("<elided 0xbd0adf16e3731002>"), "{}", print(&graph));
+    let text = print(&graph);
+
+    assert!(text.contains("const bool[17] <elided 0xbd0adf16e3731002>"), "{text}");
+    assert!(text.contains("const i4[17] <elided 0x23d3572590b195eb>"), "{text}");
 }
 
 #[test]
@@ -198,6 +211,7 @@ fn printed_dtypes_cover_every_element_type() {
         DType::Bf16,
         DType::F8E4M3Fn,
         DType::F8E5M2,
+        DType::I4,
         DType::I8,
         DType::U8,
         DType::I32,
@@ -211,7 +225,8 @@ fn printed_dtypes_cover_every_element_type() {
 
     let header = print(&graph).lines().next().unwrap().to_owned();
 
-    for word in ["f32", "f16", "bf16", "f8e4m3fn", "f8e5m2", "i8", "u8", "i32", "i64", "bool"] {
+    for word in ["f32", "f16", "bf16", "f8e4m3fn", "f8e5m2", "i4", "i8", "u8", "i32", "i64", "bool"]
+    {
         assert!(header.contains(&format!(": {word}[1]")), "{word} in {header}");
     }
     assert_round_trips(&graph, &[]);

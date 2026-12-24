@@ -2,7 +2,7 @@
 //! refused it.
 
 use ptxc_codegen::CodegenError;
-use ptxc_core::SizeError;
+use ptxc_core::{DType, SizeError};
 use ptxc_graph::{PartitionError, ValueId};
 use ptxc_graph_opt::{CacheError, PipelineError};
 use ptxc_loop::ScheduleError;
@@ -62,4 +62,16 @@ pub enum CompileError {
     /// The emitted pieces do not form a program, which is a compiler bug.
     #[error("the compiler emitted an inconsistent program: {0}")]
     Program(#[from] ProgramError),
+}
+
+impl CompileError {
+    /// The element type whose kernels ptxc does not generate, if that is why
+    /// the model did not compile.
+    #[must_use]
+    pub const fn unsupported_dtype(&self) -> Option<DType> {
+        match self {
+            Self::Lower(LowerError::UnsupportedDType { dtype, .. }) => Some(*dtype),
+            _ => None,
+        }
+    }
 }
