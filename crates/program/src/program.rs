@@ -95,11 +95,23 @@ pub enum ProgramError {
 }
 
 /// A compiled model the runtime can load and run, every reference in it
-/// checked.
+/// checked: with its constants, or `Detached` from them.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Program {
-    parts: ProgramParts,
+pub struct Program<C = Vec<u8>> {
+    target: SmVersion,
+    kernels: IndexVec<KernelId, KernelSpec>,
+    constants: C,
+    arena: ByteSize,
+    buffers: IndexVec<BufferId, Buffer>,
+    steps: Vec<Step>,
+    inputs: IndexVec<InputIndex, IoBinding>,
+    outputs: IndexVec<OutputIndex, IoBinding>,
+    states: IndexVec<StateIndex, IoBinding>,
 }
+
+/// In place of a program's constants, once they are on the device.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Detached;
 
 impl Program {
     /// Checks `parts` against each other.
@@ -119,52 +131,73 @@ impl Program {
         for step in &parts.steps {
             check_step(&parts, step)?;
         }
-        Ok(Self { parts })
-    }
-
-    /// The compute capability its kernels target.
-    pub const fn target(&self) -> SmVersion {
-        self.parts.target
-    }
-
-    /// Its kernels.
-    pub const fn kernels(&self) -> &IndexVec<KernelId, KernelSpec> {
-        &self.parts.kernels
+        let ProgramParts {
+            target,
+            kernels,
+            constants,
+            arena,
+            buffers,
+            steps,
+            inputs,
+            outputs,
+            states,
+        } = parts;
+        Ok(Self { target, kernels, constants, arena, buffers, steps, inputs, outputs, states })
     }
 
     /// The constant blob.
     pub fn constants(&self) -> &[u8] {
-        &self.parts.constants
+        &self.constants
+    }
+
+    /// The program without its constants, whose bytes are freed.
+    pub fn detach(self) -> Program<Detached> {
+        let Self { target, kernels, constants: _, arena, buffers, steps, inputs, outputs, states } =
+            self;
+        let constants = Detached;
+        Program { target, kernels, constants, arena, buffers, steps, inputs, outputs, states }
+    }
+}
+
+impl<C> Program<C> {
+    /// The compute capability its kernels target.
+    pub const fn target(&self) -> SmVersion {
+        self.target
+    }
+
+    /// Its kernels.
+    pub const fn kernels(&self) -> &IndexVec<KernelId, KernelSpec> {
+        &self.kernels
     }
 
     /// The size of the arena of intermediates.
     pub const fn arena(&self) -> ByteSize {
-        self.parts.arena
+        self.arena
     }
 
     /// Every buffer the steps touch.
     pub const fn buffers(&self) -> &IndexVec<BufferId, Buffer> {
-        &self.parts.buffers
+        &self.buffers
     }
 
     /// The steps, in order.
     pub fn steps(&self) -> &[Step] {
-        &self.parts.steps
+        &self.steps
     }
 
     /// The inputs, in order.
     pub const fn inputs(&self) -> &IndexVec<InputIndex, IoBinding> {
-        &self.parts.inputs
+        &self.inputs
     }
 
     /// The outputs, in order.
     pub const fn outputs(&self) -> &IndexVec<OutputIndex, IoBinding> {
-        &self.parts.outputs
+        &self.outputs
     }
 
     /// The tensors kept between runs.
     pub const fn states(&self) -> &IndexVec<StateIndex, IoBinding> {
-        &self.parts.states
+        &self.states
     }
 }
 

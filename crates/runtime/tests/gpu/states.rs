@@ -7,7 +7,7 @@ use crate::programs::compiled;
 use ptxc_core::{Dim, Evaluate, HostTensor, Shape};
 use ptxc_graph::text::parse;
 use ptxc_interp::Interpreter;
-use ptxc_runtime::{Executor, RuntimeError, load};
+use ptxc_runtime::{Executor, LoadedProgram, RuntimeError, load, load_together};
 use ptxc_testkit::compare::{Tolerance, compare_outputs};
 
 const SAMPLES: u64 = 2;
@@ -75,11 +75,15 @@ fn check_runs(mut run: impl FnMut(u64, &[HostTensor]) -> Vec<HostTensor>) {
     }
 }
 
+/// The programs writing each of `rows` rows a run, on one cache.
+fn together(rows: [u64; 2]) -> [LoadedProgram; 2] {
+    let programs = rows.map(|rows| compiled(cached(rows))).into();
+    load_together(programs, device()).unwrap().try_into().unwrap()
+}
+
 #[test]
 fn two_programs_take_turns_on_one_cache() {
-    let prompt = load(compiled(cached(PROMPT)), device()).unwrap();
-    let token = Executor::eager(prompt.load_beside(compiled(cached(1))).unwrap());
-    let prompt = Executor::eager(prompt);
+    let [prompt, token] = together([PROMPT, 1]).map(Executor::eager);
 
     check_runs(|rows, inputs| {
         let executor = if rows == PROMPT { &prompt } else { &token };
@@ -89,10 +93,8 @@ fn two_programs_take_turns_on_one_cache() {
 
 #[test]
 fn two_cuda_graphs_take_turns_on_one_cache() {
-    let prompt = load(compiled(cached(PROMPT)), device()).unwrap();
-    let mut token =
-        Executor::eager(prompt.load_beside(compiled(cached(1))).unwrap()).capture().unwrap();
-    let mut prompt = Executor::eager(prompt).capture().unwrap();
+    let [mut prompt, mut token] =
+        together([PROMPT, 1]).map(|loaded| Executor::eager(loaded).capture().unwrap());
 
     check_runs(|rows, inputs| {
         let executor = if rows == PROMPT { &mut prompt } else { &mut token };
@@ -119,14 +121,14 @@ fn a_program_loaded_alone_keeps_a_cache_of_its_own() {
 }
 
 #[test]
-fn a_program_is_not_loaded_beside_one_without_its_cache() {
-    let running = load(compiled(cached(1)), device()).unwrap();
+fn a_program_is_not_loaded_together_with_one_without_its_cache() {
+    let first = compiled(cached(1));
     let renamed = ptxc_graph::text::print(&cached(1)).replace("%cache", "%other");
     let retyped = ptxc_graph::text::print(&cached(1)).replace("12", "13");
 
     for text in [renamed, retyped] {
         let program = compiled(parse(&text, &[]).unwrap());
-        let refused = running.load_beside(program).err();
+        let refused = load_together(vec![first.clone(), program], device()).err();
         assert!(matches!(refused, Some(RuntimeError::State(_))), "{refused:?}");
     }
 }

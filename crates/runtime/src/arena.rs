@@ -4,10 +4,10 @@
 
 use crate::constants::Constants;
 use crate::error::RuntimeError;
-use ptxc_core::{ByteOffset, Idx, IndexVec};
+use crate::states::States;
+use ptxc_core::{ByteOffset, Idx};
 use ptxc_cuda::{DeviceBuffer, DeviceSlice};
-use ptxc_program::{BufferId, Location, Program, StateIndex};
-use std::sync::Arc;
+use ptxc_program::{BufferId, Detached, Location, Program};
 
 /// The device memory one run of a program uses.
 pub(crate) struct Memory<'a> {
@@ -15,14 +15,14 @@ pub(crate) struct Memory<'a> {
     pub(crate) constants: &'a Constants,
     pub(crate) inputs: &'a [DeviceBuffer],
     pub(crate) outputs: &'a [DeviceBuffer],
-    pub(crate) states: &'a IndexVec<StateIndex, Arc<DeviceBuffer>>,
+    pub(crate) states: &'a States,
 }
 
 impl<'a> Memory<'a> {
     /// `buffer`'s bytes on the device.
     pub(crate) fn slice(
         &self,
-        program: &Program,
+        program: &Program<Detached>,
         buffer: BufferId,
     ) -> Result<DeviceSlice<'a>, RuntimeError> {
         let found = program.buffers()[buffer];

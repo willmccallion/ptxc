@@ -1,5 +1,5 @@
 //! `Constants`: where each of a program's constants is on the device, in
-//! its own blob or in that of a program loaded before it.
+//! its own blob or in that of a program loaded together with it.
 
 use crate::error::RuntimeError;
 use crate::load::{allocation, byte_size};
@@ -37,14 +37,14 @@ impl Constants {
     }
 
     /// `program`'s constants, each on the device already if one of
-    /// `running`'s, placed as `held`, has the same bytes: a model's prompt
+    /// `first`'s, placed as `held`, has the same bytes: a model's prompt
     /// and one-token programs so hold its weights once.
     pub(crate) fn share(
         program: &Program,
-        (running, held): (&Program, &Self),
+        (first, held): (&Program, &Self),
         context: &Context,
     ) -> Result<Self, RuntimeError> {
-        let Division { shared, own, bytes } = divide(&contents(program)?, &contents(running)?)?;
+        let Division { shared, own, bytes } = divide(&contents(program)?, &contents(first)?)?;
         let blob = blob(&bytes, context)?;
         let shared =
             shared.into_iter().map(|(offset, theirs)| (offset, held.place(theirs).clone()));

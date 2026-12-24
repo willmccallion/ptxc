@@ -4442,3 +4442,22 @@ the old one.
     ones finish.
 - **Cost:** a program adds its own kernels and arena on the GPU, and its
   copy of the weights in host memory.
+
+## D169. Programs that share tensors are loaded together, and keep no host copy of them
+
+- **Context:** `load_beside` loaded one program next to another already
+  loaded, comparing their constants by their bytes (D161). So each loaded
+  program kept its constants in host memory in case another came, and a
+  language model's four programs (D168) kept four copies of its weights.
+- **Options:**
+  - keep a cryptographic hash of each constant rather than its bytes, for
+    one more dependency;
+  - have the compiler place every program's constants in one shared blob,
+    which a program file of its own cannot refer to;
+  - load the programs that share tensors in one call, which has all their
+    bytes to compare while it runs.
+- **Choice:** the last. `load_together` replaces `load_beside`, and every
+  loaded program holds a `Program<Detached>`, a type without constants, so
+  none can keep them by accident.
+- **Cost:** which programs share tensors must be known when the first is
+  loaded. Until then each compiled `Program` still holds its own copy.

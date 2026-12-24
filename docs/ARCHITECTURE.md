@@ -935,10 +935,11 @@ kernel.launch()
 
 - `load.rs` takes a `Program`, loads its modules, allocates the arena and
   uploads its constants, producing a `LoadedProgram`. Each tensor the
-  program keeps between runs is allocated as zeros;
-  `LoadedProgram::load_beside` loads another program that keeps the same
-  ones, by name, type and shape, on the first one's (D160), and uploads
-  only the constants whose bytes the first does not hold (D161).
+  program keeps between runs is allocated as zeros. `load_together` loads
+  several programs that keep the same ones, by name, type and shape, on the
+  first one's (D160), and uploads only the constants whose bytes the first
+  does not hold (D161). A `LoadedProgram` holds a `Program<Detached>`, whose
+  constants are on the device alone (D169).
 - `Executor<Eager>` runs the steps in order on one stream. `bind` copies a
   program's inputs to the device on a caller's stream and keeps them
   there with room for the outputs, so the caller can queue the program

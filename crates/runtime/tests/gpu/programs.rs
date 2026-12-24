@@ -8,7 +8,7 @@ use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
 use ptxc_compiler::Compilation;
 use ptxc_core::{Evaluate, HostTensor};
-use ptxc_runtime::{Executor, RuntimeError, load};
+use ptxc_runtime::{Executor, RuntimeError, load, load_together};
 use ptxc_target::{SmVersion, preset};
 use ptxc_testkit::compare::{Tolerance, compare, compare_outputs};
 use ptxc_testkit::families;
@@ -79,9 +79,11 @@ fn a_program_for_another_gpu_is_refused() {
     let program = program.lower().unwrap().schedule().unwrap().emit().unwrap();
     let foreign = ptxc_program::load(&retargeted(&program)).unwrap();
 
-    let error = load(foreign, device()).unwrap_err();
+    let alone = load(foreign.clone(), device()).unwrap_err();
+    let second = load_together(vec![program, foreign], device()).unwrap_err();
 
-    assert!(matches!(error, RuntimeError::Target { .. }), "{error}");
+    assert!(matches!(alone, RuntimeError::Target { .. }), "{alone}");
+    assert!(matches!(second, RuntimeError::Target { .. }), "{second}");
 }
 
 #[test]

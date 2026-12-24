@@ -8,7 +8,7 @@ use ptxc_graph::Graph;
 use ptxc_graph_opt::cached;
 use ptxc_interp::Interpreter;
 use ptxc_program::Program;
-use ptxc_runtime::{Decoder, Executor, LoadedProgram, RuntimeError, load};
+use ptxc_runtime::{Decoder, Executor, LoadedProgram, RuntimeError, load_together};
 use ptxc_testkit::compare::{Tolerance, compare};
 use ptxc_testkit::decoder::decoder;
 use ptxc_testkit::reading::{Batch, read_in_runs, row, whole_input};
@@ -20,13 +20,11 @@ const CHUNK: usize = 3;
 /// and after.
 const LENGTHS: [usize; 4] = [3, 1, 2, 1];
 
-/// The prompt program of `whole`, and its one-token program beside it.
+/// The prompt program of `whole` and its one-token program, loaded together.
 fn loaded(whole: &Graph) -> [LoadedProgram; 2] {
     let program =
         |chunk: usize| compiled(cached(whole, Dim::new(u64::try_from(chunk).unwrap())).unwrap());
-    let several = load(program(CHUNK), device()).unwrap();
-    let one = several.load_beside(program(1)).unwrap();
-    [several, one]
+    load_together(vec![program(CHUNK), program(1)], device()).unwrap().try_into().unwrap()
 }
 
 /// Two sequences of a token for each of 8 positions.
@@ -76,6 +74,11 @@ fn the_second_program_uploads_no_weight_again() {
     let [prompt, token] = [&several, &one].map(|loaded| loaded.uploaded_constants().get());
     assert!(prompt > 4096, "{prompt} bytes");
     assert!(token < 704, "{token} bytes");
+}
+
+#[test]
+fn no_programs_load_as_none() {
+    assert!(load_together(Vec::new(), device()).unwrap().is_empty());
 }
 
 /// One sequence of a token for each of the 8 positions of `decoder(1)`.
