@@ -1,10 +1,12 @@
 //! Where each of a program's buffers is on the device: a slice of the
-//! arena, of the constants, or of an input's or output's own allocation.
+//! arena, of the constants, or of an input's, output's or state's own
+//! allocation.
 
 use crate::error::RuntimeError;
-use ptxc_core::{ByteOffset, Idx};
+use ptxc_core::{ByteOffset, Idx, IndexVec};
 use ptxc_cuda::{DeviceBuffer, DeviceSlice};
-use ptxc_program::{BufferId, Location, Program};
+use ptxc_program::{BufferId, Location, Program, StateIndex};
+use std::sync::Arc;
 
 /// The device memory one run of a program uses.
 pub(crate) struct Memory<'a> {
@@ -12,6 +14,7 @@ pub(crate) struct Memory<'a> {
     pub(crate) constants: &'a DeviceBuffer,
     pub(crate) inputs: &'a [DeviceBuffer],
     pub(crate) outputs: &'a [DeviceBuffer],
+    pub(crate) states: &'a IndexVec<StateIndex, Arc<DeviceBuffer>>,
 }
 
 impl<'a> Memory<'a> {
@@ -28,6 +31,7 @@ impl<'a> Memory<'a> {
             Location::Constant(offset) => (self.constants, offset),
             Location::Input(index) => (&self.inputs[index.index()], ByteOffset::new(0)),
             Location::Output(index) => (&self.outputs[index.index()], ByteOffset::new(0)),
+            Location::State(index) => (&*self.states[index], ByteOffset::new(0)),
         };
         Ok(allocation.slice(offset, size)?)
     }

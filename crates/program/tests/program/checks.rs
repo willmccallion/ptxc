@@ -50,6 +50,18 @@ fn bindings_must_match_their_buffers() {
             Shape::new(vec![Dim::new(5)]).unwrap();
     });
 
+    let not_a_state = rejection(|p| p.states = ptxc_core::IndexVec::new());
+    let another_state = rejection(|p| {
+        p.states[ptxc_program::StateIndex::new_index(0)].buffer = BufferId::new_index(3);
+    });
+    let reshaped_state = rejection(|p| {
+        p.states[ptxc_program::StateIndex::new_index(0)].shape =
+            Shape::new(vec![Dim::new(5)]).unwrap();
+    });
+
+    assert_eq!(not_a_state, ProgramError::Binding(BufferId::new_index(4)));
+    assert_eq!(another_state, ProgramError::Binding(BufferId::new_index(4)));
+    assert_eq!(reshaped_state, ProgramError::Shape(BufferId::new_index(4)));
     assert_eq!(swapped, ProgramError::Binding(BufferId::new_index(0)));
     assert_eq!(reshaped, ProgramError::Shape(BufferId::new_index(3)));
 }

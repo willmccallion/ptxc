@@ -7,7 +7,9 @@ mod kernel;
 mod program;
 mod step;
 
-pub use buffer_plan::{BUFFER_ALIGNMENT, Buffer, BufferId, InputIndex, Location, OutputIndex};
+pub use buffer_plan::{
+    BUFFER_ALIGNMENT, Buffer, BufferId, InputIndex, Location, OutputIndex, StateIndex,
+};
 pub use format::{FORMAT_VERSION, FormatError, load, save};
 pub use kernel::{KernelId, KernelSpec, LaunchConfig};
 pub use program::{IoBinding, Program, ProgramError, ProgramParts};

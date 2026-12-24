@@ -2,7 +2,7 @@ use crate::{add, compile, compile_unfused, constant, f32s, graph};
 use ptxc_compiler::CompileError;
 use ptxc_core::{ByteOffset, ByteSize, Idx};
 use ptxc_graph::{GraphBuilder, Op, UnaryOp};
-use ptxc_program::{BufferId, InputIndex, Location, OutputIndex, Step, load, save};
+use ptxc_program::{BufferId, InputIndex, Location, OutputIndex, StateIndex, Step, load, save};
 
 fn location(program: &ptxc_program::Program, buffer: BufferId) -> Location {
     program.buffers()[buffer].location
@@ -163,4 +163,48 @@ fn a_chain_of_elementwise_nodes_compiles_to_one_launch() {
 
     let [Step::Launch { .. }] = program.steps() else { panic!("{:?}", program.steps()) };
     assert_eq!(program.arena(), ByteSize::new(0));
+}
+
+/// `%rows` written into `%cache`, kept between runs, and the cache summed.
+const CACHED: &str = "\
+graph(%cache: f32[2, 9, 4], %rows: f32[2, 1, 4], %at: i64[2]) {
+  %held = tensor_scatter<axis=1, mode=linear> %cache, %rows, %at : f32[2, 9, 4]
+  %sum = reduce_sum<axes=[1], keep_dims=drop> %held : f32[2, 4]
+  return %held into %cache, %sum, %held as %copy
+}
+";
+
+#[test]
+fn a_kept_tensor_is_one_buffer_neither_given_nor_returned() {
+    let program = compile(ptxc_graph::text::parse(CACHED, &[]).unwrap()).unwrap();
+
+    let names = |bindings: Vec<&ptxc_program::IoBinding>| {
+        bindings.into_iter().map(|binding| binding.name.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(names(program.inputs().iter().collect()), ["rows", "at"]);
+    assert_eq!(names(program.outputs().iter().collect()), ["sum", "copy"]);
+    assert_eq!(names(program.states().iter().collect()), ["cache"]);
+    let cache = Location::State(StateIndex::new(0));
+    let [
+        Step::Launch { args: update, .. },
+        Step::Launch { args: sum, .. },
+        Step::Copy { from, .. },
+    ] = program.steps()
+    else {
+        panic!("{:?}", program.steps());
+    };
+    assert_eq!(update.iter().filter(|&&arg| location(&program, arg) == cache).count(), 1);
+    assert_eq!(location(&program, sum[0]), cache);
+    assert_eq!(location(&program, *from), cache);
+    assert_eq!(program.arena(), ByteSize::new(0));
+    assert_eq!(load(&save(&program).unwrap()).unwrap(), program);
+}
+
+#[test]
+fn a_kept_tensor_no_node_updates_in_place_is_refused() {
+    let text = CACHED.replace("linear", "circular");
+
+    let error = compile(ptxc_graph::text::parse(&text, &[]).unwrap()).unwrap_err();
+
+    assert!(error.to_string().contains("not updated by one linear TensorScatter"), "{error}");
 }

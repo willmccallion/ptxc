@@ -202,6 +202,12 @@ them, lowering gives a reshape a copy stage like any other op.
   constants nothing reads.
 - A graph output keeps its own name whichever value a rewrite makes it
   read (D79).
+- **A graph may keep a tensor between runs**: a `State` pairs the input it
+  is before a run with the output it is after (D160). The graph stays a
+  function from one to the other, so the passes and the reference
+  interpreter know nothing of it; lowering checks one linear
+  `TensorScatter` alone reads the input and makes the output, and has it
+  write its update in place. The text format writes `%held into %cache`.
 - **Rewrite rules are data:**
   `RewriteRule { name, lhs: Pattern, rhs: Template, guard: Guard }`.
   `RewriteEngine` is a trait. `GreedyEngine` (one sweep in topological
@@ -258,6 +264,8 @@ them, lowering gives a reshape a copy stage like any other op.
   readers' loads, a product taking only transposes and a convolution none.
   A slice or a concatenation of two is inlined into elementwise loops alone,
   at most four to a loop (D159).
+  An update of a kept tensor in place is a loop over its update, and takes
+  in what computes it as an elementwise op would (D160).
   A transpose stays apart from an 8-bit operand whose depth it would stride
   (D94).
   `OneNodePerGroup` runs each node alone, for tests and comparison.
@@ -299,7 +307,8 @@ pub struct ComputeDef {                               // made only by ComputeBui
     vars: IndexVec<VarId, IndexVar>,                  // IndexVar::{Iter(IterVarId), Loaded { tensor, index }}
     iter_vars: IndexVec<IterVarId, IterVar>,          // spatial and reduction axes
     inputs: IndexVec<TensorParamId, TensorParam>,     // name, dtype, shape, layout
-    outputs: Vec<OutputDef>,                          // name, dtype, layout, TensorExpr; shape = spatial extents
+    outputs: Vec<OutputDef>,                          // name, dtype, layout, TensorExpr; shape = spatial extents,
+                                                      // or a larger Destination { shape, axis, start } (D160)
 }
 pub struct IterVar { name: VarName, extent: Dim, kind: IterKind }   // IterKind::{Spatial, Reduce}
 pub enum TensorExpr {
@@ -330,6 +339,12 @@ key (D111); every load not indexed through a gather stays within its tensor over
 the iteration domain (D40), unless it is padded: a window's read of a
 convolution's or pool's input gives its padding where it leaves the input,
 as Halide's `constant_exterior` does (D71).
+
+An output may be written into a `Destination`, a tensor larger than it
+along one axis, from a start read at run time: the kernel stores the
+output's elements there and no others, dropping any that would fall
+outside. The start may not move along that axis, so no two elements share a
+place. A definition with one does not reduce, and nothing inlines it.
 
 **2. Schedule: how to iterate.** A loop tree is transformed by primitives.
 Every applied primitive is recorded in a `Trace`, as in TVM's MetaSchedule.
@@ -413,7 +428,8 @@ producer without a reduction inlines at any read; one that reduces only
 where the consumer reads it at its own element and reduces nothing
 itself, so its reduction becomes the consumer's one and the consumer its
 epilogue, which may read the reduction more than once. Padded reads,
-producers of several outputs and gathers are refused. Both `rfactor` and
+producers of several outputs and gathers are refused; an index loaded only
+to say where the consumer's output goes is no gather. Both `rfactor` and
 `inline` rebuild expressions through one walk (`compute/rebuild.rs`).
 
 **3. Lowered kernel: an explicit loop nest.** This is a tree of owned
@@ -812,6 +828,7 @@ pub struct Program {
     plan: BufferPlan,                                // arena size; ByteOffset per intermediate buffer; aliases
     steps: Vec<Step>,                                // Step::{Launch { kernel, args }, Copy { .. }, Memset { .. }}
     inputs: Vec<IoBinding>, outputs: Vec<IoBinding>,  // name, shape, layout, buffer
+    states: Vec<IoBinding>,                          // tensors kept between runs (D160)
 }
 ```
 
@@ -892,7 +909,10 @@ kernel.launch()
 ### Runtime (`ptxc-runtime`)
 
 - `load.rs` takes a `Program`, loads its modules, allocates the arena and
-  uploads its constants, producing a `LoadedProgram`.
+  uploads its constants, producing a `LoadedProgram`. Each tensor the
+  program keeps between runs is allocated as zeros;
+  `LoadedProgram::load_beside` loads another program that keeps the same
+  ones, by name, type and shape, on the first one's (D160).
 - `Executor<Eager>` runs the steps in order on one stream. `bind` copies a
   program's inputs to the device on a caller's stream and keeps them
   there with room for the outputs, so the caller can queue the program

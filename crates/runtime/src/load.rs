@@ -1,10 +1,12 @@
-//! Loads a `Program`: its modules, the arena of intermediates and its
-//! constants, once.
+//! Loads a `Program`: its modules, the arena of intermediates, its
+//! constants and the tensors it keeps between runs, once.
 
 use crate::error::RuntimeError;
+use crate::states;
 use ptxc_core::{ByteSize, IndexVec};
 use ptxc_cuda::{Context, Device, DeviceBuffer, Function};
-use ptxc_program::{KernelId, Program};
+use ptxc_program::{KernelId, Program, StateIndex};
+use std::sync::Arc;
 
 /// A program on a device, ready to run.
 #[derive(Debug)]
@@ -14,6 +16,22 @@ pub struct LoadedProgram {
     pub(crate) functions: IndexVec<KernelId, Function>,
     pub(crate) arena: DeviceBuffer,
     pub(crate) constants: DeviceBuffer,
+    pub(crate) states: IndexVec<StateIndex, Arc<DeviceBuffer>>,
+}
+
+impl LoadedProgram {
+    /// `program` loaded onto the same device, keeping the same tensors
+    /// between runs: each of its states is this program's of the same name,
+    /// so one reads what the other wrote, as a model's prompt and one-token
+    /// programs share its caches.
+    ///
+    /// Neither orders its work against the other's: a run that reads what
+    /// another program wrote must be queued on that run's stream, or after
+    /// it has finished.
+    pub fn load_beside(&self, program: Program) -> Result<Self, RuntimeError> {
+        let states = states::shared(&program, self)?;
+        with_states(program, self.context.clone(), states)
+    }
 }
 
 /// `program` loaded onto `device`, whose compute capability must be the
@@ -25,6 +43,16 @@ pub fn load(program: Program, device: &Device) -> Result<LoadedProgram, RuntimeE
         return Err(RuntimeError::Target { program: target, device: capability });
     }
     let context = device.primary_context();
+    let states = states::zeroed(&program, &context)?;
+    with_states(program, context, states)
+}
+
+/// `program` loaded into `context`, keeping `states`.
+fn with_states(
+    program: Program,
+    context: Context,
+    states: IndexVec<StateIndex, Arc<DeviceBuffer>>,
+) -> Result<LoadedProgram, RuntimeError> {
     let functions = program
         .kernels()
         .iter()
@@ -35,7 +63,7 @@ pub fn load(program: Program, device: &Device) -> Result<LoadedProgram, RuntimeE
     if !program.constants().is_empty() {
         context.stream()?.copy_from_host(program.constants(), &mut constants)?;
     }
-    Ok(LoadedProgram { program, context, functions, arena, constants })
+    Ok(LoadedProgram { program, context, functions, arena, constants, states })
 }
 
 /// A device allocation of `size` bytes.

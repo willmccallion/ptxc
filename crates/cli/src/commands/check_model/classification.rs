@@ -76,7 +76,7 @@ impl Reference<'_> {
 /// A reference ready to classify a part.
 enum Running<'a> {
     PyTorch { export: Export, model: &'a Path },
-    Model(Executor<Eager>),
+    Model(Box<Executor<Eager>>),
 }
 
 impl Running<'_> {
@@ -101,7 +101,9 @@ pub(super) fn check(
     let ours = super::executor(model, set.import_options())?;
     let running = match *against {
         Reference::PyTorch(export) => Running::PyTorch { export, model },
-        Reference::Model(path) => Running::Model(super::executor(path, set.import_options())?),
+        Reference::Model(path) => {
+            Running::Model(Box::new(super::executor(path, set.import_options())?))
+        }
     };
     let mut tally = Tally::default();
     for part in &parts {
