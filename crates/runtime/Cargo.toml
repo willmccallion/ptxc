@@ -29,6 +29,7 @@ ptxc-compiler.workspace = true
 ptxc-graph.workspace = true
 ptxc-interp.workspace = true
 ptxc-loop.workspace = true
+ptxc-onnx.workspace = true
 ptxc-schedule.workspace = true
 ptxc-testkit.workspace = true
 
