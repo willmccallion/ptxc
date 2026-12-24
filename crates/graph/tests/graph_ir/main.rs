@@ -8,5 +8,6 @@ mod common;
 mod ops;
 mod partition;
 mod rewrite;
+mod state;
 mod text;
 mod traverse;

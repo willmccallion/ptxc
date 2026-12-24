@@ -2,6 +2,7 @@
 
 use crate::node::{Node, NodeId, NodeOutputIndex, NodeSlot, OperandIndex};
 use crate::ops::{Op, TypeError, TypeRule};
+use crate::state::State;
 use crate::tensor_type::{Layout, TensorType};
 use crate::value::{
     ConstantId, GraphInputIndex, GraphOutputIndex, Use, Value, ValueDef, ValueId, ValueName,
@@ -37,6 +38,7 @@ pub struct Graph {
     pub(crate) inputs: IndexVec<GraphInputIndex, ValueId>,
     pub(crate) outputs: IndexVec<GraphOutputIndex, ValueId>,
     pub(crate) output_names: IndexVec<GraphOutputIndex, Option<ValueName>>,
+    pub(crate) states: Vec<State>,
 }
 
 impl Graph {

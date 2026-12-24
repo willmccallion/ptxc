@@ -39,8 +39,22 @@ pub fn print(graph: &Graph) -> String {
 }
 
 /// Output `index` as `return` writes it: its value, then ` as %name` if
-/// the output is named apart from its value (D79).
+/// the output is named apart from its value (D79), then ` into %x` if it is
+/// kept as input `%x`'s tensor.
 fn output_text(
+    graph: &Graph,
+    index: GraphOutputIndex,
+    names: &IndexVec<ValueId, String>,
+) -> String {
+    let mut text = named_output_text(graph, index, names);
+    if let Some(state) = graph.states.iter().find(|state| state.output == index) {
+        text.push_str(" into ");
+        text.push_str(&names[graph.inputs[state.input]]);
+    }
+    text
+}
+
+fn named_output_text(
     graph: &Graph,
     index: GraphOutputIndex,
     names: &IndexVec<ValueId, String>,

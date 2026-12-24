@@ -1,6 +1,7 @@
 //! Parse errors with the line and column they were found at.
 
 use crate::graph::NodeError;
+use crate::state::StateError;
 use crate::tensor_type::TensorType;
 use std::fmt;
 use thiserror::Error;
@@ -156,6 +157,12 @@ pub enum ParseErrorKind {
     /// A node the graph builder rejects.
     #[error(transparent)]
     Node(#[from] NodeError),
+    /// An output kept as an input it cannot be.
+    #[error(transparent)]
+    State(#[from] StateError),
+    /// `into` followed by a value that is not an input.
+    #[error("an output is kept only in an input")]
+    NotAnInput,
     /// A node whose written results differ from what it defines.
     #[error("the op defines {inferred:?}, but the text says {written:?}")]
     Results {
