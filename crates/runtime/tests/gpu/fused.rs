@@ -7,7 +7,8 @@ use crate::device::match_interpreter_exactly;
 use ptxc_core::{Axis, DType, Dim, Evaluate, HostTensor, Shape};
 use ptxc_graph::{
     Activation, BinaryOp, ConvAttrs, Dilation, Graph, GraphBuilder, Groups, Op, Padding,
-    Partitioned, Stride, TransposeAttrs, UnaryOp, ValueId, WindowAxis,
+    Partitioned, SliceAttrs, SliceAxis, SliceStep, Stride, TransposeAttrs, UnaryOp, ValueId,
+    WindowAxis,
 };
 use ptxc_interp::Interpreter;
 use ptxc_testkit::compare::{Tolerance, compare};
@@ -115,4 +116,28 @@ fn an_f16_convolution_runs_its_residual_add_and_relu_on_tensor_cores_as_one_kern
     let out = one(&mut builder, Op::Activation(Activation::Relu), &[summed]);
 
     assert_eq!(fused_on_gpu(builder.finish(vec![out]).unwrap(), &inputs), 1);
+}
+
+#[test]
+fn a_rotary_embedding_runs_as_one_kernel() {
+    let operands = [
+        exact(DType::F32, &[2, 40, 32], 20),
+        exact(DType::F32, &[40, 32], 21),
+        exact(DType::F32, &[40, 32], 22),
+    ];
+    let mut builder = GraphBuilder::new();
+    let [x, cos, sin] = [0, 1, 2].map(|at| input(&mut builder, &operands[at]));
+    let half = |start| {
+        let (axis, step, length) = (Axis::new(2), SliceStep::one(), Dim::new(16));
+        Op::Slice(SliceAttrs { axes: vec![SliceAxis { axis, start, step, length }] })
+    };
+    let low = one(&mut builder, half(0), &[x]);
+    let high = one(&mut builder, half(16), &[x]);
+    let negated = one(&mut builder, Op::Unary(UnaryOp::Neg), &[high]);
+    let rotated = one(&mut builder, Op::Concat(Axis::new(2)), &[negated, low]);
+    let straight = one(&mut builder, Op::Binary(BinaryOp::Mul), &[x, cos]);
+    let turned = one(&mut builder, Op::Binary(BinaryOp::Mul), &[rotated, sin]);
+    let out = one(&mut builder, Op::Binary(BinaryOp::Add), &[straight, turned]);
+
+    assert_eq!(fused_on_gpu(builder.finish(vec![out]).unwrap(), &operands), 1);
 }

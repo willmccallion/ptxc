@@ -1,7 +1,7 @@
 //! Which ops may fuse with which (D82).
 
 use ptxc_core::{Axis, ByteSize, DType, Idx, Rank};
-use ptxc_graph::{Op, OperandIndex};
+use ptxc_graph::{Node, Op, OperandIndex};
 
 /// What an op is to fusion.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -15,13 +15,27 @@ pub(super) enum Role {
     /// It moves elements without arithmetic; fused only into the reads of
     /// its consumers, where it costs nothing.
     Transpose,
-    /// It reads a region of its input or the same elements under a new
-    /// shape: fused only into attention's reads and the movement reading
-    /// it, so attention reads its operands where a product wrote them.
+    /// It reads the same elements under a new shape, or splits its input:
+    /// fused only into attention's reads and the movement reading it, so
+    /// attention reads its operands where a product wrote them.
     Movement,
+    /// It reads a region of its input: fused as movement is, and into the
+    /// reads of elementwise ops, which then read the input at an offset.
+    Region,
+    /// It joins two inputs: fused into the reads of elementwise ops, each
+    /// element choosing which input it comes from.
+    Join,
     /// It stays a group of its own: gathers, which read loaded indices,
     /// views, the other data movement, and ops of several outputs.
     Apart,
+}
+
+impl Role {
+    /// Whether the op reads its input at other elements than its own, so
+    /// that what it reads is evaluated again for it.
+    pub(super) const fn picks(self) -> bool {
+        matches!(self, Self::Region | Self::Join)
+    }
 }
 
 /// The kind of op a group is built around.
@@ -35,9 +49,19 @@ pub(super) enum Anchor {
     Reduction,
 }
 
-/// `op`'s role in fusion.
-pub(super) const fn role(op: &Op) -> Role {
-    match op {
+/// The most inputs a fused concatenation joins: each element evaluates
+/// every input's read, as a kernel of its own does, but also whatever was
+/// inlined into it.
+const JOINED_INPUTS: usize = 2;
+
+/// The most regions and joins one loop holds. Two that read a value apart
+/// evaluate it twice, and each further pair doubles that, so an unbounded
+/// chain of them would grow its kernel exponentially.
+const MAX_PICKS: usize = 4;
+
+/// `node`'s role in fusion.
+pub(super) const fn role(node: &Node) -> Role {
+    match node.op() {
         Op::MatMul | Op::Gemm(_) | Op::MatMulInteger(_) | Op::QMatMul(_) => {
             Role::Anchor(Anchor::Product)
         }
@@ -62,7 +86,9 @@ pub(super) const fn role(op: &Op) -> Role {
         | Op::Quantize(_)
         | Op::Dequantize(_) => Role::Elementwise,
         Op::Transpose(_) => Role::Transpose,
-        Op::Reshape(_) | Op::Slice(_) | Op::Split(_) => Role::Movement,
+        Op::Reshape(_) | Op::Split(_) => Role::Movement,
+        Op::Slice(_) => Role::Region,
+        Op::Concat(_) if node.operands().len() <= JOINED_INPUTS => Role::Join,
         Op::Expand(_)
         | Op::Tile(_)
         | Op::Concat(_)
@@ -75,21 +101,47 @@ pub(super) const fn role(op: &Op) -> Role {
     }
 }
 
+/// What the group taking a producer in is built around.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Host {
+    /// No anchor: a loop over its output's elements, holding this many
+    /// regions and joins.
+    Loop { picks: usize },
+    /// An `Attention`, which reads its operands through movement.
+    Attention,
+    /// Any other anchor, whose epilogue loads its other operands as whole
+    /// vectors, so takes no region or join.
+    Anchored,
+}
+
+impl Host {
+    /// Whether a producer with `picks` regions and joins may be inlined
+    /// into the reads of this group's elementwise ops.
+    const fn picks_more(self, picks: usize) -> bool {
+        match self {
+            Self::Loop { picks: held } => picks == 0 || held + picks <= MAX_PICKS,
+            Self::Attention | Self::Anchored => picks == 0,
+        }
+    }
+}
+
 /// Whether a group of ops with these `roles`, no anchor among them, may be
-/// inlined into the reads of `reader`.
-pub(super) fn takes_into_reads(reader: &Op, roles: &[Role]) -> bool {
-    let all_movement = roles.iter().all(|&role| role == Role::Movement);
+/// inlined into the reads of `reader`, a node of a group built on `host`.
+pub(super) fn takes_into_reads(reader: &Node, host: Host, roles: &[Role]) -> bool {
+    let only_moves = roles.iter().all(|role| matches!(role, Role::Movement | Role::Region));
+    let picks = roles.iter().filter(|role| role.picks()).count();
+    let reshapes = roles.contains(&Role::Movement);
     match role(reader) {
         Role::Anchor(Anchor::Product) => roles.iter().all(|&role| role == Role::Transpose),
         Role::Anchor(Anchor::Window) | Role::Apart => false,
-        Role::Movement => all_movement,
-        Role::Anchor(Anchor::Reduction) | Role::Elementwise | Role::Transpose => {
-            if matches!(reader, Op::Attention(_)) {
-                all_movement
-            } else {
-                !roles.contains(&Role::Movement)
-            }
-        }
+        Role::Anchor(Anchor::Reduction) if matches!(reader.op(), Op::Attention(_)) => only_moves,
+        Role::Movement => only_moves,
+        Role::Region if host == Host::Attention => only_moves,
+        Role::Anchor(Anchor::Reduction)
+        | Role::Region
+        | Role::Join
+        | Role::Elementwise
+        | Role::Transpose => !reshapes && host.picks_more(picks),
     }
 }
 

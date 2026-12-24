@@ -230,3 +230,122 @@ fn a_split_piece_read_elsewhere_keeps_the_split_apart() {
 
     assert!(found.iter().any(|group| group == &[1]), "{found:?}");
 }
+
+#[test]
+fn a_rotary_embedding_is_one_loop_over_the_value_it_rotates() {
+    let text = "\
+graph(%x: f32[2, 4, 8], %cos: f32[4, 8], %sin: f32[4, 8]) {
+  %0 = mul %x, %cos : f32[2, 4, 8]
+  %1 = slice<axes=[[2, 0, 1, 4]]> %x : f32[2, 4, 4]
+  %2 = slice<axes=[[2, 4, 1, 4]]> %x : f32[2, 4, 4]
+  %3 = neg %2 : f32[2, 4, 4]
+  %4 = concat<axis=2> %3, %1 : f32[2, 4, 8]
+  %5 = mul %4, %sin : f32[2, 4, 8]
+  %6 = add %0, %5 : f32[2, 4, 8]
+  return %6
+}
+";
+
+    let found = groups(text);
+
+    assert_eq!(found.len(), 1, "{found:?}");
+}
+
+#[test]
+fn a_concatenation_of_three_stays_apart() {
+    let text = "\
+graph(%x: f32[4], %y: f32[4], %z: f32[4]) {
+  %0 = concat<axis=0> %x, %y, %z : f32[12]
+  %1 = neg %0 : f32[12]
+  return %1
+}
+";
+
+    assert_eq!(groups(text), [vec![0], vec![1]]);
+}
+
+#[test]
+fn a_product_keeps_its_epilogue_and_not_the_slice_the_epilogue_reads() {
+    let text = "\
+graph(%z: f32[4, 12], %x: f32[4, 8], %w: f32[8, 6]) {
+  %0 = slice<axes=[[1, 6, 1, 6]]> %z : f32[4, 6]
+  %1 = matmul %x, %w : f32[4, 6]
+  %2 = add %0, %1 : f32[4, 6]
+  return %2
+}
+";
+
+    assert_eq!(groups(text), [vec![0], vec![1, 2]]);
+}
+
+#[test]
+fn a_product_read_beside_a_join_stays_apart_from_it() {
+    let text = "\
+graph(%x: f32[4, 8], %w: f32[8, 6], %y: f32[4, 6]) {
+  %0 = matmul %x, %w : f32[4, 6]
+  %1 = neg %0 : f32[4, 6]
+  %2 = concat<axis=1> %1, %y : f32[4, 12]
+  %3 = exp %2 : f32[4, 12]
+  return %3
+}
+";
+
+    assert_eq!(groups(text), [vec![0], vec![1, 2, 3]]);
+}
+
+#[test]
+fn a_reduction_does_not_read_through_a_slice() {
+    let text = "\
+graph(%x: f32[4, 8]) {
+  %0 = slice<axes=[[1, 0, 1, 4]]> %x : f32[4, 4]
+  %1 = neg %0 : f32[4, 4]
+  %2 = reduce_sum<axes=[1], keep_dims=drop> %1 : f32[4]
+  return %2
+}
+";
+
+    assert_eq!(groups(text), [vec![0], vec![1, 2]]);
+}
+
+#[test]
+fn attention_reads_through_a_slice_but_not_the_arithmetic_before_it() {
+    let text = "\
+graph(%x: f16[2, 9, 2, 8], %k: f16[2, 8, 2, 8], %v: f16[2, 8, 2, 8]) {
+  %0 = neg %x : f16[2, 9, 2, 8]
+  %1 = slice<axes=[[1, 1, 1, 8]]> %0 : f16[2, 8, 2, 8]
+  %2 = attention<layout=sequence_major, mask=none, causality=causal, past=absent, present=absent, nonpad_lengths=absent, scale=0.5, precision=f32> %1, %k, %v : f16[2, 8, 2, 8]
+  return %2
+}
+";
+
+    assert_eq!(groups(text), [vec![0], vec![1, 2]]);
+}
+
+/// `levels` times in a row, the halves of a vector added together.
+fn folded_halves(levels: usize) -> String {
+    let level = |at: usize| {
+        let read = at
+            .checked_sub(1)
+            .map_or_else(|| "%x".to_owned(), |before| format!("%{}", 3 * before + 2));
+        let [low, high, sum] = [0, 1, 2].map(|offset| 3 * at + offset);
+        let half = 32 >> (at + 1);
+        format!(
+            "  %{low} = slice<axes=[[0, 0, 1, {half}]]> {read} : f32[{half}]
+  %{high} = slice<axes=[[0, {half}, 1, {half}]]> {read} : f32[{half}]
+  %{sum} = add %{low}, %{high} : f32[{half}]
+"
+        )
+    };
+    let lines: String = (0..levels).map(level).collect();
+    format!("graph(%x: f32[32]) {{\n{lines}  return %{}\n}}\n", 3 * levels - 1)
+}
+
+#[test]
+fn a_loop_holds_at_most_four_of_a_chain_of_slices() {
+    let is_slice = |node: &&usize| *node % 3 != 2;
+
+    let found = groups(&folded_halves(4));
+
+    let most = found.iter().map(|group| group.iter().filter(is_slice).count()).max();
+    assert_eq!(most, Some(4), "{found:?}");
+}

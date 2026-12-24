@@ -2,10 +2,11 @@
 
 use super::partitioner::Partitioner;
 use super::policy::{
-    DepthStride, Role, TransposedDepth, depth_axis, reads_through_transpose, role, takes_into_reads,
+    DepthStride, Host, Role, TransposedDepth, depth_axis, reads_through_transpose, role,
+    takes_into_reads,
 };
 use ptxc_core::Axis;
-use ptxc_graph::{Graph, NodeId, Op, PartitionError, Partitioned, Use, ValueId};
+use ptxc_graph::{Graph, Node, NodeId, Op, PartitionError, Partitioned, Use, ValueId};
 use std::collections::{HashMap, HashSet};
 
 /// XLA's producer-consumer fusion, greedily (D82): each group, taken from
@@ -58,7 +59,9 @@ impl<'g> Groups<'g> {
         self.members.into_iter().filter(|members| !members.is_empty()).collect()
     }
 
-    /// A group computing a value `group` reads that `group` may absorb.
+    /// A group computing a value `group` reads that `group` may absorb,
+    /// regions and joins last: a group holding one takes no anchor, whose
+    /// epilogue it could otherwise have become.
     fn absorbable_producer(&self, group: usize) -> Option<usize> {
         let producers: HashSet<usize> = self.members[group]
             .iter()
@@ -69,7 +72,9 @@ impl<'g> Groups<'g> {
             .collect();
         let mut producers: Vec<usize> = producers.into_iter().collect();
         producers.sort_unstable();
-        producers.into_iter().find(|&producer| self.absorbs(group, producer))
+        let (picks, others): (Vec<usize>, Vec<usize>) =
+            producers.into_iter().partition(|&producer| self.roles(producer).any(Role::picks));
+        others.into_iter().chain(picks).find(|&producer| self.absorbs(group, producer))
     }
 
     /// Whether `group` may absorb `producer`: every reader of what
@@ -83,11 +88,13 @@ impl<'g> Groups<'g> {
         let Some(readers) = self.readers(producer, group) else { return false };
         let reduces = roles.iter().any(|role| matches!(role, Role::Anchor(_)));
         if !reduces {
-            let taken = readers.iter().all(|&(reader, _)| self.takes_into_reads(reader, &roles));
+            let host = self.host(group);
+            let taken =
+                readers.iter().all(|&(reader, _)| self.takes_into_reads(reader, host, &roles));
             return taken && self.products_read_through(group, producer);
         }
-        let anchored = self.roles(group).any(|role| matches!(role, Role::Anchor(_)));
-        !anchored && readers.iter().all(|&(reader, value)| self.reads_elementwise(reader, value))
+        self.host(group) == Host::Loop { picks: 0 }
+            && readers.iter().all(|&(reader, value)| self.reads_elementwise(reader, value))
     }
 
     /// Each node of `group` reading a value `producer` computes, with the
@@ -117,8 +124,8 @@ impl<'g> Groups<'g> {
 
     /// Whether `reader` may have a group of ops of `roles` inlined into its
     /// loads.
-    fn takes_into_reads(&self, reader: NodeId, roles: &[Role]) -> bool {
-        self.graph.node(reader).is_some_and(|node| takes_into_reads(node.op(), roles))
+    fn takes_into_reads(&self, reader: NodeId, host: Host, roles: &[Role]) -> bool {
+        self.graph.node(reader).is_some_and(|node| takes_into_reads(node, host, roles))
     }
 
     /// Whether every product of `group` reading an operand through a
@@ -185,13 +192,24 @@ impl<'g> Groups<'g> {
     fn reads_elementwise(&self, reader: NodeId, value: ValueId) -> bool {
         let Some(node) = self.graph.node(reader) else { return false };
         let shape = |value: ValueId| self.graph.value(value).ty().shape();
-        role(node.op()) == Role::Elementwise
+        role(node) == Role::Elementwise
             && node.outputs().iter().all(|&output| shape(output) == shape(value))
+    }
+
+    /// What `group` is built around.
+    fn host(&self, group: usize) -> Host {
+        let nodes = self.members[group].iter().filter_map(|&node| self.graph.node(node));
+        let anchor = nodes.into_iter().find(|node| matches!(role(node), Role::Anchor(_)));
+        match anchor.map(Node::op) {
+            Some(Op::Attention(_)) => Host::Attention,
+            Some(_) => Host::Anchored,
+            None => Host::Loop { picks: self.roles(group).filter(|role| role.picks()).count() },
+        }
     }
 
     /// The roles of `group`'s ops.
     fn roles(&self, group: usize) -> impl Iterator<Item = Role> + '_ {
-        self.members[group].iter().filter_map(|&node| Some(role(self.graph.node(node)?.op())))
+        self.members[group].iter().filter_map(|&node| Some(role(self.graph.node(node)?)))
     }
 
     /// Moves `producer`'s nodes into `group`.
