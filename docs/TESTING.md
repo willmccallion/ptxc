@@ -247,6 +247,18 @@ The same bf16 reference checks the model's cached forms (D161): the sequence
 read in prompt runs, full and short of full, and single tokens, each run's
 logits against PyTorch's after that position of the whole sequence.
 
+Its int8-weights forms (D170, D171) are checked twice. The one that computes
+in f32 is held to ONNX Runtime's logits on the same file. ONNX Runtime's CPU
+has no bf16 `DequantizeLinear`, so the one that computes in bf16 is held to
+the same model with its weights dequantized first, whose kernels are those
+the bf16 reference checks, whole and through its cache:
+
+```
+cargo run --release -p ptxc-cli -- quantize data/models/qwen3/model.onnx --weights-only int8 -o data/models/qwen3-f32-int8/model.onnx
+cargo run --release -p ptxc-cli -- quantize data/models/qwen3-bf16/model.onnx --weights-only int8 -o data/models/qwen3-bf16-int8/model.onnx
+uv run --project baselines ptxc-baselines reference --model data/models/qwen3-f32-int8/model.onnx --inputs qwen3-batch1-sequence128-seed0
+```
+
 The int8 QDQ models are quantized from the f32 exports with ONNX
 Runtime's quantizer, configured as TensorRT needs (D124), the FP8 ones
 with NVIDIA's max-scaled recipe (D122), both calibrated on ImageNetV2
