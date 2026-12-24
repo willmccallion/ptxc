@@ -213,6 +213,27 @@ fn an_integer_cast_to_bf16_rounds_once() {
     check_against_interpreter(compute, &[vector(values)]);
 }
 
+/// Every `i8` and `u8`, stored in the type it is cast to and widened from it.
+#[test]
+fn every_8_bit_integer_casts_to_each_narrow_float_as_the_interpreter_casts_it() {
+    let bytes = [
+        (DType::I8, vector((i8::MIN..=i8::MAX).collect::<Vec<_>>())),
+        (DType::U8, vector((u8::MIN..=u8::MAX).collect::<Vec<_>>())),
+    ];
+    for (from, values) in bytes {
+        for to in [DType::F16, DType::Bf16, DType::F8E4M3Fn, DType::F8E5M2] {
+            for overflow in [Overflow::Saturate, Overflow::NonFinite] {
+                let stored = elementwise(&[from], 256, |x| cast(to, overflow, &x[0]));
+                let widened = elementwise(&[from], 256, |x| {
+                    cast(DType::F32, Overflow::NonFinite, &cast(to, overflow, &x[0]))
+                });
+                check_against_interpreter(stored, std::slice::from_ref(&values));
+                check_against_interpreter(widened, std::slice::from_ref(&values));
+            }
+        }
+    }
+}
+
 #[test]
 fn an_f16_add_rounds_to_half_precision() {
     let a: Vec<F16> = (0..300_u16).map(|n| F16::from_f32(f32::from(n) * 0.37)).collect();
