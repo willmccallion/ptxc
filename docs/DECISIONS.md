@@ -4368,3 +4368,16 @@ the old one.
 - **Other models,** all of #394 against the tree before it: BERT-base is 4
   to 10% faster at a batch of 1, 2 to 3% at 8 and up to 1.5% at 32, ResNet-50
   up to 2% and GPT-2 unchanged. Nothing is slower by more than 0.2%.
+
+## D165. Attention swizzles the tiles it stages
+
+- **Context:** the tensor-core attention kernel (D116) staged Q, K and V
+  row-major. The eight rows an `ldmatrix` reads of a 128-deep tile lie 256
+  bytes apart, so they fall in the same shared-memory banks and are read one
+  after another. The matrix products' tiles have been swizzled since D66.
+- **Choice:** the rule swizzles each staged tile by its row length, as
+  FlashAttention-2's layouts do, with the products' own helper.
+- **Reason:** the rows an `ldmatrix` reads fall in different banks. In
+  development timings every shape tried of Qwen3-0.6B, GPT-2 and BERT-base
+  was faster at every step of keys and number of stages, long prompts most,
+  with the outputs unchanged.
