@@ -36,6 +36,24 @@ pub(super) struct Run {
     copy: RunCopy,
 }
 
+impl Run {
+    /// The elements copied at once, if the run is cast on its way into a
+    /// widened tile.
+    pub(super) fn widened_length(self) -> Option<u64> {
+        (self.copy == RunCopy::Widened).then_some(self.length)
+    }
+}
+
+/// Where a run is copied from and to.
+pub(super) struct RunPlace {
+    /// Its first element's position in the tile's buffer.
+    pub(super) target: ExprId,
+    /// The input's buffer, and its first element's position there.
+    pub(super) source: (BufferId, ExprId),
+    /// The conditions for it to lie in the input.
+    pub(super) in_input: Vec<Condition>,
+}
+
 impl Lowerer<'_, '_> {
     /// `body` after a barrier, the filling of `tiles` for the iteration of
     /// `var`'s loop, where it needs them, a wait for their asynchronous
@@ -75,16 +93,39 @@ impl Lowerer<'_, '_> {
     /// `r` by thread `r mod T` in round `r div T`, for `T` threads. A tile
     /// no larger than the block takes one round, with no loop.
     pub(super) fn fill(&mut self, tile: &Tile, run: Run, start: Option<ExprId>) -> Stmt {
-        let runs = Dim::new(tile_size(&tile.extents) / run.length);
-        // Validation's thread count is at least 1: an empty loop cannot be bound.
-        let rounds = Dim::new(runs.get().div_ceil(u64::from(tile.threads.get())));
+        self.each_round(tile, run, ForKind::Serial, |this, round| {
+            this.fill_round(tile, round, (run, start), |this, place| match run.copy {
+                RunCopy::Async => Stmt::AsyncCopy {
+                    target: tile.buffer,
+                    target_index: place.target,
+                    source: place.source.0,
+                    source_index: place.source.1,
+                    run: Dim::new(run.length),
+                    bounds: place.in_input,
+                },
+                RunCopy::Widened => this.widened_run_copy(tile, run.length, place),
+                RunCopy::Direct => this.element_copy(tile, place),
+            })
+        })
+    }
+
+    /// `copy` in each round of the block's threads over `tile` in runs of
+    /// `run`, in a loop of `kind`, or with no loop where one round is all.
+    pub(super) fn each_round(
+        &mut self,
+        tile: &Tile,
+        run: Run,
+        kind: ForKind,
+        copy: impl FnOnce(&mut Self, (ExprId, Dim)) -> Stmt,
+    ) -> Stmt {
+        let rounds = rounds(tile, run);
         if rounds.get() == 1 {
             let only = self.constant(0);
-            return self.fill_round(tile, (only, rounds), (run, start));
+            return copy(self, (only, rounds));
         }
-        let (round_var, round) = self.fill_var(tile.tensor, "fill", rounds);
-        let copy = self.fill_round(tile, (round, rounds), (run, start));
-        Stmt::For { var: round_var, extent: rounds, kind: ForKind::Serial, body: Box::new(copy) }
+        let (var, round) = self.fill_var(tile.tensor, "fill", rounds);
+        let body = Box::new(copy(self, (round, rounds)));
+        Stmt::For { var, extent: rounds, kind, body }
     }
 
     /// How `tile` is copied: in the longest of `RUN_BYTES`, or of
@@ -127,15 +168,16 @@ impl Lowerer<'_, '_> {
             && self.runs_in_input(tile, length)
     }
 
-    /// Each thread's copy of its run of `tile` in `round` of `rounds`, into
+    /// Each thread's `copy` of its run of `tile` in `round` of `rounds`, into
     /// the buffer from `start`. A run starts at a multiple of its length in
     /// rows of the tile and the input whose extents are multiples of it, so
     /// its first element's bounds are all of its elements'.
-    fn fill_round(
+    pub(super) fn fill_round(
         &mut self,
         tile: &Tile,
         (round, rounds): (ExprId, Dim),
         (run, start): (Run, Option<ExprId>),
+        copy: impl FnOnce(&mut Self, RunPlace) -> Stmt,
     ) -> Stmt {
         let index = self.tile_element(round, rounds);
         let first = self.scaled(index, run.length);
@@ -152,21 +194,8 @@ impl Lowerer<'_, '_> {
             in_input.extend(self.open_bounds(value, bound));
         }
         // Unsimplified, so the guard on the run's index bounds the copy.
-        let target_index = start.map_or(place, |start| self.kernel.exprs.add(start, place));
-        let copy = match run.copy {
-            RunCopy::Async => Stmt::AsyncCopy {
-                target: tile.buffer,
-                target_index,
-                source: source.0,
-                source_index: source.1,
-                run: Dim::new(run.length),
-                bounds: in_input,
-            },
-            RunCopy::Widened => {
-                self.widened_run_copy(tile, run.length, (target_index, source), in_input)
-            }
-            RunCopy::Direct => self.element_copy(tile, (target_index, source), in_input),
-        };
+        let target = start.map_or(place, |start| self.kernel.exprs.add(start, place));
+        let copy = copy(self, RunPlace { target, source, in_input });
         self.within(index, Dim::new(tile_size(&tile.extents) / run.length), copy)
     }
 
@@ -177,12 +206,8 @@ impl Lowerer<'_, '_> {
     /// left unguarded (D76), over a tile overhanging its input reads zeros
     /// there. From an empty input only that is stored, as there is nothing
     /// to copy.
-    fn element_copy(
-        &self,
-        tile: &Tile,
-        (first, (buffer, position)): (ExprId, (BufferId, ExprId)),
-        in_input: Vec<Condition>,
-    ) -> Stmt {
+    fn element_copy(&self, tile: &Tile, place: RunPlace) -> Stmt {
+        let RunPlace { target: first, source: (buffer, position), in_input } = place;
         let value = self.widened(tile, ValueExpr::Load { buffer, index: position });
         let copied = Stmt::Store { buffer: tile.buffer, index: first, value };
         let guarded = guarded_by(in_input, copied);
@@ -200,7 +225,7 @@ impl Lowerer<'_, '_> {
     }
 
     /// `id * factor`, left unsimplified for `id`'s guard to bound it.
-    fn scaled(&mut self, id: ExprId, factor: u64) -> ExprId {
+    pub(super) fn scaled(&mut self, id: ExprId, factor: u64) -> ExprId {
         if factor == 1 {
             return id;
         }
@@ -348,6 +373,13 @@ impl Lowerer<'_, '_> {
         }
         open
     }
+}
+
+/// The rounds in which the block's threads copy `tile`, a run of `run` each.
+pub(super) fn rounds(tile: &Tile, run: Run) -> Dim {
+    let runs = tile_size(&tile.extents) / run.length;
+    // Validation's thread count is at least 1: an empty loop cannot be bound.
+    Dim::new(runs.div_ceil(u64::from(tile.threads.get())))
 }
 
 /// The bytes one step of coordinate `along` moves in `tile`'s buffer.

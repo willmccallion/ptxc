@@ -5,10 +5,10 @@
 
 use super::cache::Tile;
 use super::context::Lowerer;
-use super::fill::guarded_by;
+use super::fill::{Run, RunPlace, guarded_by, rounds};
 use crate::compute::Scalar;
 use crate::expr::ExprId;
-use crate::stmt::{BufferId, Condition, ForKind, MemScope, Stmt, ValueExpr};
+use crate::stmt::{BufferId, ForKind, MemScope, Stmt, ValueExpr};
 use ptxc_core::float::Overflow;
 use ptxc_core::{DType, Dim};
 
@@ -25,48 +25,103 @@ pub(super) fn widened_runs(held: DType) -> impl Iterator<Item = u64> {
     RUNS.into_iter().filter(move |run| run * held.element_size().get() <= VECTOR_BYTES)
 }
 
+/// The fill of a widened tile in two parts, so other work can run between
+/// them: `load` puts each thread's bytes in the registers `bytes`, and
+/// `store` widens them into the tile.
+pub(super) struct SplitFill {
+    pub(super) bytes: BufferId,
+    pub(super) load: Stmt,
+    pub(super) store: Stmt,
+}
+
+/// The `length` elements from `first` in the registers `bytes`: a run on
+/// its way into a widened tile.
+#[derive(Clone, Copy)]
+struct HeldRun {
+    bytes: BufferId,
+    first: ExprId,
+    length: u64,
+}
+
 impl Lowerer<'_, '_> {
-    /// `tile`'s run of `length` elements from `place` stored from
-    /// `source`'s, widened, where every one of `in_input` holds, and as
-    /// zeros where one fails.
-    pub(super) fn widened_run_copy(
+    /// `tile`'s run of `length` elements at `place` stored from its
+    /// source's, widened, or as zeros where it lies outside the input.
+    pub(super) fn widened_run_copy(&mut self, tile: &Tile, length: u64, place: RunPlace) -> Stmt {
+        let bytes = self.run_bytes(tile, length);
+        let held = HeldRun { bytes, first: self.constant(0), length };
+        let target = place.target;
+        let copy = vec![self.load_run(tile, held, place), self.store_run(tile, held, target)];
+        Stmt::Alloc { buffer: bytes, body: Box::new(Stmt::Seq(copy)) }
+    }
+
+    /// `fill`'s copies of `tile` in runs of `run`, `length` elements each,
+    /// in two parts, a thread's runs of every round held between them.
+    pub(super) fn split_fill(
         &mut self,
         tile: &Tile,
-        length: u64,
-        (place, (source, position)): (ExprId, (BufferId, ExprId)),
-        in_input: Vec<Condition>,
-    ) -> Stmt {
+        (run, length): (Run, u64),
+        start: Option<ExprId>,
+    ) -> SplitFill {
+        let bytes = self.run_bytes(tile, length * rounds(tile, run).get());
+        let each_run = |this: &mut Self, part: fn(&mut Self, &Tile, HeldRun, RunPlace) -> Stmt| {
+            this.each_round(tile, run, ForKind::Unrolled, |this, round| {
+                let first = this.scaled(round.0, length);
+                let held = HeldRun { bytes, first: this.simplify(first), length };
+                this.fill_round(tile, round, (run, start), |this, place| {
+                    part(this, tile, held, place)
+                })
+            })
+        };
+        let load = each_run(self, Self::load_run);
+        let store =
+            each_run(self, |this, tile, held, place| this.store_run(tile, held, place.target));
+        SplitFill { bytes, load, store }
+    }
+
+    /// Registers for `size` elements of `tile`'s input.
+    fn run_bytes(&mut self, tile: &Tile, size: u64) -> BufferId {
         let input = &self.compute.inputs()[tile.tensor];
-        let (name, stored) = (input.name.clone(), input.dtype);
-        let bytes = self.scratch(&format!("{name}_bytes"), stored, MemScope::Local, length);
-        let wide = self.scratch(&format!("{name}_wide"), tile.held, MemScope::Local, length);
+        let (name, stored) = (format!("{}_bytes", input.name), input.dtype);
+        self.scratch(&name, stored, MemScope::Local, size)
+    }
+
+    /// `held` loaded from `place`'s source, or zeros where it lies outside
+    /// the input.
+    fn load_run(&mut self, tile: &Tile, held: HeldRun, place: RunPlace) -> Stmt {
+        let RunPlace { source: (source, position), in_input, .. } = place;
         let mut steps = Vec::new();
         if !in_input.is_empty() {
-            let zero = ValueExpr::Const(Scalar::zero(stored));
-            steps.push(self.each_of_run(tile, length, ForKind::Vectorized, |_, at| Stmt::Store {
-                buffer: bytes,
-                index: at,
-                value: zero,
+            let zero = ValueExpr::Const(Scalar::zero(self.compute.inputs()[tile.tensor].dtype));
+            steps.push(self.each_of_run(tile, held.length, ForKind::Vectorized, |this, at| {
+                let index = this.kernel.exprs.add(held.first, at);
+                Stmt::Store { buffer: held.bytes, index, value: zero }
             }));
         }
-        let load = self.each_of_run(tile, length, ForKind::Vectorized, |this, at| {
-            let index = this.kernel.exprs.add(position, at);
-            let value = ValueExpr::Load { buffer: source, index };
-            Stmt::Store { buffer: bytes, index: at, value }
+        let load = self.each_of_run(tile, held.length, ForKind::Vectorized, |this, at| {
+            let index = this.kernel.exprs.add(held.first, at);
+            let from = this.kernel.exprs.add(position, at);
+            let value = ValueExpr::Load { buffer: source, index: from };
+            Stmt::Store { buffer: held.bytes, index, value }
         });
         steps.push(guarded_by(in_input, load));
-        steps.push(self.each_of_run(tile, length, ForKind::Unrolled, |this, at| {
-            let value = this.widened(tile, ValueExpr::Load { buffer: bytes, index: at });
+        Stmt::Seq(steps)
+    }
+
+    /// `held` widened and stored in `tile`'s buffer from `target`.
+    fn store_run(&mut self, tile: &Tile, held: HeldRun, target: ExprId) -> Stmt {
+        let name = format!("{}_wide", self.compute.inputs()[tile.tensor].name);
+        let wide = self.scratch(&name, tile.held, MemScope::Local, held.length);
+        let widen = self.each_of_run(tile, held.length, ForKind::Unrolled, |this, at| {
+            let index = this.kernel.exprs.add(held.first, at);
+            let value = this.widened(tile, ValueExpr::Load { buffer: held.bytes, index });
             Stmt::Store { buffer: wide, index: at, value }
-        }));
-        steps.push(self.each_of_run(tile, length, ForKind::Vectorized, |this, at| {
-            let index = this.kernel.exprs.add(place, at);
+        });
+        let store = self.each_of_run(tile, held.length, ForKind::Vectorized, |this, at| {
+            let index = this.kernel.exprs.add(target, at);
             let value = ValueExpr::Load { buffer: wide, index: at };
             Stmt::Store { buffer: tile.buffer, index, value }
-        }));
-        [wide, bytes]
-            .into_iter()
-            .fold(Stmt::Seq(steps), |body, buffer| Stmt::Alloc { buffer, body: Box::new(body) })
+        });
+        Stmt::Alloc { buffer: wide, body: Box::new(Stmt::Seq(vec![widen, store])) }
     }
 
     /// `body` of each of `length` elements, in a loop of `kind`.
