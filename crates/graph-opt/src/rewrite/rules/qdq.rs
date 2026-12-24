@@ -1,6 +1,7 @@
 //! Folds dequantize, compute, quantize chains into quantized compute ops.
 
 use super::quantize_moves::quantize_moves;
+use super::weight_scales::weight_scales;
 use crate::rewrite::grids::GridGuard;
 use crate::rewrite::pattern::{Capture, Pattern};
 use crate::rewrite::rule::{Guard, RewriteRule};
@@ -38,7 +39,9 @@ const OUTPUT: Capture = Capture("y");
 ///   rounded onto that grid;
 /// - a convolution of FP8 input and weights dequantized, with or without
 ///   a float bias, is a `QConv` with a float result, as TensorRT folds FP8
-///   convolutions; the products sum in f32 on FP8 tensor cores.
+///   convolutions; the products sum in f32 on FP8 tensor cores;
+/// - what is left of 8-bit weights' dequantizations, read beside a float
+///   operand, is applied to what reads them, by `weight_scales`.
 ///
 /// A rule whose op the type rule refuses does not apply: a requantized
 /// product of FP8 operands, or a grid varying along an axis the quantized
@@ -74,6 +77,7 @@ pub(crate) fn qdq() -> Vec<RewriteRule> {
         quantized_conv("float-biased-conv", ConvBias::Float),
         quantized_conv("quantized-conv", ConvBias::Absent),
     ]);
+    rules.extend(weight_scales());
     rules
 }
 

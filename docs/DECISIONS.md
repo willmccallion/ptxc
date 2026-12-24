@@ -4483,3 +4483,23 @@ the old one.
     bf16. Each is rounded up, so no weight is clipped.
 - **Cost:** f16 and bf16 models need opset 19, the first whose
   `DequantizeLinear` takes their scales.
+
+## D171. A product by dequantized int8 weights is scaled after its sums
+
+- **Context:** a weights-only model (D170) reads its int8 weights through a
+  `DequantizeLinear`. Run as written, that writes every weight in bf16 to
+  memory and reads it again, more traffic than bf16 weights cost.
+- **Options:**
+  - dequantize each weight as the product loads it;
+  - a quantized product of a float operand, a new op in every stage;
+  - multiply by the integers and scale each output channel's sum.
+- **Choice:** the last, as rewrites into ops ptxc already has:
+  `MatMul(x, Cast(w)) * scales`. One multiplication for each sum replaces one
+  for each weight, and the scale joins the product's epilogue.
+  - **An embedding** gathers its int8 rows and their scales, then multiplies.
+    A tied output layer, its transpose, scales each token's sum.
+  - **Only f32 and bf16 products** are rewritten. An unscaled sum is up to
+    127 weights' scales larger than the product, which f16's range may not
+    hold, so an f16 model dequantizes its weights at run time.
+- **Cost:** the product is rounded before its scale as well as after it. The
+  weights are no longer rounded, as int8 is exact in bf16.

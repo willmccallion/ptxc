@@ -250,6 +250,10 @@ them, lowering gives a reshape a copy stage like any other op.
   which would otherwise dequantize constant weights. A rule applies only
   if the op it builds passes its type rule, so a requantized product of
   FP8 operands, say, stays a float one.
+  - **8-bit weights read beside float values** (`rules/weight_scales.rs`,
+    D171), as a weights-only model reads them, are multiplied off their
+    grid: `MatMul(x, Dequantize(w))` is `MatMul(x, Cast(w)) * scales`, and a
+    `Gather` of dequantized rows scales the rows it gathers.
 - **Channel padding** (D141) pads a convolution input whose channels at a
   position are not whole 4-byte words, such as an f16 image's three, with
   zero channels and zero weights, so its tiles copy channels in runs.

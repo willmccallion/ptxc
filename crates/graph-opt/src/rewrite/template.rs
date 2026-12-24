@@ -2,22 +2,25 @@
 
 mod quantized;
 mod replacement;
+mod scales;
 
 use super::pattern::{Bindings, Capture};
 use crate::attention::{constant_scalar, fused_attention};
 use ptxc_core::float::{Bf16, F16, Overflow};
 use ptxc_core::{Axis, DType, Dim, HostTensor, Shape, TensorData};
 use ptxc_graph::{
-    AttentionAttrs, AttentionLayout, AttentionMask, Graph, LayerNormAttrs, LayerNormKind, Layout,
-    Op, QuantizeAttrs, StashType, TensorType, TransposeAttrs, ValueDef,
+    AttentionAttrs, AttentionLayout, AttentionMask, CastAttrs, DequantizeAttrs, Graph,
+    LayerNormAttrs, LayerNormKind, Layout, Op, QuantizeAttrs, StashType, TensorType,
+    TransposeAttrs, ValueDef,
 };
 use ptxc_interp::evaluate_op;
 
-use quantized::bias_grid;
 pub(crate) use quantized::{
     ProductOperand, QuantizedTemplate, accumulator_scale, dequantized_params, quantized_params,
 };
+use quantized::{bias_grid, permuted};
 pub(crate) use replacement::Replacement;
+pub(crate) use scales::ScaledAxis;
 
 /// What a match is replaced with, as MLIR's declarative rewrites build
 /// their result ops.
@@ -51,6 +54,14 @@ pub(crate) enum Template {
         /// Its weights' dequantization.
         weights: Capture,
     },
+    /// The scales of the captured dequantization, whose zero points are all
+    /// zero, in its type.
+    Scales {
+        /// The dequantization.
+        of: Capture,
+        /// The axis they vary along.
+        along: ScaledAxis,
+    },
 }
 
 /// The op of a node a template builds.
@@ -77,6 +88,16 @@ pub(crate) enum OpTemplate {
         inner: Capture,
         /// The value the second gives.
         outer: Capture,
+    },
+    /// A cast to the captured value's element type.
+    CastLike(Capture),
+    /// The captured dequantization, of its input read through the captured
+    /// transpose of its result.
+    DequantizedTransposed {
+        /// The dequantization.
+        dequantized: Capture,
+        /// The transpose reading it.
+        transposed: Capture,
     },
     /// A quantized op on the grids of captured quantization nodes.
     Quantized(QuantizedTemplate),
@@ -122,10 +143,14 @@ impl Template {
             Self::Epsilon { of, like } => {
                 let Op::BatchNorm(attrs) = producer_op(graph, bindings, of)? else { return None };
                 let dtype = graph.value(*bindings.get(like)?).ty().dtype();
-                float_scalar(dtype, attrs.epsilon.get()).map(Replacement::Constant)
+                float_tensor(dtype, Shape::scalar(), &[attrs.epsilon.get()])
+                    .map(Replacement::Constant)
             }
             Self::BiasOnGrid { bias, input, weights } => {
                 bias_on_grid(graph, bindings, [bias, input, weights]).map(Replacement::Constant)
+            }
+            Self::Scales { of, along } => {
+                scales::scales(graph, *bindings.get(of)?, *along).map(Replacement::Constant)
             }
         }
     }
@@ -171,19 +196,13 @@ impl OpTemplate {
                 *dims.last_mut()? = last;
                 Some(Op::Reshape(Shape::new(dims).ok()?))
             }
-            Self::Composed { inner, outer } => {
-                let (Op::Transpose(first), Op::Transpose(second)) =
-                    (producer_op(graph, bindings, inner)?, producer_op(graph, bindings, outer)?)
-                else {
-                    return None;
-                };
-                let permutation = second
-                    .permutation
-                    .iter()
-                    .map(|axis| first.permutation.get(axis.index()).copied());
-                Some(Op::Transpose(TransposeAttrs {
-                    permutation: permutation.collect::<Option<Vec<Axis>>>()?,
-                }))
+            Self::Composed { inner, outer } => composed(graph, bindings, [inner, outer]),
+            Self::CastLike(capture) => {
+                let dtype = graph.value(*bindings.get(capture)?).ty().dtype();
+                Some(Op::Cast(CastAttrs::new(dtype, Overflow::Saturate)))
+            }
+            Self::DequantizedTransposed { dequantized, transposed } => {
+                dequantized_transposed(graph, bindings, [dequantized, transposed])
             }
             Self::Quantized(quantized) => quantized.resolve(graph, bindings),
             Self::SequenceMajor { attention } => {
@@ -210,19 +229,50 @@ impl OpTemplate {
     }
 }
 
+/// The transpose doing `outer`'s transpose after `inner`'s.
+fn composed(graph: &Graph, bindings: &Bindings, [inner, outer]: [&Capture; 2]) -> Option<Op> {
+    let (Op::Transpose(first), Op::Transpose(second)) =
+        (producer_op(graph, bindings, inner)?, producer_op(graph, bindings, outer)?)
+    else {
+        return None;
+    };
+    let permutation =
+        second.permutation.iter().map(|axis| first.permutation.get(axis.index()).copied());
+    let permutation = permutation.collect::<Option<Vec<Axis>>>()?;
+    Some(Op::Transpose(TransposeAttrs { permutation }))
+}
+
+/// The dequantization `dequantized`, of its input transposed as
+/// `transposed` transposes its result.
+fn dequantized_transposed(
+    graph: &Graph,
+    bindings: &Bindings,
+    [dequantized, transposed]: [&Capture; 2],
+) -> Option<Op> {
+    let (Op::Dequantize(attrs), Op::Transpose(transpose)) =
+        (producer_op(graph, bindings, dequantized)?, producer_op(graph, bindings, transposed)?)
+    else {
+        return None;
+    };
+    let params = permuted(&attrs.params, &transpose.permutation)?;
+    Some(Op::Dequantize(DequantizeAttrs { params, output: attrs.output }))
+}
+
 /// The op of the node that gives the captured value.
 fn producer_op<'g>(graph: &'g Graph, bindings: &Bindings, capture: &Capture) -> Option<&'g Op> {
     let node = graph.producer(*bindings.get(capture)?)?;
     Some(graph.node(node)?.op())
 }
 
-/// `value` as a scalar of the float type `dtype`.
-fn float_scalar(dtype: DType, value: f32) -> Option<HostTensor> {
+/// `values`, each rounded to the float type `dtype`, as a tensor of
+/// `shape`.
+fn float_tensor(dtype: DType, shape: Shape, values: &[f32]) -> Option<HostTensor> {
+    let values = values.iter().copied();
     let data: TensorData = match dtype {
-        DType::F32 => vec![value].into(),
-        DType::F16 => vec![F16::from_f32(value)].into(),
-        DType::Bf16 => vec![Bf16::from_f32(value)].into(),
+        DType::F32 => values.collect::<Vec<_>>().into(),
+        DType::F16 => values.map(F16::from_f32).collect::<Vec<_>>().into(),
+        DType::Bf16 => values.map(Bf16::from_f32).collect::<Vec<_>>().into(),
         _ => return None,
     };
-    HostTensor::new(Shape::scalar(), data).ok()
+    HostTensor::new(shape, data).ok()
 }

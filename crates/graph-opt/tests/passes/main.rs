@@ -20,6 +20,7 @@ mod rms_norm;
 mod sequence_major;
 mod simplify;
 mod unflattened_gemm;
+mod weight_scales;
 mod weights;
 
 use ptxc_graph::Graph;
