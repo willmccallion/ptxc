@@ -7,6 +7,7 @@ mod bias;
 mod calibrator;
 mod entropy;
 mod error;
+mod external;
 mod histogram;
 mod least_error;
 mod min_max;

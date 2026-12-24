@@ -3,13 +3,14 @@
 use ptxc_core::{Dim, HostTensor, Shape, TensorData};
 use ptxc_onnx::tensor_to_proto;
 use ptxc_onnx_proto::attribute_proto::AttributeType;
-use ptxc_onnx_proto::tensor_proto::DataType;
+use ptxc_onnx_proto::tensor_proto::{DataLocation, DataType};
 use ptxc_onnx_proto::tensor_shape_proto::{Dimension, dimension};
 use ptxc_onnx_proto::type_proto::{Tensor, Value};
 use ptxc_onnx_proto::{
-    AttributeProto, GraphProto, ModelProto, NodeProto, OperatorSetIdProto, TensorProto,
-    TensorShapeProto, TypeProto, ValueInfoProto,
+    AttributeProto, GraphProto, ModelProto, NodeProto, OperatorSetIdProto, StringStringEntryProto,
+    TensorProto, TensorShapeProto, TypeProto, ValueInfoProto,
 };
+use std::path::Path;
 
 pub(crate) fn f32_tensor(dims: &[u64], values: Vec<f32>) -> HostTensor {
     let shape = Shape::new(dims.iter().map(|&d| Dim::new(d)).collect()).unwrap();
@@ -18,6 +19,16 @@ pub(crate) fn f32_tensor(dims: &[u64], values: Vec<f32>) -> HostTensor {
 
 pub(crate) fn initializer(name: &str, dims: &[u64], values: Vec<f32>) -> TensorProto {
     tensor_to_proto(&f32_tensor(dims, values), name).unwrap()
+}
+
+/// `tensor`, f32, kept in a file of its own in `model_dir`.
+pub(crate) fn external(mut tensor: TensorProto, model_dir: &Path) -> TensorProto {
+    let file = format!("{}.bin", tensor.name());
+    std::fs::write(model_dir.join(&file), tensor.raw_data.take().unwrap()).unwrap();
+    tensor.data_location = Some(DataLocation::External as i32);
+    tensor.external_data =
+        vec![StringStringEntryProto { key: Some("location".to_owned()), value: Some(file) }];
+    tensor
 }
 
 pub(crate) fn value_info(name: &str, dims: &[i64]) -> ValueInfoProto {
