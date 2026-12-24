@@ -3,6 +3,7 @@
 pub(crate) mod conv_implicit_gemm;
 pub(crate) mod elementwise;
 pub(crate) mod flash;
+pub(crate) mod key_warps;
 pub(crate) mod matmul_loops;
 pub(crate) mod matmul_mma;
 pub(crate) mod matmul_shape;

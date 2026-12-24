@@ -31,27 +31,45 @@ struct Nest {
     order: Vec<LoopId>,
 }
 
-/// `schedule`'s loops by role, if it computes a softmax sum and each axis
-/// still has its own loop.
-fn row_major(schedule: &Schedule<Open>) -> Option<Nest> {
-    let compute = schedule.compute();
+/// A softmax sum's axes by role.
+pub(crate) struct SoftmaxAxes {
+    /// The spatial axes the logit reads.
+    pub(crate) rows: Vec<IterVarId>,
+    /// The keys.
+    pub(crate) key: IterVarId,
+    /// The axes the logit's product reduces over.
+    pub(crate) product: Vec<IterVarId>,
+    /// The other spatial axes: each row's output elements.
+    pub(crate) elements: Vec<IterVarId>,
+}
+
+/// `compute`'s axes by role, if it is a softmax sum.
+pub(crate) fn softmax_axes(compute: &ComputeDef) -> Option<SoftmaxAxes> {
     let Some(TensorExpr::SoftmaxSum { axis, logit, .. }) = softmax_sum(compute) else {
         return None;
     };
     let read = axes_read(compute, logit);
-    let (mut rows, mut keys, mut product, mut elements) = (vec![], vec![], vec![], vec![]);
+    let mut axes = SoftmaxAxes { rows: vec![], key: *axis, product: vec![], elements: vec![] };
     for (id, iter) in compute.iter_vars().iter_enumerated() {
-        let found = schedule.loops().loop_of(id)?;
-        let role = match iter.kind {
-            IterKind::Spatial if read.contains(&id) => &mut rows,
-            IterKind::Spatial => &mut elements,
-            IterKind::Reduce if id == *axis => &mut keys,
-            IterKind::Reduce => &mut product,
-        };
-        role.push(found);
+        match iter.kind {
+            IterKind::Spatial if read.contains(&id) => axes.rows.push(id),
+            IterKind::Spatial => axes.elements.push(id),
+            IterKind::Reduce if id == *axis => {}
+            IterKind::Reduce => axes.product.push(id),
+        }
     }
-    let order = [&rows[..], &keys, &product, &elements].concat();
-    Some(Nest { rows, order })
+    Some(axes)
+}
+
+/// `schedule`'s loops by role, if it computes a softmax sum and each axis
+/// still has its own loop.
+fn row_major(schedule: &Schedule<Open>) -> Option<Nest> {
+    let SoftmaxAxes { rows, key, product, elements } = softmax_axes(schedule.compute())?;
+    let loops = |axes: &[IterVarId]| -> Option<Vec<LoopId>> {
+        axes.iter().map(|&axis| schedule.loops().loop_of(axis)).collect()
+    };
+    let order = loops(&[&rows[..], &[key], &product, &elements].concat())?;
+    Some(Nest { rows: loops(&rows)?, order })
 }
 
 /// `compute`'s softmax sum, if its reduction is one.

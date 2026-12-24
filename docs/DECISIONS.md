@@ -4253,3 +4253,54 @@ the old one.
 - **Evidence for each op's rule:** every op the fuzzer generates, on every
   axis a rule covers, computed on the rows the rule names and compared to
   the bit with those rows of the whole output.
+
+## D162. A few queries' keys are shared between warps, up to a run-time length
+
+- **Context:** writing a token attends with one query a head over the whole
+  cache (#394). Tensor cores take 16 queries at a time, so the softmax sum
+  fell to a thread per row (D112): 16 threads on the GPU, 4.27 ms a layer of
+  Qwen3-0.6B at 512 keys, 119 of the token's 126 ms. And every kernel read
+  the cache whole, however little of it was filled.
+- **Options:**
+  - separate stages, as an eager framework runs it: scores, their softmax,
+    and the weighted sum, a GEMV each way. Three launches a layer, with the
+    scores written out and read back;
+  - one query padded to a tile of 16 on tensor cores: 16 times the work and
+    still one warp a head;
+  - the one pass of D111 with its keys shared between the warps of a block.
+- **Choice:** the last, the rule `key_warps`.
+  - **A block a row, a warp a share of its keys** on `threadIdx.y`. The
+    softmax sum folds: a warp's keys act as one key of its largest logit,
+    weighing their sum of exponentials. So each warp makes the pass over its
+    own keys, leaves its maximum, sum and weighted sums in shared memory,
+    and the first warp adds them up.
+  - **The product's depth and the output's elements take turns on the
+    lanes.** `Bind` lets a spatial and a reduction loop of one extent share
+    a thread axis, as TVM lets loops beside each other; validation accepts
+    it only here, where neither runs inside the other. Every lane needs each
+    score, so the lanes combine partial products by butterflies
+    (`LanePartner::Across`), which leave the sum in all 32 where D106's
+    halving leaves it in one.
+  - **Keys are taken in tiles,** as FlashAttention-2 folds a block of keys
+    at once: the unrolled key loops innermost. A tile's loads overlap, and
+    it rescales the sums once. It holds in every softmax sum's lowering; a
+    tile of one key is the pass as it was.
+  - **`visible` may be loaded** (D119): `nonpad_lengths` becomes the limit
+    rather than a bias on the scores, for full and trailing attention. Every
+    lowering then skips the keys past it with their loads. The verifier
+    takes a loaded integer to agree between threads as far as its position
+    does, since a kernel's inputs do not change while it runs.
+- **Measured** on the RTX 4060 Ti at a locked 2295 MHz, a layer's attention
+  over a cache of 2,304 keys, 16 heads of 128 reading 8 key heads in bf16:
+  11, 17 and 40 us with 128, 512 and 2,048 keys filled. At 2,048 the memory
+  alone takes 30. With one key a tile it is 14, 23 and 55; with 16 warps
+  rather than 32, nearly twice as long; and with both query heads of a key
+  head in one block, which halves the loads but leaves 8 blocks, 65 against
+  46.
+- **The default** is this rule up to 4,096 rows, from a sweep of f32
+  attention at 16 to 2,048 keys: at one row it is 10 to 170 times as fast as
+  a thread a row, at 4,096 still 1.1 to 1.6 times, and at 12,288 it is 0.5
+  to 0.7 times as fast from 64 keys on. The sweep's best warps a row fell from 32 to 4 as the
+  rows grew, about 1,024 over the grid, which the default aims for.
+- **Reading a prompt gains too:** 128 tokens into that cache took 12.1 ms
+  and take 7.5, the tensor-core kernel no longer staging the empty part.
