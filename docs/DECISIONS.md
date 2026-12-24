@@ -4126,3 +4126,44 @@ the old one.
   `baselines/engines/`, as each pins its own PyTorch, behind one worker;
   llama.cpp is timed by its own `llama-bench`. The engines report usage to
   their makers by default, and run here with `DO_NOT_TRACK=1`.
+
+## D159. Qwen3 runs through general rewrites and fusion, not ops of its own
+
+- **Context:** Transformers exports Qwen3-0.6B to 32 basic ONNX ops. ptxc
+  compiled them unmodified and correctly, but slowly: at 128 tokens in bf16
+  its kernels summed to 98.8 ms, nearly all of it in key and value heads
+  copied for each query head, which hid the attention from its fused kernel
+  (#391).
+- **Options for the rotary embedding,** the one block left in pieces after
+  attention and the norms were recognised, `x * cos + rotate_half(x) * sin`:
+  - ONNX's opset-23 `RotaryEmbedding` as an op of ptxc's, with a rule that
+    matches the written-out form, as ONNX Runtime fuses it: an op to import,
+    interpret and lower for one block of one family of models;
+  - letting fusion read through slices and concatenations, as XLA's does,
+    so the block's own arithmetic becomes one loop.
+- **Choice:**
+  - **RMS norms** written out in f32 become ONNX's `RMSNormalization`, which
+    already lowers with its mean as one chain (D143).
+  - **Repeated heads** go: attention over K and V reshaped, expanded and
+    reshaped to one copy a query head is grouped-query attention over the
+    heads themselves, as ONNX's `Attention` and ONNX Runtime's
+    `GroupQueryAttention` take them.
+  - **A slice, or a concatenation of two, fuses into the elementwise loop
+    reading it.** Not into a group with an anchor: a product's epilogue
+    loads its other operands as whole vectors, which a read at an offset
+    would break up. An anchor joins a group before any slice does, so no
+    product loses its epilogue to one.
+  - **A loop holds at most four of them.** Two slices that read one value
+    at different elements evaluate it twice, and a chain of such pairs
+    doubles at each link; XLA bounds the same growth by the code it emits.
+- **Result:** kernels at 128 tokens sum to 7.7 ms, in 454 kernels where
+  there were 848. Logits in bf16 lie 0.050 rms from PyTorch's in f32, where
+  PyTorch's own bf16 lies 0.079 away, or 0.058 through its fused attention.
+  Of the 14 benchmark programs compared, 13 are unchanged to the byte, and
+  f32 GPT-2 at batch 8 and 512 tokens takes the same time in two fewer
+  kernels.
+- **Reason:** the rotary block runs as one kernel without ptxc knowing its
+  name, and so does whatever else slices, joins and computes. A rule matches
+  one exporter's spelling; fusion does not depend on it.
+- **Supersedes:** D82, where slices and concatenations stayed apart from
+  elementwise loops.
