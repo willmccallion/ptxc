@@ -1,6 +1,6 @@
 //! Selects a vectorized loop that copies or clears a run of adjacent
-//! elements as one vector access, `.v4.b32` for 16 bytes and `.v2.b32` for
-//! 8, where every access the run makes starts aligned to its size, as a
+//! elements as one access, `.v4.b32` for 16 bytes, `.v2.b32` for 8 and
+//! `.b32` for 4, where every access the run makes starts aligned to its size, as a
 //! staged tile's fill makes them. A run copied into a local array held in
 //! registers loads straight into the array's registers, and one copied out
 //! of such an array stores straight from them.
@@ -28,7 +28,7 @@ pub(super) struct VectorRun {
 
 /// The run that `body`, run for each `var` below `extent`, copies as one
 /// vector access, if it can: `body` must store into `extent` adjacent
-/// elements, of 8 or 16 bytes in all, either each loaded from adjacent
+/// elements, of 4, 8 or 16 bytes in all, either each loaded from adjacent
 /// elements of a buffer, which verification makes its type, or zero. A
 /// local source is never held in registers, as its index is not constant.
 pub(super) fn vector_run(
@@ -39,7 +39,7 @@ pub(super) fn vector_run(
     let Stmt::Store { buffer: target, index, value } = only(body) else { return None };
     let dtype = kernel.buffers()[*target].dtype;
     let bytes = extent.get() * dtype.element_size().get();
-    if !matches!(bytes, 8 | 16) {
+    if !matches!(bytes, 4 | 8 | 16) {
         return None;
     }
     let source = match value {

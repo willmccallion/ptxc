@@ -4521,6 +4521,10 @@ the old one.
   `CacheRead` says where a load does.
   - `ComputeDef::widened_dtype` finds the type: every load of the tensor is
     cast to it, and it is a float type, so it holds each byte exactly.
+  - A thread fills a widened tile 8 elements at once, or 4: their bytes
+    loaded into registers as one access, cast there, and stored as another.
+    Codegen casts an 8-bit integer to f16 or bf16 through f32, which holds
+    it exactly, where a wider integer is first rounded to odd.
   - The tensor-core rule widens each operand stored narrower than its
     instruction's multiplicands. Swizzles, stages and `ldmatrix` rows are
     those of a bf16 tile.
