@@ -5,7 +5,7 @@ use super::policy::{
     DepthStride, Host, Role, TransposedDepth, depth_axis, reads_through_transpose, role,
     takes_into_reads,
 };
-use ptxc_core::Axis;
+use ptxc_core::{Axis, DType};
 use ptxc_graph::{Graph, Node, NodeId, Op, PartitionError, Partitioned, Use, ValueId};
 use std::collections::{HashMap, HashSet};
 
@@ -142,7 +142,24 @@ impl<'g> Groups<'g> {
 
     /// The role of `node`, node `id`.
     fn role(&self, id: NodeId, node: &Node) -> Role {
-        if self.updates.contains(&id) { Role::Update } else { role(node) }
+        if self.updates.contains(&id) {
+            Role::Update
+        } else if self.widens(node) {
+            Role::Widening
+        } else {
+            role(node)
+        }
+    }
+
+    /// Whether `node` casts 8-bit integers to a float type, each of which
+    /// but FP8 holds them exactly.
+    fn widens(&self, node: &Node) -> bool {
+        let Op::Cast(attrs) = node.op() else { return false };
+        let is_byte = |&value: &ValueId| {
+            matches!(self.graph.value(value).ty().dtype(), DType::I8 | DType::U8)
+        };
+        matches!(attrs.to(), DType::F32 | DType::F16 | DType::Bf16)
+            && node.operands().iter().all(is_byte)
     }
 
     /// Whether every product of `group` reading an operand through a

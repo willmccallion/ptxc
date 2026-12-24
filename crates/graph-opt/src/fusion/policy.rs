@@ -12,6 +12,9 @@ pub(super) enum Role {
     /// Each output element reads its operands at that element, broadcast:
     /// it fuses as an epilogue, or into the reads of its consumers.
     Elementwise,
+    /// It widens 8-bit integers to floats exactly: fused as elementwise ops
+    /// are, and into a product's reads, which then read the integers.
+    Widening,
     /// It moves elements without arithmetic; fused only into the reads of
     /// its consumers, where it costs nothing.
     Transpose,
@@ -45,7 +48,8 @@ impl Role {
 /// The kind of op a group is built around.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Anchor {
-    /// A matrix product: its operands must stay plain reads to be tiled.
+    /// A matrix product: its operands must stay plain reads, widened at
+    /// most, to be tiled.
     Product,
     /// A convolution or a pooling window: it reads its input padded.
     Window,
@@ -142,7 +146,9 @@ pub(super) fn takes_into_reads(
     let picks = roles.iter().filter(|role| role.picks()).count();
     let reshapes = roles.contains(&Role::Movement);
     match reader_role {
-        Role::Anchor(Anchor::Product) => roles.iter().all(|&role| role == Role::Transpose),
+        Role::Anchor(Anchor::Product) => {
+            roles.iter().all(|role| matches!(role, Role::Transpose | Role::Widening))
+        }
         Role::Anchor(Anchor::Window) | Role::Apart => false,
         Role::Anchor(Anchor::Reduction) if matches!(reader.op(), Op::Attention(_)) => only_moves,
         Role::Movement => only_moves,
@@ -151,6 +157,7 @@ pub(super) fn takes_into_reads(
         | Role::Region
         | Role::Join
         | Role::Elementwise
+        | Role::Widening
         | Role::Update
         | Role::Transpose => !reshapes && host.picks_more(picks),
     }

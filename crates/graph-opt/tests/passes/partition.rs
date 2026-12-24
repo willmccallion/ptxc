@@ -62,6 +62,46 @@ graph(%x: f32[4, 8], %w: f32[6, 8], %v: f32[8, 6]) {
     assert_eq!(groups(text), [vec![0, 1], vec![2], vec![3]]);
 }
 
+/// `%x` times `%w`, `[8, 6]` of `narrow`, cast to `wide`.
+fn cast_product(narrow: &str, wide: &str) -> String {
+    format!(
+        "\
+graph(%x: {wide}[4, 8], %w: {narrow}[8, 6]) {{
+  %0 = cast<to={wide}> %w : {wide}[8, 6]
+  %1 = matmul %x, %0 : {wide}[4, 6]
+  return %1
+}}
+"
+    )
+}
+
+#[test]
+fn a_product_reads_8_bit_integers_through_the_cast_that_widens_them() {
+    for (narrow, wide) in [("i8", "bf16"), ("i8", "f16"), ("u8", "f32")] {
+        assert_eq!(groups(&cast_product(narrow, wide)), [vec![0, 1]], "{narrow} to {wide}");
+    }
+}
+
+#[test]
+fn a_cast_that_is_no_widening_of_8_bit_integers_stays_out_of_a_product() {
+    for (narrow, wide) in [("bf16", "f32"), ("i32", "f32"), ("f32", "bf16")] {
+        assert_eq!(groups(&cast_product(narrow, wide)), [vec![0], vec![1]], "{narrow} to {wide}");
+    }
+}
+
+#[test]
+fn a_widening_cast_joins_elementwise_ops_as_any_other_does() {
+    let text = "\
+graph(%x: i8[4, 8], %y: bf16[4, 1]) {
+  %0 = cast<to=bf16> %x : bf16[4, 8]
+  %1 = mul %0, %y : bf16[4, 8]
+  return %1
+}
+";
+
+    assert_eq!(groups(text), [vec![0, 1]]);
+}
+
 #[test]
 fn elementwise_ops_feed_a_reduction_through_its_reads() {
     let text = "\
