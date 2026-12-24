@@ -2,6 +2,7 @@
 //! threshold from the values it takes on calibration data, and the QDQ
 //! model they produce, as ONNX Runtime's `quantize_static` writes it.
 
+mod added;
 mod bias;
 mod calibrator;
 mod entropy;
