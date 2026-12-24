@@ -7,17 +7,22 @@ use crate::device::device;
 use crate::programs::{compiled, run_program};
 use ptxc_compiler::Compilation;
 use ptxc_core::{Dim, HostTensor, TensorData, TokenId};
-use ptxc_graph::Graph;
+use ptxc_graph::{Graph, Op, ValueDef, ValueId};
 use ptxc_graph_opt::{PassManager, cached};
+use ptxc_interp::evaluate_op;
 use ptxc_onnx::{ImportOptions, import_model};
 use ptxc_runtime::{Decoder, Executor, LoadedProgram, load_together};
 use ptxc_target::{SmVersion, preset};
-use ptxc_testkit::models::{BERT_BASE_F16, GPT2_F16, ModelCheck, QWEN3, QWEN3_BF16, RESNET50_F16};
+use ptxc_testkit::models::{
+    BERT_BASE_F16, GPT2_F16, ModelCheck, QWEN3, QWEN3_BF16, QWEN3_BF16_INT8, QWEN3_F32_INT8,
+    RESNET50_F16,
+};
 use ptxc_testkit::quantized::{
     BERT_BASE_FP8_ACCURACY, BERT_BASE_INT8_ACCURACY, QuantizedCheck, RESNET50_FP8_ACCURACY,
     RESNET50_INT8_ACCURACY,
 };
 use ptxc_testkit::reading::{read_in_runs, row};
+use ptxc_testkit::reference::inputs as read_inputs;
 use std::path::Path;
 
 /// Compiles `check`'s model, runs it on the eager executor, and compares
@@ -62,6 +67,12 @@ fn qwen3_in_bf16_matches_pytorch() {
     matches_its_reference(&QWEN3_BF16);
 }
 
+#[test]
+#[ignore = "needs Qwen3 with int8 weights, its input set and its ONNX Runtime reference"]
+fn qwen3_on_int8_weights_matches_onnx_runtime() {
+    matches_its_reference(&QWEN3_F32_INT8);
+}
+
 /// The tokens a prompt run of Qwen3 reads.
 const PROMPT_CHUNK: usize = 32;
 
@@ -103,18 +114,18 @@ const LONG_CONTEXT: Dim = Dim::new(2048);
 /// Two thirds of the reference's tokens at once, then a few one by one.
 const PROMPT_THEN_TOKENS: [usize; 4] = [85, 1, 1, 1];
 
+/// Checks that the programs `check`'s model generates text with, each prompt
+/// one before tokens, give the logits `expected` holds after each position.
+///
 /// The logits after a token depend on none past it, so a reference of a
 /// shorter context judges them, whatever filler a run ends in.
-#[test]
-#[ignore = "needs the bf16 Qwen3 export, its input set and its PyTorch reference"]
-fn each_of_qwen3s_prompt_programs_matches_pytorch_and_leaves_a_cache_tokens_go_on_from() {
-    let reference = QWEN3_BF16.reference_run().unwrap_or_else(|error| panic!("{error}"));
-    let TensorData::I64(tokens) = reference.inputs[0].data() else { panic!("tokens are i64") };
+fn decoder_programs_match(check: &ModelCheck, tokens: &HostTensor, expected: &HostTensor) {
+    let TensorData::I64(tokens) = tokens.data() else { panic!("tokens are i64") };
     let tokens: Vec<TokenId> = tokens.iter().copied().map(TokenId::new).collect();
-    let mut options = QWEN3_BF16.inputs.import_options();
+    let mut options = check.inputs.import_options();
     let _shorter = options.symbolic_dims.insert("sequence".to_owned(), LONG_CONTEXT);
-    let whole = imported_with(&QWEN3_BF16, options);
-    let compilation = Compilation::from_graph(whole, preset(SmVersion::SM_89).unwrap());
+    let target = preset(SmVersion::SM_89).unwrap();
+    let compilation = Compilation::from_graph(imported_with(check, options), target);
     let mut programs = compilation.optimize().unwrap().decoder_programs().unwrap();
     let token = programs.remove(0);
     assert_eq!(programs.len(), 3);
@@ -126,12 +137,59 @@ fn each_of_qwen3s_prompt_programs_matches_pytorch_and_leaves_a_cache_tokens_go_o
 
             let after = model.read(&tokens[start..start + length]).unwrap();
 
-            let expected = row(&reference.outputs[0], start + length - 1);
-            QWEN3_BF16
-                .compare(&[after], &[expected])
+            check
+                .compare(&[after], &[row(expected, start + length - 1)])
                 .unwrap_or_else(|mismatch| panic!("{length} after {start}: {mismatch}"));
         }
     }
+}
+
+#[test]
+#[ignore = "needs the bf16 Qwen3 export, its input set and its PyTorch reference"]
+fn each_of_qwen3s_prompt_programs_matches_pytorch_and_leaves_a_cache_tokens_go_on_from() {
+    let reference = QWEN3_BF16.reference_run().unwrap_or_else(|error| panic!("{error}"));
+
+    decoder_programs_match(&QWEN3_BF16, &reference.inputs[0], &reference.outputs[0]);
+}
+
+/// Weights dequantized to bf16 beforehand run as PyTorch's bf16 model does,
+/// in kernels its reference checks.
+#[test]
+#[ignore = "needs bf16 Qwen3 with int8 weights and its input set"]
+fn each_of_qwen3s_programs_on_int8_weights_matches_the_weights_dequantized_first() {
+    let check = ModelCheck { export: QWEN3_BF16_INT8, ..QWEN3_BF16 };
+    let directory = check.inputs.directory().unwrap_or_else(|error| panic!("{error}"));
+    let inputs = read_inputs(&directory).unwrap();
+    let expected = run_program(weights_dequantized(imported(&check)), &inputs).remove(0);
+
+    decoder_programs_match(&check, &inputs[0], &expected);
+}
+
+/// `graph` with the constants it dequantizes stored as it dequantizes them.
+fn weights_dequantized(mut graph: Graph) -> Graph {
+    for node in graph.topological_order().unwrap() {
+        let contents = graph.node(node).unwrap();
+        if !matches!(contents.op(), Op::Dequantize(_)) {
+            continue;
+        }
+        let operands: Vec<&HostTensor> =
+            contents.operands().iter().filter_map(|&operand| constant(&graph, operand)).collect();
+        let output = *contents.outputs().iter().next().unwrap();
+        let types = [graph.value(output).ty()];
+        let dequantized = evaluate_op(contents.op(), &operands, &types).unwrap().remove(0);
+        let mut rewriter = graph.rewriter();
+        let stored = rewriter.add_constant(dequantized);
+        rewriter.replace_all_uses(output, stored).unwrap();
+        rewriter.erase_node(node).unwrap();
+    }
+    graph.rewriter().compact();
+    graph
+}
+
+/// The tensor `value` is, if it is a constant.
+fn constant(graph: &Graph, value: ValueId) -> Option<&HostTensor> {
+    let ValueDef::Constant(constant) = graph.value(value).def() else { return None };
+    Some(graph.constant(constant))
 }
 
 /// `check`'s model imported for its input set.
