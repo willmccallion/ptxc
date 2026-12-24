@@ -14,6 +14,7 @@ mod models;
 mod onnx_tests;
 mod outputs;
 mod ptxas;
+mod reading;
 mod reference;
 mod shrink;
 mod softmax_sum;
