@@ -8,7 +8,7 @@ mod pass;
 mod passes;
 mod rewrite;
 
-pub use cached::{CacheError, cached};
+pub use cached::{CacheError, cached, decoder_context};
 pub use fusion::{GreedyPartitioner, OneNodePerGroup, Partitioner};
 pub use pass::{Pass, PassError, PassManager, PassReport, PipelineError};
 pub use passes::{

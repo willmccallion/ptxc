@@ -4,7 +4,7 @@
 use ptxc_codegen::CodegenError;
 use ptxc_core::SizeError;
 use ptxc_graph::{PartitionError, ValueId};
-use ptxc_graph_opt::PipelineError;
+use ptxc_graph_opt::{CacheError, PipelineError};
 use ptxc_loop::ScheduleError;
 use ptxc_lower::LowerError;
 use ptxc_onnx::ImportError;
@@ -21,6 +21,9 @@ pub enum CompileError {
     /// A graph pass failed.
     #[error(transparent)]
     Optimize(#[from] PipelineError),
+    /// The graph has no cached form.
+    #[error(transparent)]
+    Cache(#[from] CacheError),
     /// The graph did not partition into groups.
     #[error(transparent)]
     Partition(#[from] PartitionError),

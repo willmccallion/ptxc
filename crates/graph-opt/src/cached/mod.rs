@@ -103,6 +103,36 @@ pub fn cached(graph: &Graph, chunk: Dim) -> Result<Graph, CacheError> {
     Derivation::new(graph, &window, &demands)?.run()
 }
 
+/// The positions of `graph`'s context, a decoder that reads it whole.
+pub fn decoder_context(graph: &Graph) -> Result<Dim, CacheError> {
+    let Whole { context, .. } = Whole::of(graph)?;
+    Ok(context)
+}
+
+/// What a decoder computes when it reads its whole context.
+#[derive(Clone, Copy, Debug)]
+struct Whole {
+    /// The logits, `[batch, context, ...]`.
+    output: ValueId,
+    batch: Dim,
+    context: Dim,
+}
+
+impl Whole {
+    fn of(graph: &Graph) -> Result<Self, CacheError> {
+        let outputs: Vec<ValueId> = graph.outputs().iter().copied().collect();
+        let [output] = outputs[..] else { return Err(CacheError::NotDecoder) };
+        let &[batch, context, ..] = graph.value(output).ty().shape().dims() else {
+            return Err(CacheError::NotDecoder);
+        };
+        // Along an axis of 1, a position could not be told from a broadcast.
+        if context.get() < 2 {
+            return Err(CacheError::NotDecoder);
+        }
+        Ok(Self { output, batch, context })
+    }
+}
+
 /// What a run computes of the graph.
 #[derive(Clone, Copy, Debug)]
 struct Window {
@@ -116,15 +146,7 @@ struct Window {
 
 impl Window {
     fn of(graph: &Graph, chunk: Dim) -> Result<Self, CacheError> {
-        let outputs: Vec<ValueId> = graph.outputs().iter().copied().collect();
-        let [output] = outputs[..] else { return Err(CacheError::NotDecoder) };
-        let &[batch, context, ..] = graph.value(output).ty().shape().dims() else {
-            return Err(CacheError::NotDecoder);
-        };
-        // Along an axis of 1, a position could not be told from a broadcast.
-        if context.get() < 2 {
-            return Err(CacheError::NotDecoder);
-        }
+        let Whole { output, batch, context } = Whole::of(graph)?;
         if chunk.get() == 0 || chunk > context {
             return Err(CacheError::Chunk { chunk, context });
         }

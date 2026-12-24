@@ -4428,6 +4428,10 @@ the old one.
 - **Choice:** the last. `Decoder` holds programs of different chunks beside
   each other, one of them a single token's, on one cache and one copy of the
   weights on the GPU.
+  - **`decoder_programs` compiles chunks of 1, 128, 512 and 2,048 tokens,**
+    those the context has room for. Each prompt chunk is four times the one
+    before: closer sizes would waste less filler, but each is one more
+    program to compile and hold.
   - **The mix is planned by dynamic programming** over the tokens left:
     each run costs its chunk, filler included, and a fixed overhead of 128
     tokens' worth, which orders the mixes of Qwen3-0.6B tried as their
