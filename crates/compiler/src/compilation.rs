@@ -91,6 +91,11 @@ impl Compilation<Imported> {
 }
 
 impl Compilation<Optimized> {
+    /// The optimised graph.
+    pub(crate) const fn graph(&self) -> &Graph {
+        &self.state.graph
+    }
+
     /// The graph split into fused groups by the greedy partitioner (D82).
     pub fn partition(self) -> Result<Compilation<Partitioned>, CompileError> {
         self.partition_with(&GreedyPartitioner)

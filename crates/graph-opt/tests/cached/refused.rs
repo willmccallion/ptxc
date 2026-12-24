@@ -3,7 +3,7 @@
 
 use ptxc_core::Dim;
 use ptxc_graph::text::parse;
-use ptxc_graph_opt::{CacheError, cached};
+use ptxc_graph_opt::{CacheError, cached, decoder_context};
 
 const CAUSAL: &str = "layout=heads, mask=none, causality=causal, past=absent, present=absent, nonpad_lengths=absent, scale=0.5, precision=f32";
 
@@ -116,5 +116,6 @@ fn a_context_of_two_positions_is_enough() {
     let text = over(&attention("y")).replace('4', "2");
     let graph = parse(&text, &[]).unwrap();
 
+    assert_eq!(decoder_context(&graph).unwrap(), Dim::new(2));
     assert!(cached(&graph, Dim::new(1)).is_ok());
 }

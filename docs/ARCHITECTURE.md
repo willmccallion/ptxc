@@ -855,6 +855,10 @@ A `Program` is saved to disk and loaded again (`format.rs`). The format is
 versioned and checked once on load. That makes compile time comparable with
 TensorRT's engine build, and lets a tuned model be reused.
 
+`Compilation<Optimized>::decoder_programs` compiles a language model that
+reads its whole context to several programs instead of one: its `cached`
+form for a run of one token, and for each prompt chunk that fits (D168).
+
 ### Memory planning (`ptxc-compiler::memory_plan`)
 
 Memory planning is part of compilation, as in XLA's BufferAssignment.

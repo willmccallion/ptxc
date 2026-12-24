@@ -1,6 +1,7 @@
 //! Compiler driver: runs the pipeline from ONNX bytes to a Program, including static memory planning.
 
 mod compilation;
+mod decoder;
 mod emit;
 mod error;
 mod levels;
