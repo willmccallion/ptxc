@@ -103,14 +103,22 @@ enum MaskValues {
     Additive(Vec<f64>),
 }
 
+/// The keys a query's position leaves it.
+enum Visible {
+    All,
+    /// Up to its own, after this many of the past.
+    After(usize),
+    /// Up to its own, the last of this many queries being at the last of the
+    /// sample's valid keys.
+    Trailing(usize),
+}
+
 /// What is added to each score before the softmax: the mask (`false` and
-/// positions past a short mask's last axis as -inf), causal hiding of keys
-/// after the query's position counted from the end of the past, and hiding
-/// of keys past a sample's non-pad length.
+/// positions past a short mask's last axis as -inf), and which keys the
+/// query's position and the sample's non-pad length leave it.
 struct Bias {
     mask: Option<(MaskValues, Extents)>,
-    causal: bool,
-    past: usize,
+    visible: Visible,
     lengths: Option<Vec<i64>>,
 }
 
@@ -119,6 +127,7 @@ impl Bias {
         attrs: &AttentionAttrs,
         operands: &Operands<'_>,
         past: usize,
+        queries: usize,
     ) -> Result<Self, InterpError> {
         let mask = match operands.mask {
             Some(mask) => {
@@ -131,17 +140,29 @@ impl Bias {
             None => None,
         };
         let lengths = operands.lengths.map(|lengths| ints(lengths.data())).transpose()?;
-        Ok(Self { mask, causal: attrs.causality == Causality::Causal, past, lengths })
+        let visible = match attrs.causality {
+            Causality::Full => Visible::All,
+            Causality::Causal => Visible::After(past),
+            Causality::Trailing => Visible::Trailing(queries),
+        };
+        Ok(Self { mask, visible, lengths })
     }
 
     /// The bias of score `[b, h, i, j]`.
     fn at(&self, index: [usize; 4]) -> f64 {
         let [b, _, i, j] = index;
-        let hidden_by_length = self
-            .lengths
-            .as_ref()
-            .is_some_and(|lengths| i64::try_from(j).map_or(true, |j| j >= lengths[b]));
-        if (self.causal && j > i + self.past) || hidden_by_length {
+        let past_length = |after: usize| {
+            let lengths = self.lengths.as_ref();
+            lengths.is_some_and(|lengths| {
+                i64::try_from(j + after).map_or(true, |key| key >= lengths[b])
+            })
+        };
+        let hidden_by_position = match self.visible {
+            Visible::All => false,
+            Visible::After(past) => j > i + past,
+            Visible::Trailing(queries) => past_length(queries - 1 - i),
+        };
+        if hidden_by_position || past_length(0) {
             return f64::NEG_INFINITY;
         }
         let Some((values, extents)) = &self.mask else { return 0.0 };
@@ -286,7 +307,7 @@ pub(super) fn attention(
         keys = keys.after(&past_keys, batch);
         values = values.after(&HeadTensor::of(past_value, AttentionLayout::Heads, 0)?, batch);
     }
-    let bias = Bias::of(attrs, &operands, past_length)?;
+    let bias = Bias::of(attrs, &operands, past_length, query.sequence)?;
     let group = query.heads.checked_div(keys.heads).ok_or(Malformed::Operands)?;
     let (mut y, mut qk) = (Vec::new(), Vec::new());
     for index in Extents::from_dims(vec![batch, query.heads, query.sequence]).indices() {

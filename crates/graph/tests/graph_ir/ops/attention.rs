@@ -192,6 +192,15 @@ fn nonpad_lengths_are_i64_per_sample_and_exclude_a_cache() {
 }
 
 #[test]
+fn trailing_queries_need_the_lengths_they_are_the_last_of() {
+    let attrs = AttentionAttrs { causality: Causality::Trailing, ..PLAIN };
+
+    assert_eq!(infer(&attrs, &qkv()), Err(TypeError::TrailingWithoutLengths));
+    let counted = AttentionAttrs { nonpad_lengths: Presence::Present, ..attrs };
+    assert!(infer(&counted, &with(&[tensor_type(DType::I64, &[2])])).is_ok());
+}
+
+#[test]
 fn value_may_have_its_own_float_type() {
     let attrs = AttentionAttrs { present: Presence::Present, ..PLAIN };
     let [q, k, _] = qkv();

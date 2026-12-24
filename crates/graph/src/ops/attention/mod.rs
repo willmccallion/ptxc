@@ -64,14 +64,23 @@ pub enum AttentionMask {
     Additive,
 }
 
-/// Whether a lower-triangular (upper-left aligned) mask applies, from ONNX's
-/// `is_causal`. Independent of the mask operand.
+/// Which keys a query's own position hides from it. Independent of the mask
+/// operand.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Causality {
     /// Every key is visible.
     Full,
-    /// Keys after the query's position are hidden.
+    /// Keys after the query's position are hidden: ONNX's `is_causal`, a
+    /// lower-triangular mask aligned at the first query and key.
     Causal,
+    /// Keys after the query's position are hidden, where the queries are the
+    /// last of each sample's valid keys: the last query sees every one of
+    /// its `nonpad_lengths`, and each query before it one fewer.
+    // NOTE: ONNX aligns `is_causal` at key 0 whatever `nonpad_kv_seqlen`
+    // says, so a prompt read in parts into one cache needs a mask of every
+    // query and key. This is not ONNX's; ptxc gives it to attention over a
+    // cache, as ONNX Runtime's GroupQueryAttention takes `seqlens_k`.
+    Trailing,
 }
 
 /// Whether an optional operand pair or output pair is there.
@@ -166,6 +175,9 @@ impl AttentionAttrs {
         let has_lengths = self.nonpad_lengths == Presence::Present;
         if has_lengths && (has_past || self.present == Presence::Present) {
             return Err(TypeError::NonpadWithCache);
+        }
+        if self.causality == Causality::Trailing && !has_lengths {
+            return Err(TypeError::TrailingWithoutLengths);
         }
         let expected =
             3 + usize::from(has_mask) + 2 * usize::from(has_past) + usize::from(has_lengths);

@@ -18,6 +18,7 @@ text_words! {
     Causality {
         Causality::Full => "full",
         Causality::Causal => "causal",
+        Causality::Trailing => "trailing",
     }
     Presence {
         Presence::Absent => "absent",

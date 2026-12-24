@@ -113,20 +113,26 @@ pub fn attention_cases() -> impl Strategy<Value = (Op, Vec<HostTensor>)> {
         Just(AttentionMask::Boolean),
         Just(AttentionMask::Additive)
     ];
-    let flags = any::<[bool; 4]>();
+    let flags = any::<[bool; 3]>();
     (select(FLOATS.to_vec()), sizes(), mask_kind, flags, qk_output()).prop_flat_map(
-        |(dtype, sizes, mask, [causal, past, present, lengths], qk_output)| {
+        |(dtype, sizes, mask, [past, present, lengths], qk_output)| {
             // ONNX allows non-pad lengths only without a key-value cache.
             let lengths = lengths && !past && !present;
             let sizes = Sizes { past: if past { sizes.past } else { 0 }, ..sizes };
             // A softcap of 0 is ONNX's way of leaving it off.
             let softcap = select(vec![None, Some(F32Attr::new(2.0)), Some(F32Attr::new(0.0))]);
-            (layout(sizes), mask_dims(sizes), softcap).prop_flat_map(
-                move |(layout, mask_shape, softcap)| {
+            // Queries are the last of the valid keys only where those are counted.
+            let positions = if lengths {
+                vec![Causality::Full, Causality::Causal, Causality::Trailing]
+            } else {
+                vec![Causality::Full, Causality::Causal]
+            };
+            (layout(sizes), mask_dims(sizes), softcap, select(positions)).prop_flat_map(
+                move |(layout, mask_shape, softcap, causality)| {
                     let attrs = AttentionAttrs {
                         layout,
                         mask,
-                        causality: if causal { Causality::Causal } else { Causality::Full },
+                        causality,
                         past: if past { Presence::Present } else { Presence::Absent },
                         present: if present { Presence::Present } else { Presence::Absent },
                         nonpad_lengths: if lengths { Presence::Present } else { Presence::Absent },

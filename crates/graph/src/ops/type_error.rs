@@ -143,6 +143,10 @@ pub enum TypeError {
     /// ONNX does not allow.
     #[error("nonpad_kv_seqlen cannot be used with past or present key and value")]
     NonpadWithCache,
+    /// Attention whose queries are the last of each sample's valid keys,
+    /// without the counts of those.
+    #[error("trailing causality needs nonpad_kv_seqlen, the keys the queries are the last of")]
+    TrailingWithoutLengths,
     /// Key and value heads that do not divide the query heads.
     #[error("{} key and value heads do not divide {} query heads", .kv_heads.get(), .q_heads.get())]
     HeadsNotDivisible {
