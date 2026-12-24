@@ -51,6 +51,9 @@ fn channel_magnitudes(weights: &HostTensor, axis: Axis) -> Result<Vec<f32>, Quan
     let TensorData::F32(values) = weights.data() else {
         return Err(QuantizeError::NotF32(weights.dtype()));
     };
+    if !values.iter().all(|value| value.is_finite()) {
+        return Err(QuantizeError::NonFiniteWeights);
+    }
     let extents = weights
         .shape()
         .dims()

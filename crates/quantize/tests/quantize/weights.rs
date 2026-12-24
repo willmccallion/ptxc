@@ -86,11 +86,13 @@ fn a_dead_channel_scale_is_raised_until_its_bias_fits_int32() {
 
 #[test]
 fn non_finite_weights_are_rejected() {
-    let model = convolution(vec![1.0, f32::INFINITY, 0.0, 1.0, 0.0, 0.0], vec![0.0, 0.0]);
+    for value in [f32::INFINITY, f32::NAN] {
+        let model = convolution(vec![1.0, value, 0.0, 1.0, 0.0, 0.0], vec![0.0, 0.0]);
 
-    let error =
-        quantized_model(&model, &Sites::of(&model).unwrap(), &thresholds(&model, 1.0), None)
-            .unwrap_err();
+        let error =
+            quantized_model(&model, &Sites::of(&model).unwrap(), &thresholds(&model, 1.0), None)
+                .unwrap_err();
 
-    assert!(matches!(error, QuantizeError::NonFiniteWeights), "{error}");
+        assert!(matches!(error, QuantizeError::NonFiniteWeights), "{value}: {error}");
+    }
 }
