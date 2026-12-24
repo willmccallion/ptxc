@@ -3,7 +3,8 @@
 //!
 //! Graph inputs, and outputs a node produces, are bound to the caller's
 //! memory before any group runs, so stages write outputs in place. A view
-//! shares its input's buffer.
+//! shares its input's buffer. The input and output a state keeps as one
+//! tensor are one buffer, neither given by the caller nor returned.
 //! Constants and tables get their own place in the blob. Other values and
 //! each group's intermediates go in the arena, placed once every step is
 //! emitted, so buffers never live at the same step can share its bytes.
@@ -18,7 +19,7 @@ use ptxc_loop::{Access, LoweredKernel};
 use ptxc_lower::{Binding, IntermediateId, KernelBindings, LoweredGroup, View};
 use ptxc_program::{
     BUFFER_ALIGNMENT, BufferId, InputIndex, IoBinding, KernelId, KernelSpec, LaunchConfig,
-    Location, OutputIndex, Program, ProgramParts, Step,
+    Location, OutputIndex, Program, ProgramParts, StateIndex, Step,
 };
 use ptxc_target::Target;
 use std::collections::HashMap;
@@ -28,6 +29,7 @@ pub(crate) fn emit(scheduled: &Scheduled, target: &Target) -> Result<Program, Co
     let graph = scheduled.partitioned.graph();
     let mut emitter = Emitter::new(graph);
     emitter.bind_inputs()?;
+    emitter.bind_states()?;
     let copies = emitter.bind_outputs()?;
     for (group, kernels) in scheduled.groups.iter().zip(&scheduled.kernels) {
         emitter.group(group, kernels, target)?;
@@ -48,6 +50,7 @@ struct Emitter<'g> {
     steps: Vec<Step>,
     inputs: IndexVec<InputIndex, IoBinding>,
     outputs: IndexVec<OutputIndex, IoBinding>,
+    states: IndexVec<StateIndex, IoBinding>,
 }
 
 impl<'g> Emitter<'g> {
@@ -61,6 +64,7 @@ impl<'g> Emitter<'g> {
             steps: Vec::new(),
             inputs: IndexVec::new(),
             outputs: IndexVec::new(),
+            states: IndexVec::new(),
         }
     }
 
@@ -76,11 +80,15 @@ impl<'g> Emitter<'g> {
             steps: self.steps,
             inputs: self.inputs,
             outputs: self.outputs,
+            states: self.states,
         })
     }
 
     fn bind_inputs(&mut self) -> Result<(), CompileError> {
-        for &value in self.graph.inputs() {
+        for (index, &value) in self.graph.inputs().iter_enumerated() {
+            if self.graph.states().iter().any(|state| state.input == index) {
+                continue;
+            }
             let name = self.graph.value(value).name();
             let binding = self.io_binding(value, name, self.buffers.next_id())?;
             let location = Location::Input(self.inputs.push(binding));
@@ -90,7 +98,22 @@ impl<'g> Emitter<'g> {
         Ok(())
     }
 
-    /// Binds every output, in the graph's order, by the output's own name
+    /// Binds each state's input and output to one buffer, by the input's
+    /// name.
+    fn bind_states(&mut self) -> Result<(), CompileError> {
+        for state in self.graph.states() {
+            let (input, output) =
+                (self.graph.inputs()[state.input], self.graph.outputs()[state.output]);
+            let name = self.graph.value(input).name();
+            let binding = self.io_binding(input, name, self.buffers.next_id())?;
+            let location = Location::State(self.states.push(binding));
+            let buffer = self.buffer_of(input, location);
+            self.values.extend([(input, buffer), (output, buffer)]);
+        }
+        Ok(())
+    }
+
+    /// Binds every output no state keeps, in the graph's order, by the output's own name
     /// (D79). An output a node produces, the first time it appears, is
     /// where the node writes; any other output, an input, a constant or a
     /// repeat, is returned with the value to copy into it once the groups
@@ -98,6 +121,9 @@ impl<'g> Emitter<'g> {
     fn bind_outputs(&mut self) -> Result<Vec<(ValueId, BufferId)>, CompileError> {
         let mut copies = Vec::new();
         for (index, &value) in self.graph.outputs().iter_enumerated() {
+            if self.graph.states().iter().any(|state| state.output == index) {
+                continue;
+            }
             let produced = matches!(self.graph.value(value).def(), ValueDef::Output { .. });
             let id = self.output(value, self.graph.output_name(index))?;
             if produced && !self.values.contains_key(&value) {
@@ -120,7 +146,7 @@ impl<'g> Emitter<'g> {
         Ok(self.buffer_of(value, location))
     }
 
-    /// The binding of `value`, an input or output called `name`, to
+    /// The binding of `value`, an input, output or state called `name`, to
     /// `buffer`.
     fn io_binding(
         &self,

@@ -11,12 +11,13 @@ use ptxc_core::{
 };
 use ptxc_program::{
     Buffer, BufferId, InputIndex, IoBinding, KernelId, KernelSpec, LaunchConfig, Location,
-    OutputIndex, ProgramParts, Step,
+    OutputIndex, ProgramParts, StateIndex, Step,
 };
 use ptxc_target::{BlockCount, SmVersion, ThreadsPerBlock};
 
 /// `y = k(x, w)` through an intermediate `t`, then copied out: an input, a
-/// constant, an arena buffer and an output.
+/// constant, an arena buffer and an output; and `h`, a state no step
+/// touches.
 pub(crate) fn sample() -> ProgramParts {
     let f32s = |location| Buffer { dtype: DType::F32, elements: ElementCount::new(4), location };
     let buffers: IndexVec<BufferId, Buffer> = [
@@ -24,6 +25,7 @@ pub(crate) fn sample() -> ProgramParts {
         f32s(Location::Constant(ByteOffset::new(0))),
         f32s(Location::Arena(ByteOffset::new(0))),
         f32s(Location::Output(OutputIndex::new_index(0))),
+        f32s(Location::State(StateIndex::new_index(0))),
     ]
     .into_iter()
     .collect();
@@ -54,6 +56,7 @@ pub(crate) fn sample() -> ProgramParts {
         ],
         inputs: std::iter::once(binding("x", 0)).collect(),
         outputs: std::iter::once(binding("y", 3)).collect(),
+        states: std::iter::once(binding("h", 4)).collect(),
     }
 }
 

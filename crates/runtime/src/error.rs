@@ -37,6 +37,9 @@ pub enum RuntimeError {
         /// Its shape.
         shape: Shape,
     },
+    /// A program loaded beside one that does not keep the tensor it keeps.
+    #[error("the program loaded first keeps no `{0}` of this type and shape to share")]
+    State(String),
     /// A size beyond 64 bits.
     #[error("a buffer is too large for the device")]
     TooLarge,

@@ -1,6 +1,6 @@
 //! `Buffer`: every tensor a program's steps touch, and where it lives: in
-//! the arena of intermediates, in the constant blob, or in memory the
-//! caller gives for an input or output.
+//! the arena of intermediates, in the constant blob, in memory the caller
+//! gives for an input or output, or in a tensor kept between runs.
 
 use ptxc_core::{Alignment, ByteOffset, DType, ElementCount, define_index};
 
@@ -19,6 +19,11 @@ define_index!(
     pub OutputIndex
 );
 
+define_index!(
+    /// A tensor a program keeps between its runs, by position.
+    pub StateIndex
+);
+
 /// The alignment of every arena and constant offset: `cudaMalloc`'s, so a
 /// buffer at an offset is as aligned as a buffer of its own.
 pub const BUFFER_ALIGNMENT: Alignment = Alignment::CUDA_MALLOC;
@@ -34,6 +39,9 @@ pub enum Location {
     Input(InputIndex),
     /// The caller's memory for this output.
     Output(OutputIndex),
+    /// The tensor kept between runs for this state: zeros before the first
+    /// run, then what the last run of any program sharing it left.
+    State(StateIndex),
 }
 
 /// A tensor's storage: its element type, its length and where it is.

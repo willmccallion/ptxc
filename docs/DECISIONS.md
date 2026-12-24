@@ -4167,3 +4167,43 @@ the old one.
   one exporter's spelling; fusion does not depend on it.
 - **Supersedes:** D82, where slices and concatenations stayed apart from
   elementwise loops.
+
+## D160. A cache is one tensor kept between runs, and a run writes only its new rows
+
+- **Context:** generating a token reads the keys and values of every token
+  before it and adds one row to each. Qwen3-0.6B's cache is 114,688 bytes a
+  token in bf16: 264 MB at 2,304 tokens. A program returning the grown cache
+  as an output would read and write all of it for every token, about 1.9 ms
+  at the 280 GB/s the GPU's memory sustains, against the 5.3 ms a token the
+  fastest rival takes in all (#392).
+- **Options for the graph:**
+  - a stateful op, as ONNX Runtime's `GroupQueryAttention` writing its
+    present into its past's buffer: every pass and both interpreters must
+    then know that an op writes one of its operands;
+  - a pure graph, with a note of which input and output are one tensor, as
+    XLA's `input_output_alias` and JAX's donated buffers.
+- **Options for the write:**
+  - a copy the runtime makes after a kernel has computed the new rows: two
+    more steps a layer, whose offsets a CUDA graph would have to be patched
+    with before each replay;
+  - a kernel whose output goes into part of a larger tensor.
+- **Choice:**
+  - **The graph stays a function.** `State` pairs an input with an output,
+    and ONNX's `TensorScatter` is the update between them.
+  - **Lowering proves the update safe, or refuses the model.** One linear
+    `TensorScatter` must alone read the input and make the output. Every
+    other reader then reads the output, so runs after the write, and none
+    can find a row replaced beneath it. The error names what broke this.
+  - **An output may have a `Destination`,** a larger tensor it is stored
+    into from an offset the kernel loads. The kernel loops over the new rows
+    alone, and fusion puts what computes them in the same kernel. The offset
+    is an ordinary tensor, so a CUDA graph replays unchanged.
+  - **A program names the tensors it keeps,** and a second one loaded beside
+    the first keeps the same ones: a prompt and a one-token program take
+    turns on one cache.
+- **Divergence from XLA:** its `dynamic-update-slice` moves an update that
+  would pass the end back inside. ptxc drops the rows that fall outside, as
+  its whole-tensor `TensorScatter` does, so both lowerings give one answer.
+- **Reason:** the oracle for a stateful program is the same graph run as a
+  function by the reference interpreter, threading the cache through by
+  hand, so in-place writes are tested against something that has none.

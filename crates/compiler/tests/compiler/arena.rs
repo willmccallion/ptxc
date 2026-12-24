@@ -29,6 +29,7 @@ fn arena_program(offsets: &[u64], steps: Vec<Step>, arena: u64) -> Program {
         steps,
         inputs: IndexVec::new(),
         outputs: IndexVec::new(),
+        states: IndexVec::new(),
     })
     .unwrap()
 }

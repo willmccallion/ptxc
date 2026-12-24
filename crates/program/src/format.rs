@@ -2,7 +2,7 @@
 //! `PTXC`, the format version and the header's length as little-endian
 //! integers, a JSON header, then the raw constant blob.
 
-use crate::buffer_plan::{Buffer, BufferId, InputIndex, Location, OutputIndex};
+use crate::buffer_plan::{Buffer, BufferId, InputIndex, Location, OutputIndex, StateIndex};
 use crate::kernel::{KernelId, KernelSpec, LaunchConfig};
 use crate::program::{IoBinding, Program, ProgramError, ProgramParts};
 use crate::step::Step;
@@ -15,7 +15,7 @@ use thiserror::Error;
 const MAGIC: [u8; 4] = *b"PTXC";
 
 /// The format this crate writes and reads.
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 
 /// The magic, the version and the header length.
 const PREAMBLE_BYTES: usize = 16;
@@ -59,6 +59,7 @@ struct Header {
     steps: Vec<StepEntry>,
     inputs: Vec<IoEntry>,
     outputs: Vec<IoEntry>,
+    states: Vec<IoEntry>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -85,6 +86,7 @@ enum LocationEntry {
     Constant(u64),
     Input(usize),
     Output(usize),
+    State(usize),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -170,6 +172,7 @@ fn header_of(program: &Program) -> Header {
         steps: program.steps().iter().map(step_entry).collect(),
         inputs: program.inputs().iter().map(io_entry).collect(),
         outputs: program.outputs().iter().map(io_entry).collect(),
+        states: program.states().iter().map(io_entry).collect(),
     }
 }
 
@@ -188,6 +191,7 @@ fn buffer_entry(buffer: &Buffer) -> BufferEntry {
         Location::Constant(offset) => LocationEntry::Constant(offset.get()),
         Location::Input(index) => LocationEntry::Input(index.index()),
         Location::Output(index) => LocationEntry::Output(index.index()),
+        Location::State(index) => LocationEntry::State(index.index()),
     };
     BufferEntry { dtype: buffer.dtype.name().to_owned(), elements: buffer.elements.get(), location }
 }
@@ -222,6 +226,7 @@ fn parts_of(header: Header, constants: Vec<u8>) -> Result<ProgramParts, FormatEr
         steps: header.steps.into_iter().map(step).collect(),
         inputs: header.inputs.into_iter().map(io_binding).collect::<Result<_, _>>()?,
         outputs: header.outputs.into_iter().map(io_binding).collect::<Result<_, _>>()?,
+        states: header.states.into_iter().map(io_binding).collect::<Result<_, _>>()?,
     })
 }
 
@@ -240,6 +245,7 @@ fn buffer(entry: BufferEntry) -> Result<Buffer, FormatError> {
         LocationEntry::Constant(offset) => Location::Constant(ByteOffset::new(offset)),
         LocationEntry::Input(index) => Location::Input(InputIndex::new(index)),
         LocationEntry::Output(index) => Location::Output(OutputIndex::new(index)),
+        LocationEntry::State(index) => Location::State(StateIndex::new(index)),
     };
     Ok(Buffer { dtype, elements: ElementCount::new(entry.elements), location })
 }

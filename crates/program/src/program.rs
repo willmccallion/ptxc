@@ -1,15 +1,17 @@
 //! `Program`: everything the runtime needs, with no reference to any IR,
 //! checked once when it is made.
 
-use crate::buffer_plan::{BUFFER_ALIGNMENT, Buffer, BufferId, InputIndex, Location, OutputIndex};
+use crate::buffer_plan::{
+    BUFFER_ALIGNMENT, Buffer, BufferId, InputIndex, Location, OutputIndex, StateIndex,
+};
 use crate::kernel::{KernelId, KernelSpec};
 use crate::step::Step;
 use ptxc_core::{ByteOffset, ByteSize, IndexVec, Layout, Shape, SizeError};
 use ptxc_target::SmVersion;
 use thiserror::Error;
 
-/// A program input or output: its name, its shape, and the buffer holding
-/// it.
+/// A program input, output or state: its name, its shape, and the buffer
+/// holding it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct IoBinding {
     /// The graph's name for it.
@@ -42,6 +44,9 @@ pub struct ProgramParts {
     pub inputs: IndexVec<InputIndex, IoBinding>,
     /// The outputs, in order.
     pub outputs: IndexVec<OutputIndex, IoBinding>,
+    /// The tensors kept between runs, which programs that name them alike
+    /// may share.
+    pub states: IndexVec<StateIndex, IoBinding>,
 }
 
 /// Pieces that do not form a program.
@@ -62,10 +67,10 @@ pub enum ProgramError {
     /// A buffer runs past the end of the arena or the constant blob.
     #[error("{0:?} runs past the end of its arena or constant blob")]
     OutOfBounds(BufferId),
-    /// An input or output's buffer is not at its own position.
-    #[error("{0:?} is bound to an input or output it is not located at")]
+    /// An input's, output's or state's buffer is not at its own position.
+    #[error("{0:?} is bound to an input, output or state it is not located at")]
     Binding(BufferId),
-    /// An input or output's shape has a different element count from its
+    /// An input's, output's or state's shape has a different element count from its
     /// buffer.
     #[error("{0:?}'s binding has a different element count")]
     Shape(BufferId),
@@ -97,6 +102,9 @@ impl Program {
         }
         for (index, binding) in parts.outputs.iter_enumerated() {
             check_binding(&parts, binding, Location::Output(index))?;
+        }
+        for (index, binding) in parts.states.iter_enumerated() {
+            check_binding(&parts, binding, Location::State(index))?;
         }
         for step in &parts.steps {
             check_step(&parts, step)?;
@@ -143,6 +151,11 @@ impl Program {
     pub const fn outputs(&self) -> &IndexVec<OutputIndex, IoBinding> {
         &self.parts.outputs
     }
+
+    /// The tensors kept between runs.
+    pub const fn states(&self) -> &IndexVec<StateIndex, IoBinding> {
+        &self.parts.states
+    }
 }
 
 fn check_location(parts: &ProgramParts, id: BufferId, buffer: Buffer) -> Result<(), ProgramError> {
@@ -151,6 +164,7 @@ fn check_location(parts: &ProgramParts, id: BufferId, buffer: Buffer) -> Result<
         Location::Arena(offset) | Location::Constant(offset) => offset,
         Location::Input(index) => return located(parts.inputs.get(index), id),
         Location::Output(index) => return located(parts.outputs.get(index), id),
+        Location::State(index) => return located(parts.states.get(index), id),
     };
     if !offset.is_aligned(BUFFER_ALIGNMENT) {
         return Err(ProgramError::Unaligned(id, offset));
@@ -163,7 +177,7 @@ fn check_location(parts: &ProgramParts, id: BufferId, buffer: Buffer) -> Result<
     if fits { Ok(()) } else { Err(ProgramError::OutOfBounds(id)) }
 }
 
-/// Whether `binding`, the input or output a buffer is located at, binds
+/// Whether `binding`, the input, output or state a buffer is located at, binds
 /// that buffer.
 fn located(binding: Option<&IoBinding>, id: BufferId) -> Result<(), ProgramError> {
     match binding {

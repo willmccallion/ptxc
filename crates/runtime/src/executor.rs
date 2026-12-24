@@ -167,7 +167,13 @@ const fn memory<'m>(
     inputs: &'m [DeviceBuffer],
     outputs: &'m [DeviceBuffer],
 ) -> Memory<'m> {
-    Memory { arena: &loaded.arena, constants: &loaded.constants, inputs, outputs }
+    Memory {
+        arena: &loaded.arena,
+        constants: &loaded.constants,
+        inputs,
+        outputs,
+        states: &loaded.states,
+    }
 }
 
 /// Queues each of `loaded`'s steps on `stream`, in order.
