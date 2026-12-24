@@ -1,6 +1,7 @@
 //! Loads a `Program`: its modules, the arena of intermediates, its
 //! constants and the tensors it keeps between runs, once.
 
+use crate::constants::Constants;
 use crate::error::RuntimeError;
 use crate::states;
 use ptxc_core::{ByteSize, IndexVec};
@@ -15,7 +16,7 @@ pub struct LoadedProgram {
     pub(crate) context: Context,
     pub(crate) functions: IndexVec<KernelId, Function>,
     pub(crate) arena: DeviceBuffer,
-    pub(crate) constants: DeviceBuffer,
+    pub(crate) constants: Constants,
     pub(crate) states: IndexVec<StateIndex, Arc<DeviceBuffer>>,
 }
 
@@ -23,14 +24,23 @@ impl LoadedProgram {
     /// `program` loaded onto the same device, keeping the same tensors
     /// between runs: each of its states is this program's of the same name,
     /// so one reads what the other wrote, as a model's prompt and one-token
-    /// programs share its caches.
+    /// programs share its caches. A constant this program holds too, such as
+    /// a weight, is not uploaded again.
     ///
     /// Neither orders its work against the other's: a run that reads what
     /// another program wrote must be queued on that run's stream, or after
     /// it has finished.
     pub fn load_beside(&self, program: Program) -> Result<Self, RuntimeError> {
         let states = states::shared(&program, self)?;
-        with_states(program, self.context.clone(), states)
+        let held = (&self.program, &self.constants);
+        let constants = Constants::share(&program, held, &self.context)?;
+        with_tensors(program, self.context.clone(), (constants, states))
+    }
+
+    /// The bytes of constants uploaded for this program, those it shares
+    /// with one loaded before it left out.
+    pub const fn uploaded_constants(&self) -> ByteSize {
+        self.constants.uploaded()
     }
 }
 
@@ -44,14 +54,16 @@ pub fn load(program: Program, device: &Device) -> Result<LoadedProgram, RuntimeE
     }
     let context = device.primary_context();
     let states = states::zeroed(&program, &context)?;
-    with_states(program, context, states)
+    let constants = Constants::upload(&program, &context)?;
+    with_tensors(program, context, (constants, states))
 }
 
-/// `program` loaded into `context`, keeping `states`.
-fn with_states(
+/// `program` loaded into `context`, reading `constants` and keeping
+/// `states`.
+fn with_tensors(
     program: Program,
     context: Context,
-    states: IndexVec<StateIndex, Arc<DeviceBuffer>>,
+    (constants, states): (Constants, IndexVec<StateIndex, Arc<DeviceBuffer>>),
 ) -> Result<LoadedProgram, RuntimeError> {
     let functions = program
         .kernels()
@@ -59,10 +71,6 @@ fn with_states(
         .map(|kernel| context.load_ptx(&kernel.ptx)?.function(&kernel.name))
         .collect::<Result<_, _>>()?;
     let arena = allocation(&context, program.arena())?;
-    let mut constants = allocation(&context, byte_size(program.constants().len())?)?;
-    if !program.constants().is_empty() {
-        context.stream()?.copy_from_host(program.constants(), &mut constants)?;
-    }
     Ok(LoadedProgram { program, context, functions, arena, constants, states })
 }
 

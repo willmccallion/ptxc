@@ -4207,3 +4207,49 @@ the old one.
 - **Reason:** the oracle for a stateful program is the same graph run as a
   function by the reference interpreter, threading the cache through by
   hand, so in-place writes are tested against something that has none.
+
+## D161. ptxc derives a decoder's cached form from its plain export
+
+- **Context:** writing a token must compute one position, reading a prompt a
+  few hundred, and both must read the keys and values already computed
+  (#393). A model exported plainly computes every position of its context at
+  once, and nothing in it says which of its values are worth keeping.
+- **Options:**
+  - export with a cache, as Transformers does and ONNX Runtime GenAI's model
+    builder writes: past keys and values in, present ones out. Their lengths
+    grow by a token a run, so shapes are dynamic, or each length is a
+    program of its own; and each exporter spells it its own way;
+  - rewrite known models by name, as `vLLM`, `llama.cpp` and TensorRT-LLM
+    do: each model's code is written again with a cache;
+  - derive it from the plain export.
+- **Choice:** `ptxc_graph_opt::cached(graph, chunk)` gives the graph that
+  reads `chunk` tokens from a run-time position on. Applied twice, it gives
+  the prompt and the one-token program.
+  - **The rows wanted of the output are traced back to the inputs,** op by
+    op, as Halide's bounds inference traces a region of a consumer to those
+    of its producers. Each op says which rows of its operands its own rows
+    need, or that it needs them all.
+  - **Causal attention is where the trace may need every row.** Its keys and
+    values become states (D160), into which a run writes the rows it
+    computes. It is the only op with that exception.
+  - **Anything else that reads other positions refuses the model,** by the
+    name of the value and what it reads: a mean over the sequence, attention
+    that sees ahead, a mask given at run time. So a graph that comes out is
+    right by construction, not by recognising the architecture.
+  - **What constants alone decide is a table,** computed whole when the
+    model compiles and read at the run's positions: rotary angles, learned
+    positions.
+  - **Only the last token's row is computed after the last attention** that
+    needs more, so a prompt run's output layer computes one row of the
+    151,936-wide logits instead of all of them.
+- **Attention's own limit moves:** `Causality::Trailing` hides keys after
+  each query where the queries are the last of `nonpad_lengths` keys. ONNX
+  has no such mode; it would take a mask of every query and key.
+- **Sharing:** `load_beside` compares constants by their bytes, so the
+  weights are on the GPU once, whichever programs hold them.
+- **Result:** Qwen3-0.6B's plain export gives both programs in 0.3 s. Read
+  through its cache in bf16, in runs of 32, 20 and 1 tokens, it matches
+  PyTorch's logits of the whole sequence to the tolerance a whole run does.
+- **Evidence for each op's rule:** every op the fuzzer generates, on every
+  axis a rule covers, computed on the rows the rule names and compared to
+  the bit with those rows of the whole output.
