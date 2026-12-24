@@ -4,41 +4,50 @@ kernel attention(%q: f32[900] read, %k: f32[21] read, %v: f32[28] read, %hidden:
   %row.1 = threadIdx.x
   alloc %product: f32[1] local {
     alloc %logit: f32[1] local {
-      alloc %max: f32[1] local {
-        alloc %total: f32[1] local {
-          alloc %rescale: f32[1] local {
-            alloc %weight: f32[1] local {
-              alloc %shift: f32[1] local {
-                alloc %weighted: f32[4] local {
-                  %max[0] = -inf:f32
-                  %total[0] = 0.0:f32
-                  for %e in 4 {
-                    %weighted[%e] = 0.0:f32
-                  }
-                  for %key in 7 {
-                    %product[0] = 0.0:f32
-                    if %row.1 + %row.0 * 256 < 300 {
-                      for %d in 3 {
-                        %product[0] = fma(%q[%d + %row.1 * 3 + %row.0 * 768], %k[%key * 3 + %d], %product[0])
-                      }
+      alloc %weight: f32[1] local {
+        alloc %max: f32[1] local {
+          alloc %peak: f32[1] local {
+            alloc %total: f32[1] local {
+              alloc %rescale: f32[1] local {
+                alloc %shift: f32[1] local {
+                  alloc %weighted: f32[4] local {
+                    %max[0] = -inf:f32
+                    %total[0] = 0.0:f32
+                    for %e in 4 {
+                      %weighted[%e] = 0.0:f32
                     }
-                    if %row.1 + %row.0 * 256 < 300 {
-                      %logit[0] = select(%hidden[%key + %row.1 * 7 + %row.0 * 1792], -inf:f32, mul(0.5:f32, %product[0]))
-                      %shift[0] = select(isinf<negative>(max(%max[0], %logit[0])), 0.0:f32, max(%max[0], %logit[0]))
+                    for %key in 7 {
+                      %product[0] = 0.0:f32
+                      if %row.1 + %row.0 * 256 < 300 {
+                        for %d in 3 {
+                          %product[0] = fma(%q[%d + %row.1 * 3 + %row.0 * 768], %k[%key * 3 + %d], %product[0])
+                        }
+                      }
+                      %peak[0] = %max[0]
+                      %logit[0] = -inf:f32
+                      if %row.1 + %row.0 * 256 < 300 {
+                        %logit[0] = select(%hidden[%key + %row.1 * 7 + %row.0 * 1792], -inf:f32, mul(0.5:f32, %product[0]))
+                      }
+                      %peak[0] = max(%peak[0], %logit[0])
+                      %shift[0] = select(isinf<negative>(%peak[0]), 0.0:f32, %peak[0])
                       %rescale[0] = exp(sub(%max[0], %shift[0]))
+                      %total[0] = mul(%total[0], %rescale[0])
+                      %max[0] = %peak[0]
                       %weight[0] = exp(sub(%logit[0], %shift[0]))
-                      %total[0] = fma(%total[0], %rescale[0], %weight[0])
-                      %max[0] = max(%max[0], %logit[0])
-                    }
-                    if %row.1 + %row.0 * 256 < 300 {
+                      %total[0] = add(%total[0], %weight[0])
                       for %e in 4 {
-                        %weighted[%e] = fma(%weight[0], %v[%e + %key * 4], mul(%weighted[%e], %rescale[0]))
+                        %weighted[%e] = mul(%weighted[%e], %rescale[0])
+                      }
+                      if %row.1 + %row.0 * 256 < 300 {
+                        for %e in 4 {
+                          %weighted[%e] = fma(%weight[0], %v[%e + %key * 4], %weighted[%e])
+                        }
                       }
                     }
-                  }
-                  for %e in 4 {
-                    if %row.1 + %row.0 * 256 < 300 {
-                      %y[%e + %row.1 * 4 + %row.0 * 1024] = div(%weighted[%e], %total[0])
+                    for %e in 4 {
+                      if %row.1 + %row.0 * 256 < 300 {
+                        %y[%e + %row.1 * 4 + %row.0 * 1024] = div(%weighted[%e], %total[0])
+                      }
                     }
                   }
                 }

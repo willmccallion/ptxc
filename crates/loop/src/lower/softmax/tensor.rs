@@ -11,7 +11,8 @@
 
 mod online;
 
-use crate::compute::{BinaryOp, IterVarId, Scalar, TensorExpr, VarName};
+use super::steps::hidden_past;
+use crate::compute::{IterVarId, Scalar, TensorExpr, VarName};
 use crate::expr::{ExprId, VarId};
 use crate::lower::context::Lowerer;
 use crate::lower::guards::largest_at;
@@ -348,17 +349,5 @@ impl Lowerer<'_, '_> {
             },
         ]);
         Stmt::Seq(vec![pack, self.wrap_loops(&steps.elements, product)])
-    }
-}
-
-/// `value`, or negative infinity where `visible` fails: a key the row does
-/// not see.
-fn hidden_past(visible: Condition, value: ValueExpr) -> ValueExpr {
-    let index = |index| Box::new(ValueExpr::Index { index, dtype: DType::I64 });
-    let seen = ValueExpr::Binary(BinaryOp::Less, index(visible.index), index(visible.bound));
-    ValueExpr::Select {
-        condition: Box::new(seen),
-        then: Box::new(value),
-        otherwise: Box::new(ValueExpr::Const(Scalar::lowest(DType::F32))),
     }
 }

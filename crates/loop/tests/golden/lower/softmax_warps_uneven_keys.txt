@@ -1,0 +1,123 @@
+kernel attention(%q: f32[32] read, %k: f32[224] read, %v: f32[448] read, %y: f32[64] write)
+  grid(1, 1, 1) block(32, 2, 1) smem 528
+  %key.1 = threadIdx.y
+  %d.1 = threadIdx.x
+  %e.1 = threadIdx.x
+  for %row in 1 {
+    alloc %product: f32[2] local {
+      alloc %logit: f32[2] local {
+        alloc %weight: f32[2] local {
+          alloc %max: f32[1] local {
+            alloc %peak: f32[1] local {
+              alloc %total: f32[1] local {
+                alloc %rescale: f32[1] local {
+                  alloc %shift: f32[1] local {
+                    alloc %weighted: f32[2] local {
+                      %max[0] = -inf:f32
+                      %total[0] = 0.0:f32
+                      for %e.0 in 2 {
+                        %weighted[%e.0] = 0.0:f32
+                      }
+                      for %key.0.0 in 2 {
+                        for %key.0.1 in 2 unroll {
+                          %product[%key.0.1] = 0.0:f32
+                        }
+                        for %key.0.1 in 2 unroll {
+                          if %key.1 + %key.0.1 * 2 + %key.0.0 * 4 < 7 {
+                            for %d.0 in 1 {
+                              %product[%key.0.1] = fma(%q[%row * 32 + %d.1 + %d.0 * 32], %k[%key.1 * 32 + %d.1 + %d.0 * 32 + %key.0.1 * 64 + %key.0.0 * 128], %product[%key.0.1])
+                            }
+                          }
+                        }
+                        alloc %theirs: f32[1] local {
+                          for %key.0.1 in 2 unroll {
+                            %theirs[0] <- shuffle_across %product[%key.0.1] by 1
+                            %product[%key.0.1] = add(%product[%key.0.1], %theirs[0])
+                            %theirs[0] <- shuffle_across %product[%key.0.1] by 2
+                            %product[%key.0.1] = add(%product[%key.0.1], %theirs[0])
+                            %theirs[0] <- shuffle_across %product[%key.0.1] by 4
+                            %product[%key.0.1] = add(%product[%key.0.1], %theirs[0])
+                            %theirs[0] <- shuffle_across %product[%key.0.1] by 8
+                            %product[%key.0.1] = add(%product[%key.0.1], %theirs[0])
+                            %theirs[0] <- shuffle_across %product[%key.0.1] by 16
+                            %product[%key.0.1] = add(%product[%key.0.1], %theirs[0])
+                          }
+                        }
+                        %peak[0] = %max[0]
+                        for %key.0.1 in 2 unroll {
+                          %logit[%key.0.1] = -inf:f32
+                        }
+                        for %key.0.1 in 2 unroll {
+                          if %key.1 + %key.0.1 * 2 + %key.0.0 * 4 < 7 {
+                            %logit[%key.0.1] = mul(0.5:f32, %product[%key.0.1])
+                          }
+                        }
+                        for %key.0.1 in 2 unroll {
+                          %peak[0] = max(%peak[0], %logit[%key.0.1])
+                        }
+                        %shift[0] = select(isinf<negative>(%peak[0]), 0.0:f32, %peak[0])
+                        %rescale[0] = exp(sub(%max[0], %shift[0]))
+                        %total[0] = mul(%total[0], %rescale[0])
+                        %max[0] = %peak[0]
+                        for %key.0.1 in 2 unroll {
+                          %weight[%key.0.1] = exp(sub(%logit[%key.0.1], %shift[0]))
+                          %total[0] = add(%total[0], %weight[%key.0.1])
+                        }
+                        for %e.0 in 2 {
+                          %weighted[%e.0] = mul(%weighted[%e.0], %rescale[0])
+                        }
+                        for %key.0.1 in 2 unroll {
+                          if %key.1 + %key.0.1 * 2 + %key.0.0 * 4 < 7 {
+                            for %e.0 in 2 {
+                              %weighted[%e.0] = fma(%weight[%key.0.1], %v[%key.1 * 64 + %e.1 + %e.0 * 32 + %key.0.1 * 128 + %key.0.0 * 256], %weighted[%e.0])
+                            }
+                          }
+                        }
+                      }
+                      alloc %warp_max: f32[2] shared {
+                        alloc %warp_total: f32[2] shared {
+                          alloc %warp_weighted: f32[128] shared {
+                            if %e.1 < 1 {
+                              %warp_max[%key.1] = %max[0]
+                              %warp_total[%key.1] = %total[0]
+                            }
+                            for %e.0 in 2 {
+                              %warp_weighted[%key.1 * 64 + %e.1 + %e.0 * 32] = %weighted[%e.0]
+                            }
+                            barrier
+                            if %key.1 < 1 {
+                              %peak[0] = %max[0]
+                              for %warp in 2 {
+                                %peak[0] = max(%peak[0], %warp_max[%warp])
+                              }
+                              %shift[0] = select(isinf<negative>(%peak[0]), 0.0:f32, %peak[0])
+                              %max[0] = -inf:f32
+                              %total[0] = 0.0:f32
+                              for %e.0 in 2 {
+                                %weighted[%e.0] = 0.0:f32
+                              }
+                              for %warp in 2 {
+                                %rescale[0] = exp(sub(%warp_max[%warp], %shift[0]))
+                                %total[0] = fma(%rescale[0], %warp_total[%warp], %total[0])
+                                for %e.0 in 2 {
+                                  %weighted[%e.0] = fma(%rescale[0], %warp_weighted[%e.1 + %e.0 * 32 + %warp * 64], %weighted[%e.0])
+                                }
+                              }
+                              for %e.0 in 2 {
+                                %y[%row * 64 + %e.1 + %e.0 * 32] = div(%weighted[%e.0], %total[0])
+                              }
+                            }
+                            barrier
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }

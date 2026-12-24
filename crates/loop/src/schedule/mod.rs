@@ -12,6 +12,7 @@ mod validate;
 mod validate_caches;
 mod validate_softmax;
 mod validate_softmax_tile;
+mod validate_softmax_warps;
 mod validate_tensorize;
 
 pub(crate) use apply::cache::shared_read;

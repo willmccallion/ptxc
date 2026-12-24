@@ -8,7 +8,7 @@ use super::loop_tree::{LoopAnnotation, LoopId, LoopKind, LoopTree};
 use super::primitive::ThreadAxis;
 use super::staged_output::StagingError;
 use super::validate_caches::{check_caches, check_local_caches};
-use super::validate_softmax::check_softmax_sum;
+use super::validate_softmax::{check_softmax_sum, shares_keys};
 use super::validate_softmax_tile::TensorizedSoftmax;
 use super::validate_tensorize::{TensorizedProduct, check_tensorized};
 use super::{Open, Schedule};
@@ -56,11 +56,14 @@ impl Schedule<Open> {
     pub fn validate(self, target: &Target) -> Result<Schedule<Validated>, ScheduleError> {
         let threads = check_launch(&self.loops, target)?;
         check_vectors(&self.loops)?;
-        check_cross_thread(&self.loops)?;
+        if !shares_keys(&self.compute, &self.loops) {
+            check_one_loop_per_axis(&self.loops)?;
+            check_cross_thread(&self.loops)?;
+        }
         let (tiles, output) = check_caches(&self.compute, &self.loops, target)?;
         let locals = check_local_caches(&self.compute, &self.loops)?;
         let staged = (&tiles[..], threads);
-        let tensor = match check_softmax_sum(&self.compute, &self.loops, staged)? {
+        let tensor = match check_softmax_sum((&self.compute, &self.loops), staged, target)? {
             Some(_) if output.is_some() => return Err(StagingError::Softmax.into()),
             Some(softmax) => Some(TensorTile::Softmax(softmax)),
             None => check_tensorized(&self.compute, &self.loops, staged)?.map(|product| {
@@ -146,6 +149,17 @@ fn check_launch(tree: &LoopTree, target: &Target) -> Result<ThreadsPerBlock, Sch
         Ok(count) if count <= limit.get() => Ok(ThreadsPerBlock::new(count)),
         _ => Err(ScheduleError::TooManyThreads { threads, limit }),
     }
+}
+
+/// Fails where two loops share a thread axis, which only a softmax sum
+/// whose keys are shared between warps runs one after the other.
+fn check_one_loop_per_axis(tree: &LoopTree) -> Result<(), ScheduleError> {
+    let bound = |axis| {
+        let on_axis = |id: &&LoopId| tree.loops[**id].annotation == LoopAnnotation::Bound(axis);
+        tree.nest.iter().filter(on_axis).count()
+    };
+    let shared = AXES.into_iter().find(|&axis| bound(axis) > 1);
+    shared.map_or(Ok(()), |axis| Err(ScheduleError::AxisTaken(axis)))
 }
 
 /// A vectorized loop has 2 or 4 iterations, is the innermost serial loop,

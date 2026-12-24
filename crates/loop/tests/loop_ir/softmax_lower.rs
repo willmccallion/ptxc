@@ -53,7 +53,7 @@ pub(crate) fn expected(inputs: &AttentionInputs, extents: Extents) -> Vec<f64> {
 
 /// Fails unless `actual` is `expected` within f32's rounding, NaN where it
 /// is NaN.
-fn assert_close(actual: &[f32], expected: &[f64]) {
+pub(crate) fn assert_close(actual: &[f32], expected: &[f64]) {
     assert_eq!(actual.len(), expected.len());
     for (position, (&actual, &expected)) in actual.iter().zip(expected).enumerate() {
         let actual = f64::from(actual);
@@ -67,7 +67,11 @@ fn assert_close(actual: &[f32], expected: &[f64]) {
 }
 
 /// The output `schedule` computes from `inputs`.
-fn run_schedule(schedule: Schedule<Open>, inputs: &AttentionInputs, extents: Extents) -> Vec<f32> {
+pub(crate) fn run_schedule(
+    schedule: Schedule<Open>,
+    inputs: &AttentionInputs,
+    extents: Extents,
+) -> Vec<f32> {
     floats(&run(&lower(schedule), &inputs.tensors(extents)).unwrap()[0])
 }
 
@@ -316,7 +320,7 @@ proptest::proptest! {
 }
 
 /// Each row's keys after its own hidden, as a mask the reference reads.
-fn causal_hiding(extents: Extents) -> Vec<bool> {
+pub(crate) fn causal_hiding(extents: Extents) -> Vec<bool> {
     (0..extents.rows).flat_map(|row| (0..extents.keys).map(move |key| key > row)).collect()
 }
 
