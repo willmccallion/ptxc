@@ -13,5 +13,5 @@ pub use fusion::{GreedyPartitioner, OneNodePerGroup, Partitioner};
 pub use pass::{Pass, PassError, PassManager, PassReport, PipelineError};
 pub use passes::{
     Canonicalize, CausalAttention, ChooseLayouts, ConstFold, Cse, Dce, FoldQdq, FuseAttention,
-    PadConvChannels, Simplify, StoreByteWeightsDepthInnermost,
+    PadConvChannels, Simplify, StoreWeightsDepthInnermost,
 };

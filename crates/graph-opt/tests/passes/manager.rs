@@ -3,8 +3,7 @@ use ptxc_core::Idx;
 use ptxc_graph::{CycleError, Graph, NodeId, NodeOutputIndex, VerifyError};
 use ptxc_graph_opt::{
     Canonicalize, CausalAttention, ConstFold, Cse, Dce, FoldQdq, FuseAttention, PadConvChannels,
-    Pass, PassError, PassManager, PassReport, PipelineError, Simplify,
-    StoreByteWeightsDepthInnermost,
+    Pass, PassError, PassManager, PassReport, PipelineError, Simplify, StoreWeightsDepthInnermost,
 };
 
 /// Makes the first node's output read the second node's, closing a cycle,
@@ -98,7 +97,7 @@ fn a_pass_on_a_graph_with_a_cycle_fails_under_its_own_name() {
         (Box::new(PadConvChannels), "pad-conv-channels"),
         (Box::new(FuseAttention), "fuse-attention"),
         (Box::new(CausalAttention), "causal-attention"),
-        (Box::new(StoreByteWeightsDepthInnermost), "byte-weights-depth-innermost"),
+        (Box::new(StoreWeightsDepthInnermost), "weights-depth-innermost"),
     ];
     for (refusing, name) in passes {
         let mut chain = graph(CHAIN);
