@@ -4,6 +4,7 @@ mod algebraic;
 mod attention;
 mod canonical;
 mod gelu;
+mod grouped_heads;
 mod qdq;
 mod quantize_moves;
 mod rms_norm;

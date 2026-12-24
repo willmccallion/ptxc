@@ -17,9 +17,16 @@ const OUTPUT: Capture = Capture("y");
 pub(crate) fn canonical() -> Vec<RewriteRule> {
     vec![
         removed("reshape-to-own-shape", "reshape", Guard::SameType(INPUT, OUTPUT)),
-        removed("transpose-in-place", "transpose", Guard::IdentityTranspose(OUTPUT)),
+        transpose_in_place(),
         removed("cast-to-own-type", "cast", Guard::SameType(INPUT, OUTPUT)),
     ]
+}
+
+/// The rule removing a transpose that keeps every axis. Simplification
+/// applies it too, as merging two transposes that undo each other leaves
+/// one between the ops its other rules match.
+pub(super) fn transpose_in_place() -> RewriteRule {
+    removed("transpose-in-place", "transpose", Guard::IdentityTranspose(OUTPUT))
 }
 
 /// The rule `name`, which removes an `op` of one operand where `guard`

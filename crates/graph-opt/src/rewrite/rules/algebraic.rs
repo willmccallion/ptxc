@@ -22,12 +22,14 @@ const OUTPUT: Capture = Capture("y");
 ///   the convolution's weights and bias, as every inference compiler folds
 ///   it, left for constant folding to compute;
 /// - `x * 1` and `x + 0` are `x` where the constant does not broadcast `x`;
-/// - a transpose of a transpose is one transpose, and a reshape of a
-///   reshape one reshape;
+/// - a transpose of a transpose is one transpose, or none where the two
+///   undo each other, and a reshape of a reshape one reshape;
 /// - a `Gemm` between reshapes flattening and restoring its input's
 ///   leading axes is a batched `MatMul`;
 /// - GELU's tanh approximation, written out, is one `Gelu`;
 /// - RMS normalisation, written out, is one `RMSNormalization`;
+/// - attention over key and value heads repeated for each query head they
+///   serve is grouped-query attention over the heads themselves;
 /// - attention of operands transposed from the sequence-major layout, its
 ///   output transposed back, is attention in that layout.
 pub(crate) fn algebraic() -> Vec<RewriteRule> {
@@ -50,10 +52,12 @@ pub(crate) fn algebraic() -> Vec<RewriteRule> {
         "transpose",
         OpTemplate::Composed { inner: INNER, outer: OUTPUT },
     ));
+    rules.push(super::canonical::transpose_in_place());
     rules.push(merged("reshape-of-reshape", "reshape", OpTemplate::Of(OUTPUT)));
     rules.extend(super::unflattened_gemm::unflattened_gemm());
     rules.push(super::gelu::gelu_tanh());
     rules.extend(super::rms_norm::rms_norm());
+    rules.extend(super::grouped_heads::grouped_heads());
     rules.extend(super::sequence_major::sequence_major());
     rules
 }
