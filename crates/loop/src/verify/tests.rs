@@ -6,7 +6,7 @@ use super::*;
 use crate::compute::{BinaryOp, Scalar, TensorName};
 use crate::stmt::{Condition, LoweredKernel};
 use crate::test_kernels::kernel;
-use ptxc_core::{Dim, Idx};
+use ptxc_core::{ByteDType, Dim, Idx};
 
 const X: usize = 0;
 const Y: usize = 1;
@@ -18,7 +18,7 @@ fn with_body(kernel: &LoweredKernel, body: Stmt) -> LoweredKernel {
 fn scratch(kernel: &mut LoweredKernel, scope: MemScope, dtype: DType, size: u64) -> BufferId {
     kernel.buffers.push(crate::stmt::Buffer {
         name: TensorName::new("scratch"),
-        dtype,
+        dtype: ByteDType::holding(dtype),
         scope,
         size: ptxc_core::ElementCount::new(size),
     })

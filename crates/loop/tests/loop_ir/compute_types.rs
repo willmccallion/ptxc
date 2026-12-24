@@ -1,6 +1,7 @@
 //! The element types each scalar operation takes and gives.
 
 use crate::compute_build::shape;
+use ptxc_core::float::Overflow;
 use ptxc_core::{DType, Dim};
 use ptxc_loop::{
     ArgKind, BinaryOp, ComputeBuilder, ComputeError, ComputeName, Constant, InfSign, ReduceOp,
@@ -19,7 +20,7 @@ fn type_of(
     let value = TensorExpr::load(x, vec![k]);
     b.output(TensorName::new("out"), expr(value, k_axis));
     let def = b.finish()?;
-    Ok(def.outputs()[0].dtype)
+    Ok(def.outputs()[0].dtype.get())
 }
 
 /// Wraps a per-element expression in a sum over `k`, so `k` is in scope.
@@ -161,6 +162,26 @@ fn a_cast_gives_its_target_from_any_type() {
 }
 
 #[test]
+fn a_kernel_neither_computes_nor_writes_elements_that_share_bytes() {
+    let rejected = |op| Err(ComputeError::UnsupportedDType { op, dtype: DType::I4 });
+    let to_i4 = |value| TensorExpr::Cast {
+        to: DType::I4,
+        overflow: Overflow::Saturate,
+        value: Box::new(value),
+    };
+    let mut constant = ComputeBuilder::new(ComputeName::new("constant"));
+    let output = TensorName::new("out");
+    constant.output(output.clone(), TensorExpr::Const(Scalar::int(DType::I4, 3).unwrap()));
+
+    assert_eq!(type_of(DType::I4, summed(|value| value)), rejected("load"));
+    assert_eq!(type_of(DType::F32, summed(to_i4)), rejected("cast"));
+    assert_eq!(
+        constant.finish().unwrap_err(),
+        ComputeError::PackedOutput { output, dtype: DType::I4 }
+    );
+}
+
+#[test]
 fn scalars_hold_values_their_type_can_represent() {
     assert!(Scalar::float(DType::I32, 1.0).is_none());
     assert_eq!(Scalar::float(DType::Bf16, 0.5).unwrap().constant(), Constant::Float(0.5));
@@ -169,6 +190,10 @@ fn scalars_hold_values_their_type_can_represent() {
     assert_eq!(Scalar::f32(0.5).constant(), Constant::Float(0.5));
     assert_eq!(Scalar::i64(-3).constant(), Constant::Int(-3));
     assert!(Scalar::int(DType::I8, 128).is_none());
+    assert_eq!(
+        [-9, -8, 7, 8].map(|value| Scalar::int(DType::I4, value).is_some()),
+        [false, true, true, false]
+    );
     assert!(Scalar::int(DType::U8, -1).is_none());
     assert_eq!(Scalar::int(DType::U8, 255).unwrap().constant(), Constant::Int(255));
     assert!(Scalar::int(DType::F32, 1).is_none());
@@ -198,6 +223,7 @@ fn every_type_has_its_identities_and_extremes() {
     let int = Constant::Int;
     let float = Constant::Float;
     let cases = [
+        (DType::I4, int(-8), int(7)),
         (DType::I8, int(-128), int(127)),
         (DType::U8, int(0), int(255)),
         (DType::I32, int(i64::from(i32::MIN)), int(i64::from(i32::MAX))),

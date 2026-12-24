@@ -93,7 +93,7 @@ impl ChainSchedule<Validated> {
             .iter()
             .map(|output| {
                 let shape = root.stored_shape(output);
-                parts.global(output.name.clone(), output.dtype, shape, Access::Write)
+                parts.global(output.name.clone(), output.dtype.get(), shape, Access::Write)
             })
             .collect();
         let regions = ordered
@@ -103,7 +103,7 @@ impl ChainSchedule<Validated> {
                 let size = found.region().iter().map(|dim| dim.get()).product();
                 let name = format!("{}_region", output.name);
                 let scope = MemScope::Shared { swizzle: None };
-                let buffer = parts.scratch(&name, output.dtype, scope, size);
+                let buffer = parts.scratch(&name, output.dtype.get(), scope, size);
                 (found.stage(), (buffer, found.region_box().clone()))
             })
             .collect();

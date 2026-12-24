@@ -44,6 +44,43 @@ fn narrow_types_read_their_bits_and_values_from_int32_data() {
     );
 }
 
+/// The values of an `INT4` tensor.
+fn int4s(tensor: &TensorProto) -> Vec<i8> {
+    let host = decode(tensor).unwrap();
+    let TensorData::I4(values) = host.data() else { panic!("{host:?}") };
+    values.iter().map(|value| value.get()).collect()
+}
+
+#[test]
+fn int4_elements_are_packed_two_a_byte_the_first_in_the_low_half() {
+    let bytes = vec![0x21, 0x8F];
+    let typed = TensorProto { int32_data: vec![0x21, 0x8F], ..proto(22, &[2, 2]) };
+    let raw = TensorProto { raw_data: Some(bytes), ..proto(22, &[2, 2]) };
+
+    assert_eq!(int4s(&raw), [1, 2, -1, -8]);
+    assert_eq!(int4s(&typed), [1, 2, -1, -8]);
+}
+
+#[test]
+fn an_odd_count_of_int4_elements_leaves_half_its_last_byte_unread() {
+    let tensor = TensorProto { raw_data: Some(vec![0x21, 0x03]), ..proto(22, &[3]) };
+
+    assert_eq!(int4s(&tensor), [1, 2, 3]);
+}
+
+#[test]
+fn int4_data_of_another_length_is_an_error() {
+    for (bytes, dims, actual) in [(vec![0x21], 3, 2), (vec![0; 3], 3, 6), (vec![0; 2], 2, 4)] {
+        let error =
+            decode(&TensorProto { raw_data: Some(bytes), ..proto(22, &[dims]) }).unwrap_err();
+
+        assert!(
+            matches!(error.kind(), ImportErrorKind::DataLength { actual: found, .. } if *found == actual),
+            "{error}"
+        );
+    }
+}
+
 #[test]
 fn raw_bools_are_true_when_nonzero() {
     let tensor = TensorProto { raw_data: Some(vec![0, 2, 1]), ..proto(9, &[3]) };

@@ -1,6 +1,6 @@
 //! One test case's outcome on a backend.
 
-use crate::commands::runner::Runner;
+use crate::commands::runner::{Runner, unsupported_dtype};
 use crate::report::{Failure, Outcome, Reason, Worst};
 use ptxc_core::HostTensor;
 use ptxc_onnx::{ImportError, ImportErrorKind, ImportOptions, Unsupported, import_model};
@@ -32,7 +32,7 @@ fn of_data_set(case: &TestCase, data_set: &DataSet, index: usize, runner: &Runne
     };
     let actual = match runner.evaluate(&runnable.graph, &runnable.inputs) {
         Ok(actual) => actual,
-        Err(message) => return Outcome::Fail { failure: Failure::Evaluate { message } },
+        Err(error) => return of_evaluate_error(&error),
     };
     if let Runner::Gpu(_) = runner
         && let Err(message) = agrees_with_loop_interpreter(&runnable, &actual)
@@ -53,6 +53,16 @@ fn of_data_set(case: &TestCase, data_set: &DataSet, index: usize, runner: &Runne
         }
     }
     Outcome::Pass
+}
+
+/// An element type the backend's kernels do not compute is unsupported; any
+/// other error is a failure.
+fn of_evaluate_error(error: &anyhow::Error) -> Outcome {
+    if let Some(dtype) = unsupported_dtype(error) {
+        let reason = Reason::DType(format!("{} computed by a kernel", dtype.name()));
+        return Outcome::Unsupported { reason };
+    }
+    Outcome::Fail { failure: Failure::Evaluate { message: format!("{error:#}") } }
 }
 
 /// Whether the loop interpreter, running the lowered stages one by one,
@@ -137,9 +147,13 @@ fn worst(worst: &compare::Worst) -> Worst {
 
 #[cfg(test)]
 mod tests {
-    use super::agrees_with_loop_interpreter;
+    use super::{agrees_with_loop_interpreter, of_evaluate_error};
+    use crate::commands::runner::compiled;
+    use crate::report::{Failure, Outcome, Reason};
+    use ptxc_core::float::Overflow;
+
     use ptxc_core::{DType, Dim, HostTensor, Shape};
-    use ptxc_graph::{GraphBuilder, Layout, Op, TensorType, UnaryOp};
+    use ptxc_graph::{CastAttrs, GraphBuilder, Layout, Op, TensorType, UnaryOp};
     use ptxc_testkit::onnx_tests::Runnable;
 
     fn vector(values: Vec<f32>) -> HostTensor {
@@ -153,6 +167,29 @@ mod tests {
         let x = builder.add_input(TensorType::new(DType::F32, shape, Layout::RowMajor));
         let y = builder.add_node(Op::Unary(UnaryOp::Neg), vec![x]).unwrap();
         Runnable { graph: builder.finish(y).unwrap(), inputs: vec![vector(vec![1.0, -2.0])] }
+    }
+
+    #[test]
+    fn an_error_running_a_graph_is_a_failure_with_its_causes() {
+        let error = anyhow::anyhow!("out of memory").context("loading");
+
+        let message = "loading: out of memory".to_owned();
+        let expected = Outcome::Fail { failure: Failure::Evaluate { message } };
+        assert_eq!(of_evaluate_error(&error), expected);
+    }
+
+    #[test]
+    fn a_type_the_kernels_do_not_compute_is_unsupported() {
+        let mut builder = GraphBuilder::new();
+        let shape = Shape::vector(Dim::new(2));
+        let x = builder.add_input(TensorType::new(DType::F32, shape, Layout::RowMajor));
+        let to_i4 = Op::Cast(CastAttrs::new(DType::I4, Overflow::Saturate));
+        let y = builder.add_node(to_i4, vec![x]).unwrap();
+
+        let error = compiled(&builder.finish(y).unwrap()).unwrap_err();
+
+        let reason = Reason::DType("i4 computed by a kernel".to_owned());
+        assert_eq!(of_evaluate_error(&error), Outcome::Unsupported { reason });
     }
 
     #[test]

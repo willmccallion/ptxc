@@ -4,7 +4,7 @@
 
 use super::{INPUT_OPERAND, RUN_BYTES, WEIGHTS_OPERAND};
 use crate::pass::{Pass, PassError, PassReport};
-use ptxc_core::Idx;
+use ptxc_core::{ElementCount, Idx};
 use ptxc_graph::{Graph, Layout, Node, Op, OperandIndex, Use, ValueDef, ValueId};
 
 /// The fewest channels a convolution's output needs to be stored
@@ -93,8 +93,8 @@ fn feeds_convolutions(graph: &Graph, value: ValueId) -> bool {
         .shape()
         .dims()
         .get(1)
-        .map(|channels| channels.get().saturating_mul(ty.dtype().element_size().get()));
-    let fills_runs = bytes.is_some_and(|bytes| bytes.is_multiple_of(RUN_BYTES[0]));
+        .and_then(|channels| ElementCount::new(channels.get()).in_bytes(ty.dtype()).ok());
+    let fills_runs = bytes.is_some_and(|bytes| bytes.get().is_multiple_of(RUN_BYTES[0]));
     let uses = graph.uses(value);
     let as_input = |usage: &Use| match *usage {
         Use::Operand { node, index } => {

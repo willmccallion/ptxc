@@ -101,6 +101,6 @@ impl Scope<'_> {
             let fragment = found.name.clone();
             return Err(VerifyError::FragmentShape { fragment, expected: beside, actual });
         }
-        Ok(found.dtype)
+        Ok(found.dtype.get())
     }
 }

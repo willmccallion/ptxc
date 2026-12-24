@@ -154,10 +154,10 @@ fn outputs_take_the_spatial_axes_as_their_shape_and_their_expression_type() {
     let pair = sum_and_difference();
 
     assert_eq!(matmul.output_shape(), &shape(&[64, 16]));
-    assert_eq!(matmul.outputs()[0].dtype, DType::F32);
+    assert_eq!(matmul.outputs()[0].dtype.get(), DType::F32);
     assert_eq!(argmax.output_shape(), &shape(&[5]));
-    assert_eq!(argmax.outputs()[0].dtype, DType::I64);
-    let dtypes: Vec<DType> = pair.outputs().iter().map(|output| output.dtype).collect();
+    assert_eq!(argmax.outputs()[0].dtype.get(), DType::I64);
+    let dtypes: Vec<DType> = pair.outputs().iter().map(|output| output.dtype.get()).collect();
     assert_eq!(dtypes, [DType::I32, DType::I32]);
     assert_eq!(pair.output_shape(), &shape(&[6]));
 }

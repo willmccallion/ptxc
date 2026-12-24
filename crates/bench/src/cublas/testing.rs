@@ -60,7 +60,9 @@ pub(super) fn inputs(
 pub(super) fn download(stream: &Stream, problem: GemmProblem, c: &DeviceBuffer) -> Vec<i64> {
     let mut bytes = vec![0; usize::try_from(c.size().get()).unwrap()];
     stream.copy_to_host(c, &mut bytes).unwrap();
-    let output = TensorData::from_le_bytes(problem.dtype.output(), &bytes).unwrap();
+    let output =
+        TensorData::from_le_bytes(problem.dtype.output(), problem.output_elements(), &bytes)
+            .unwrap();
     values(&output)
         .unwrap()
         .into_iter()

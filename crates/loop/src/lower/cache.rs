@@ -16,7 +16,7 @@ use crate::schedule::{
     CacheId, CacheRead, LoopAnnotation, LoopId, LoopTree, RowPadding, ScheduleError,
 };
 use crate::stmt::{BufferId, MemScope, Stmt, ValueExpr};
-use ptxc_core::{DType, Dim, Idx};
+use ptxc_core::{ByteDType, Dim, Idx};
 use ptxc_target::ThreadsPerBlock;
 
 /// A staged input's tile, as lowering fills and reads it.
@@ -26,7 +26,7 @@ pub(super) struct Tile {
     pub(super) at: LoopId,
     pub(super) buffer: BufferId,
     /// The type it holds its elements in.
-    pub(super) held: DType,
+    pub(super) held: ByteDType,
     /// The space the tile is a box in.
     pub(super) space: TileSpace,
     /// What its loads read outside the input, which the tile holds there.
@@ -111,7 +111,7 @@ impl Lowerer<'_, '_> {
             let stored = stored_extents(extents, cache.row_padding);
             let size = slots.get() * tile_size(&stored);
             let scope = MemScope::Shared { swizzle: cache.swizzle };
-            let buffer = self.scratch(&name, cache.held, scope, size);
+            let buffer = self.scratch(&name, cache.held.get(), scope, size);
             let tile = Tile {
                 tensor: cache.tensor,
                 at: cache.at,
@@ -245,7 +245,7 @@ impl Lowerer<'_, '_> {
 
     /// The type `tensor`'s staged tile holds its elements in, if it is
     /// staged.
-    pub(super) fn held_dtype(&self, tensor: TensorParamId) -> Option<DType> {
+    pub(super) fn held_dtype(&self, tensor: TensorParamId) -> Option<ByteDType> {
         self.tiles.iter().find(|tile| tile.tensor == tensor).map(|tile| tile.held)
     }
 

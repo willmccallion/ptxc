@@ -179,7 +179,7 @@ impl ComputeChain {
         }
         Ok(TensorParam {
             name: output.name.clone(),
-            dtype: output.dtype,
+            dtype: output.dtype.get(),
             shape: compute.output_shape().clone(),
             layout: output.layout,
         })

@@ -32,24 +32,6 @@ fn append(joined: &mut TensorData, part: &TensorData) -> Result<(), InterpError>
             }
         };
     }
-    extend!(F32, F16, Bf16, F8E4M3Fn, F8E5M2, I8, U8, I32, I64, Bool);
+    extend!(F32, F16, Bf16, F8E4M3Fn, F8E5M2, I4, I8, U8, I32, I64, Bool);
     Ok(())
-}
-
-/// One zero element of `dtype`, the fill of `Trilu`.
-pub(crate) fn zero(dtype: ptxc_core::DType) -> TensorData {
-    use ptxc_core::DType;
-    use ptxc_core::float::{Bf16, F8E4M3Fn, F8E5M2, F16};
-    match dtype {
-        DType::F32 => vec![0.0_f32].into(),
-        DType::F16 => vec![F16::from_bits(0)].into(),
-        DType::Bf16 => vec![Bf16::from_bits(0)].into(),
-        DType::F8E4M3Fn => vec![F8E4M3Fn::from_bits(0)].into(),
-        DType::F8E5M2 => vec![F8E5M2::from_bits(0)].into(),
-        DType::I8 => vec![0_i8].into(),
-        DType::U8 => vec![0_u8].into(),
-        DType::I32 => vec![0_i32].into(),
-        DType::I64 => vec![0_i64].into(),
-        DType::Bool => vec![false].into(),
-    }
 }

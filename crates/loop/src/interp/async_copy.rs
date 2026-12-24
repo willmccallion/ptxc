@@ -47,7 +47,8 @@ impl Block<'_, '_> {
                     .map(|position| self.load(source, position?, thread))
                     .collect::<Result<_, _>>()?
             } else {
-                let zero = Value::of_scalar(Scalar::zero(self.grid.kernel.buffers()[target].dtype));
+                let zero =
+                    Value::of_scalar(Scalar::zero(self.grid.kernel.buffers()[target].dtype.get()));
                 (0..run.get()).map(|_| zero).collect()
             };
             let first = self.index(target_index, thread)?;

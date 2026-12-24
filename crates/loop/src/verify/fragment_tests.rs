@@ -11,7 +11,7 @@ use crate::stmt::{
     LoweredKernel, MemScope, Stmt, TileAccess, TileOrder, ValueExpr,
 };
 use crate::test_kernels::{store_each, warp_kernel};
-use ptxc_core::{DType, Dim, ElementCount, Idx};
+use ptxc_core::{ByteDType, DType, Dim, ElementCount, Idx};
 use ptxc_target::{MmaShape, SmVersion, ThreadsPerBlock, preset};
 
 /// The buffers of a one-warp f16 product: a global input and output, a
@@ -34,7 +34,7 @@ fn product() -> Product {
     };
     let mut buffer = |name: &str, dtype, scope, size| {
         let (name, size) = (TensorName::new(name), ElementCount::new(size));
-        kernel.buffers.push(Buffer { name, dtype, scope, size })
+        kernel.buffers.push(Buffer { name, dtype: ByteDType::holding(dtype), scope, size })
     };
     let input = buffer("input", DType::F16, MemScope::Global, 256);
     let output = buffer("output", DType::F32, MemScope::Global, 128);

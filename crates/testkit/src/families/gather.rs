@@ -1,7 +1,7 @@
 //! `Gather`, `GatherElements` and `GatherND` with valid indices of both
 //! index types, negative ones included, on every element type.
 
-use super::values::{Domain, axis_dims, tensor};
+use super::values::{Domain, axis_dims, tensor, written_types};
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::sample::select;
@@ -9,7 +9,7 @@ use ptxc_core::{Axis, DType, Dim, HostTensor, Rank, Shape, TensorData};
 use ptxc_graph::Op;
 
 fn any_dtype() -> impl Strategy<Value = DType> {
-    select(DType::ALL.to_vec())
+    select(written_types().collect::<Vec<_>>())
 }
 
 fn index_dtype() -> impl Strategy<Value = DType> {

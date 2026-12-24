@@ -2,6 +2,7 @@
 
 use crate::dtype::DType;
 use crate::float::{Bf16, F8E4M3Fn, F8E5M2, F16, Overflow};
+use crate::int4::I4;
 use crate::shape::{Dim, Shape};
 use crate::size::ElementCount;
 use thiserror::Error;
@@ -58,6 +59,7 @@ tensor_data!(
     Bf16(Bf16),
     F8E4M3Fn(F8E4M3Fn),
     F8E5M2(F8E5M2),
+    I4(I4),
     I8(i8),
     U8(u8),
     I32(i32),
@@ -83,6 +85,7 @@ macro_rules! with_tensor_data {
             $crate::TensorData::Bf16($elements) => $body,
             $crate::TensorData::F8E4M3Fn($elements) => $body,
             $crate::TensorData::F8E5M2($elements) => $body,
+            $crate::TensorData::I4($elements) => $body,
             $crate::TensorData::I8($elements) => $body,
             $crate::TensorData::U8($elements) => $body,
             $crate::TensorData::I32($elements) => $body,
@@ -126,6 +129,7 @@ impl HostTensor {
             DType::Bf16 => vec![Bf16::from_f32(0.0)].into(),
             DType::F8E4M3Fn => vec![F8E4M3Fn::from_f32(0.0, Overflow::Saturate)].into(),
             DType::F8E5M2 => vec![F8E5M2::from_f32(0.0, Overflow::Saturate)].into(),
+            DType::I4 => vec![I4::default()].into(),
             DType::I8 => vec![0_i8].into(),
             DType::U8 => vec![0_u8].into(),
             DType::I32 => vec![0_i32].into(),

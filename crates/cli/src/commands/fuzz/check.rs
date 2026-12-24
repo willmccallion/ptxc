@@ -13,7 +13,7 @@ use ptxc_testkit::lowered::LoweredError;
 use ptxc_testkit::sums::{SumRounding, interpreted};
 
 /// An executor checked beyond the interpreters.
-pub(super) type Backend<'a> = dyn Fn(&Graph, &[HostTensor]) -> Result<Vec<HostTensor>, String> + 'a;
+pub(super) type Backend<'a> = dyn Fn(&Graph, &[HostTensor]) -> anyhow::Result<Vec<HostTensor>> + 'a;
 
 /// Why a case's executors did not agree.
 #[derive(Debug, PartialEq, Eq)]
@@ -64,8 +64,8 @@ pub(super) fn check_graph(
         .map_err(|message| mismatch(format!("lowered against {source}: {message}")))?;
     }
     let Some(backend) = backend else { return Ok(()) };
-    let outputs =
-        backend(graph, inputs).map_err(|error| mismatch(format!("the backend failed: {error}")))?;
+    let outputs = backend(graph, inputs)
+        .map_err(|error| mismatch(format!("the backend failed: {error:#}")))?;
     if !compares_backend(rounding, continuous) {
         return Ok(());
     }

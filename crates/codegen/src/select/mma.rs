@@ -226,7 +226,9 @@ const fn mma_op(instruction: MmaInstruction) -> Result<MmaOp, CodegenError> {
         DType::F8E5M2 => PtxType::E5m2,
         DType::I8 => PtxType::S8,
         DType::U8 => PtxType::U8,
-        DType::F32 | DType::I32 | DType::I64 | DType::Bool => return Err(unsupported),
+        DType::F32 | DType::I4 | DType::I32 | DType::I64 | DType::Bool => {
+            return Err(unsupported);
+        }
     };
     let accumulator = match instruction.accumulator {
         DType::F32 => PtxType::F32,

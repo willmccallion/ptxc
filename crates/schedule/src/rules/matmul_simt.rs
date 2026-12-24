@@ -136,7 +136,9 @@ fn pad_rows_by_depth(
     schedule: &mut Schedule<Open>,
     tensor: TensorParamId,
 ) -> Result<(), ScheduleError> {
-    let element = schedule.compute().inputs()[tensor].dtype.element_size().get();
-    let Some(padding) = RowPadding::new(PADDING_BYTES / element) else { return Ok(()) };
+    let Some(held) = schedule.staged_dtype(tensor) else { return Ok(()) };
+    let Some(padding) = RowPadding::new(PADDING_BYTES / held.element_size().get()) else {
+        return Ok(());
+    };
     schedule.apply(Primitive::PadRows { tensor, padding })
 }

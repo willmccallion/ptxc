@@ -73,7 +73,7 @@ impl Lowerer<'_, '_> {
             let input = &self.compute.inputs()[local.tensor];
             let name = format!("{}_local", input.name);
             let held = self.tiles[shared].held;
-            let buffer = self.scratch(&name, held, MemScope::Local, tile_size(extents));
+            let buffer = self.scratch(&name, held.get(), MemScope::Local, tile_size(extents));
             let local = LocalTile {
                 tensor: local.tensor,
                 at: local.at,

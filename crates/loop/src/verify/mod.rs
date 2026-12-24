@@ -156,7 +156,7 @@ impl Scope<'_> {
         body: &Stmt,
     ) -> Result<(), VerifyError> {
         self.load(buffer, index)?;
-        let dtype = self.kernel.buffers()[buffer].dtype;
+        let dtype = self.kernel.buffers()[buffer].dtype.get();
         if !matches!(dtype, DType::I32 | DType::I64) {
             let place = "an index load".to_owned();
             return Err(VerifyError::WrongType { place, expected: DType::I64, actual: dtype });
@@ -252,12 +252,12 @@ impl Scope<'_> {
         }
         self.access(buffer, index)?;
         let actual = self.value(value)?;
-        if actual == found.dtype {
+        if actual == found.dtype.get() {
             Ok(())
         } else {
             Err(VerifyError::WrongType {
                 place: format!("a store to {}", found.name),
-                expected: found.dtype,
+                expected: found.dtype.get(),
                 actual,
             })
         }
@@ -350,7 +350,7 @@ impl Scope<'_> {
         match value {
             ValueExpr::Load { buffer, index } => {
                 self.load(*buffer, *index)?;
-                Ok(self.kernel.buffers()[*buffer].dtype)
+                Ok(self.kernel.buffers()[*buffer].dtype.get())
             }
             ValueExpr::Const(scalar) => Ok(scalar.dtype()),
             ValueExpr::Element(fragment) => self.element(*fragment),

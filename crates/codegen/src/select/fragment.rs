@@ -180,7 +180,7 @@ impl Selector<'_> {
         value: Scalar,
     ) -> Result<(), CodegenError> {
         let held = self.value(&ValueExpr::Const(value))?;
-        let dtype = self.kernel.buffers()[fragment.buffer].dtype;
+        let dtype = self.kernel.buffers()[fragment.buffer].dtype.get();
         for element in 0..self.fragment(fragment.buffer)?.layout().elements() {
             let slot = self.slot(fragment, element)?;
             self.store_at(dtype, &slot, held)?;
@@ -196,12 +196,12 @@ impl Selector<'_> {
         (source, at): (BufferId, TileAccess),
     ) -> Result<(), CodegenError> {
         let layout = self.fragment(fragment.buffer)?.layout();
-        let dtype = self.kernel.buffers()[fragment.buffer].dtype;
+        let dtype = self.kernel.buffers()[fragment.buffer].dtype.get();
         for element in 0..layout.elements() {
             let place = self.lane_place(layout, element)?;
             let (space, addr) = self.tile_address(source, at, place)?;
-            let value =
-                self.load_at(self.kernel.buffers()[source].dtype, &Place::Memory(space, addr))?;
+            let value = self
+                .load_at(self.kernel.buffers()[source].dtype.get(), &Place::Memory(space, addr))?;
             let slot = self.slot(fragment, element)?;
             self.store_at(dtype, &slot, value)?;
         }

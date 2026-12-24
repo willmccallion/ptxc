@@ -1,4 +1,6 @@
-use ptxc_core::{Alignment, ByteOffset, ByteSize, DType, ElementCount, SizeError};
+use ptxc_core::{
+    Alignment, BitSize, ByteDType, ByteOffset, ByteSize, DType, ElementCount, SizeError,
+};
 
 fn align_up(offset: u64, alignment: u64) -> Result<u64, SizeError> {
     ByteOffset::new(offset).align_up(Alignment::new(alignment).unwrap()).map(ByteOffset::get)
@@ -7,21 +9,62 @@ fn align_up(offset: u64, alignment: u64) -> Result<u64, SizeError> {
 #[test]
 fn element_sizes_match_onnx_storage() {
     let sizes = [
-        (DType::F32, 4),
-        (DType::F16, 2),
-        (DType::Bf16, 2),
-        (DType::F8E4M3Fn, 1),
-        (DType::F8E5M2, 1),
-        (DType::I8, 1),
-        (DType::U8, 1),
-        (DType::I32, 4),
-        (DType::I64, 8),
-        (DType::Bool, 1),
+        (DType::F32, 32),
+        (DType::F16, 16),
+        (DType::Bf16, 16),
+        (DType::F8E4M3Fn, 8),
+        (DType::F8E5M2, 8),
+        (DType::I4, 4),
+        (DType::I8, 8),
+        (DType::U8, 8),
+        (DType::I32, 32),
+        (DType::I64, 64),
+        (DType::Bool, 8),
     ];
 
-    for (dtype, bytes) in sizes {
-        assert_eq!(dtype.element_size(), ByteSize::new(bytes), "{dtype:?}");
+    for (dtype, bits) in sizes {
+        assert_eq!(dtype.bits(), BitSize::new(bits), "{dtype:?}");
     }
+}
+
+#[test]
+fn every_type_but_the_4_bit_one_fills_whole_bytes() {
+    for dtype in DType::ALL {
+        let whole = ByteDType::new(dtype);
+
+        assert_eq!(whole.map(ByteDType::get), (dtype != DType::I4).then_some(dtype));
+    }
+}
+
+#[test]
+fn an_element_is_held_in_bytes_of_its_own() {
+    let held = |dtype| (ByteDType::holding(dtype).get(), ByteDType::holding(dtype).element_size());
+
+    assert_eq!(held(DType::I4), (DType::I8, ByteSize::new(1)));
+    assert_eq!(held(DType::Bf16), (DType::Bf16, ByteSize::new(2)));
+}
+
+#[test]
+fn bits_take_the_whole_bytes_that_hold_them() {
+    for (bits, bytes) in [(0, 0), (4, 1), (8, 1), (12, 2), (64, 8)] {
+        assert_eq!(BitSize::new(bits).in_bytes(), ByteSize::new(bytes));
+        assert_eq!(BitSize::new(bits).get(), bits);
+    }
+}
+
+#[test]
+fn two_4_bit_integers_share_a_byte_and_an_odd_one_takes_its_own() {
+    for (count, bytes) in [(0, 0), (1, 1), (2, 1), (7, 4), (8, 4), (9, 5)] {
+        assert_eq!(ElementCount::new(count).in_bytes(DType::I4).unwrap(), ByteSize::new(bytes));
+    }
+}
+
+#[test]
+fn in_bytes_holds_sizes_up_to_u64_max() {
+    let most = ElementCount::new(u64::MAX);
+
+    assert_eq!(most.in_bytes(DType::U8).unwrap(), ByteSize::new(u64::MAX));
+    assert_eq!(most.in_bytes(DType::I4).unwrap(), ByteSize::new(1 << 63));
 }
 
 #[test]

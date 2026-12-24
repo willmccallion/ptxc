@@ -17,7 +17,7 @@ use crate::stmt::{
 use crate::test_kernels::{mma_kernel_storing, store_each, warp_kernel};
 use crate::text::print_kernel;
 use crate::verify::{VerifyError, verify};
-use ptxc_core::{DType, Dim, ElementCount, HostTensor};
+use ptxc_core::{ByteDType, DType, Dim, ElementCount, HostTensor};
 
 /// The product's rows: one m16n8 accumulator tile's.
 const ROWS: u64 = 16;
@@ -35,7 +35,7 @@ fn fragment_buffer(
     let shape = FragmentShape { rows: Dim::new(rows), columns: Dim::new(columns) };
     kernel.buffers.push(Buffer {
         name: TensorName::new(name),
-        dtype,
+        dtype: ByteDType::holding(dtype),
         scope: MemScope::Fragment(shape),
         size: ElementCount::new(rows * columns * tiles),
     })
@@ -176,7 +176,7 @@ fn packed_kernel(target_columns: u64, source_tiles: u64) -> LoweredKernel {
         fragment_buffer(&mut kernel, ("probabilities", DType::F16), [ROWS, target_columns], 1);
     let out = kernel.buffers.push(Buffer {
         name: TensorName::new("out"),
-        dtype: DType::F16,
+        dtype: ByteDType::holding(DType::F16),
         scope: MemScope::Global,
         size: ElementCount::new(ROWS * target_columns),
     });

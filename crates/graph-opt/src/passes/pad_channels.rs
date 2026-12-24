@@ -5,7 +5,7 @@
 use super::const_fold::fold;
 use super::{INPUT_OPERAND, RUN_BYTES, WEIGHTS_OPERAND};
 use crate::pass::{Pass, PassError, PassReport};
-use ptxc_core::{Dim, Granularity, HostTensor, Idx, QuantParams};
+use ptxc_core::{ByteDType, Dim, Granularity, HostTensor, Idx, QuantParams};
 use ptxc_graph::{
     AxisPadding, Graph, NodeId, Op, OperandIndex, PadAttrs, PadMode, Padding, RewriteError,
     ValueDef, ValueId,
@@ -70,7 +70,7 @@ fn padded_channels(graph: &Graph, node: NodeId) -> Option<Dim> {
         return None;
     }
     let ty = graph.value(input).ty();
-    let element = ty.dtype().element_size().get();
+    let element = ByteDType::new(ty.dtype())?.element_size().get();
     let channels = ty.shape().dims().get(CHANNEL_AXIS)?.get();
     let word = RUN_BYTES[0];
     let bytes = channels.checked_mul(element)?;

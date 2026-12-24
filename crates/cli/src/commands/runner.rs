@@ -2,11 +2,13 @@
 //! GPU runtime on a device opened once.
 
 use crate::args::Backend;
-use ptxc_compiler::Compilation;
-use ptxc_core::{Evaluate, HostTensor};
+use anyhow::Context;
+use ptxc_compiler::{Compilation, CompileError};
+use ptxc_core::{DType, Evaluate, HostTensor};
 use ptxc_cuda::{Device, DeviceOrdinal, Driver};
 use ptxc_graph::Graph;
 use ptxc_interp::Interpreter;
+use ptxc_program::Program;
 use ptxc_runtime::{Executor, load};
 use ptxc_target::{SmVersion, preset};
 
@@ -30,14 +32,18 @@ impl Runner {
         &self,
         graph: &Graph,
         inputs: &[HostTensor],
-    ) -> Result<Vec<HostTensor>, String> {
+    ) -> anyhow::Result<Vec<HostTensor>> {
         match self {
-            Self::Interp => {
-                Interpreter::new(graph).evaluate(inputs).map_err(|error| error.to_string())
-            }
+            Self::Interp => Ok(Interpreter::new(graph).evaluate(inputs)?),
             Self::Gpu(device) => on_gpu(device, graph, inputs),
         }
     }
+}
+
+/// The element type a graph's kernels would need, if `error` is that ptxc
+/// does not generate them.
+pub(crate) fn unsupported_dtype(error: &anyhow::Error) -> Option<DType> {
+    error.downcast_ref::<CompileError>()?.unsupported_dtype()
 }
 
 /// `graph` compiled for `sm_89` and run eagerly on `device`.
@@ -45,12 +51,15 @@ fn on_gpu(
     device: &Device,
     graph: &Graph,
     inputs: &[HostTensor],
-) -> Result<Vec<HostTensor>, String> {
-    let target = preset(SmVersion::SM_89).map_err(|error| error.to_string())?;
-    let program = Compilation::from_graph(graph.clone(), target)
+) -> anyhow::Result<Vec<HostTensor>> {
+    let loaded = load(compiled(graph)?, device).context("loading")?;
+    Ok(Executor::eager(loaded).evaluate(inputs)?)
+}
+
+/// `graph`'s program for `sm_89`.
+pub(super) fn compiled(graph: &Graph) -> anyhow::Result<Program> {
+    Compilation::from_graph(graph.clone(), preset(SmVersion::SM_89)?)
         .optimize()
         .and_then(|c| c.partition()?.lower()?.schedule()?.emit())
-        .map_err(|error| format!("compiling: {error}"))?;
-    let loaded = load(program, device).map_err(|error| format!("loading: {error}"))?;
-    Executor::eager(loaded).evaluate(inputs).map_err(|error| error.to_string())
+        .context("compiling")
 }

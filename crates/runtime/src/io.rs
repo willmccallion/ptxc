@@ -99,7 +99,7 @@ pub(crate) fn download(
             if !bytes.is_empty() {
                 stream.copy_to_host(device, &mut bytes)?;
             }
-            let data = TensorData::from_le_bytes(buffer.dtype, &bytes)?;
+            let data = TensorData::from_le_bytes(buffer.dtype, buffer.elements, &bytes)?;
             Ok(binding.layout.restore(data, &binding.shape)?)
         })
         .collect()

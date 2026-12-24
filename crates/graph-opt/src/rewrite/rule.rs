@@ -197,6 +197,7 @@ fn is_filled(data: &TensorData, fill: Fill) -> bool {
             let one = u32::from(Bf16::from_f32(1.0).to_bits());
             v.iter().all(|x| float(u32::from(x.to_bits()), 1 << 15, one))
         }
+        TensorData::I4(v) => v.iter().all(|x| integer(i64::from(x.get()))),
         TensorData::I8(v) => v.iter().all(|&x| integer(i64::from(x))),
         TensorData::U8(v) => v.iter().all(|&x| integer(i64::from(x))),
         TensorData::I32(v) => v.iter().all(|&x| integer(i64::from(x))),
@@ -215,6 +216,7 @@ fn is_rounded(data: &TensorData, real: Real) -> bool {
         TensorData::Bf16(v) => v.iter().all(|x| x.to_bits() == Bf16::from_f64(real).to_bits()),
         TensorData::F8E4M3Fn(_)
         | TensorData::F8E5M2(_)
+        | TensorData::I4(_)
         | TensorData::I8(_)
         | TensorData::U8(_)
         | TensorData::I32(_)

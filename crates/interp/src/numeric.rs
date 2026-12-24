@@ -8,7 +8,7 @@ pub(crate) use ptxc_core::convert::{
     count_to_f32, count_to_f64, f64_to_f32, int_to_f32, int_to_f64, truncate,
 };
 use ptxc_core::float::{Bf16, F8E4M3Fn, F8E5M2, F16, Overflow};
-use ptxc_core::{DType, TensorData};
+use ptxc_core::{DType, I4, TensorData};
 
 /// A tensor's elements in the domain an op computes in.
 #[derive(Clone, Debug)]
@@ -31,6 +31,9 @@ pub(crate) fn widen(data: &TensorData) -> Elements {
             Elements::Float(values.iter().map(|v| v.to_f32()).collect())
         }
         TensorData::F8E5M2(values) => Elements::Float(values.iter().map(|v| v.to_f32()).collect()),
+        TensorData::I4(values) => {
+            Elements::Int(values.iter().map(|v| i64::from(v.get())).collect())
+        }
         TensorData::I8(values) => Elements::Int(values.iter().map(|&v| i64::from(v)).collect()),
         TensorData::U8(values) => Elements::Int(values.iter().map(|&v| i64::from(v)).collect()),
         TensorData::I32(values) => Elements::Int(values.iter().map(|&v| i64::from(v)).collect()),
@@ -128,6 +131,7 @@ pub(crate) fn store_ints(values: &[i64], dtype: DType) -> Result<TensorData, Int
     Ok(match dtype {
         DType::I64 => values.to_vec().into(),
         DType::I32 => values.iter().map(|&v| wrap_i32(v)).collect::<Vec<_>>().into(),
+        DType::I4 => values.iter().map(|&v| I4::wrapping(wrap_i8(v))).collect::<Vec<_>>().into(),
         DType::I8 => values.iter().map(|&v| wrap_i8(v)).collect::<Vec<_>>().into(),
         DType::U8 => values.iter().map(|&v| wrap_u8(v)).collect::<Vec<_>>().into(),
         _ => return Err(Malformed::DType(dtype).into()),
@@ -164,6 +168,7 @@ pub(crate) fn int_range(dtype: DType) -> Result<(i64, i64), InterpError> {
     Ok(match dtype {
         DType::I64 => (i64::MIN, i64::MAX),
         DType::I32 => (i32::MIN.into(), i32::MAX.into()),
+        DType::I4 => (I4::MIN.get().into(), I4::MAX.get().into()),
         DType::I8 => (i8::MIN.into(), i8::MAX.into()),
         DType::U8 => (u8::MIN.into(), u8::MAX.into()),
         _ => return Err(Malformed::DType(dtype).into()),

@@ -9,7 +9,7 @@ use crate::local::held;
 use crate::lower::lower;
 use crate::schedule_support::open;
 use ptxc_core::float::Overflow;
-use ptxc_core::{ByteSize, DType, Dim, Idx};
+use ptxc_core::{ByteDType, ByteSize, DType, Dim, Idx};
 use ptxc_loop::{
     BinaryOp, ComputeBuilder, ComputeDef, ComputeName, ExprId, Open, Primitive, ReduceOp, Scalar,
     Schedule, ScheduleError, SplitFactor, StageCount, TensorExpr, TensorName, TensorParamId,
@@ -155,7 +155,10 @@ fn a_widened_tile_takes_the_bytes_of_the_type_it_holds() {
 
     assert_eq!(as_stored, ByteSize::new(2 * 16 * 4));
     assert_eq!(schedule.staged_bytes().unwrap(), ByteSize::new(16 * 4 + 16 * 4 * 4));
-    assert_eq!([a(), b()].map(|x| schedule.staged_dtype(x)), [Some(DType::I8), Some(DType::F32)]);
+    assert_eq!(
+        [a(), b()].map(|x| schedule.staged_dtype(x).map(ByteDType::get)),
+        [Some(DType::I8), Some(DType::F32)]
+    );
     assert_eq!(lower(schedule).smem().get(), 16 * 4 + 16 * 4 * 4);
 }
 

@@ -1,6 +1,6 @@
 //! Which ops may fuse with which (D82).
 
-use ptxc_core::{Axis, ByteSize, DType, Idx, Rank};
+use ptxc_core::{Axis, DType, Idx, Rank};
 use ptxc_graph::{Node, Op, OperandIndex};
 
 /// What an op is to fusion.
@@ -202,7 +202,7 @@ pub(super) struct TransposedDepth {
 /// operand's fragments a byte at a time, as `ldmatrix` transposes only
 /// 16-bit elements on the GPUs ptxc targets.
 pub(super) fn reads_through_transpose(dtype: DType, depth: TransposedDepth) -> bool {
-    let eight_bit = dtype.element_size() == ByteSize::new(1);
+    let eight_bit = dtype.bits() == DType::I8.bits();
     let strided = depth.written == DepthStride::Innermost && depth.folded == DepthStride::Strided;
     !(eight_bit && strided)
 }

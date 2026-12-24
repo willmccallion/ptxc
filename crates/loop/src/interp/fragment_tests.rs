@@ -16,7 +16,7 @@ use crate::stmt::{
 use crate::test_kernels::{mma_kernel, mma_kernel_storing, store_each, warp_kernel};
 use crate::verify::VerifyError;
 use ptxc_core::convert::int_to_f64;
-use ptxc_core::{DType, Dim, ElementCount, HostTensor, Idx, Shape};
+use ptxc_core::{ByteDType, DType, Dim, ElementCount, HostTensor, Idx, Shape};
 use ptxc_target::{MmaInstruction, MmaShape, SmVersion, ThreadsPerBlock, preset};
 
 /// The shapes and types of the `sm_89` mma table.
@@ -107,7 +107,7 @@ fn with_fragment(
     let mut kernel = warp_kernel();
     let mut buffer = |name: &str, scope| {
         let (name, size) = (TensorName::new(name), ElementCount::new(256));
-        kernel.buffers.push(Buffer { name, dtype: DType::F16, scope, size })
+        kernel.buffers.push(Buffer { name, dtype: ByteDType::holding(DType::F16), scope, size })
     };
     let shape = FragmentShape { rows: Dim::new(16), columns: Dim::new(16) };
     let tile = buffer("tile", MemScope::Shared { swizzle: None });
@@ -162,7 +162,7 @@ fn two_warps() -> LoweredKernel {
     kernel.launch.block[0] = ThreadsPerBlock::new(64);
     let mut buffer = |name: &str, scope| {
         let (name, size) = (TensorName::new(name), ElementCount::new(512));
-        kernel.buffers.push(Buffer { name, dtype: DType::F16, scope, size })
+        kernel.buffers.push(Buffer { name, dtype: ByteDType::holding(DType::F16), scope, size })
     };
     let x = buffer("x", MemScope::Global);
     let y = buffer("y", MemScope::Global);
@@ -170,7 +170,7 @@ fn two_warps() -> LoweredKernel {
     let shape = FragmentShape { rows: Dim::new(16), columns: Dim::new(16) };
     let fragment = kernel.buffers.push(Buffer {
         name: TensorName::new("fragment"),
-        dtype: DType::F16,
+        dtype: ByteDType::holding(DType::F16),
         scope: MemScope::Fragment(shape),
         size: ElementCount::new(256),
     });
@@ -267,13 +267,13 @@ fn a_fragment_buffer_holds_one_tile_per_index() {
     let size = ElementCount::new(2 * 128);
     let pair = kernel.buffers.push(Buffer {
         name: TensorName::new("pair"),
-        dtype: DType::F32,
+        dtype: ByteDType::holding(DType::F32),
         scope: MemScope::Fragment(shape),
         size,
     });
     let out = kernel.buffers.push(Buffer {
         name: TensorName::new("out"),
-        dtype: DType::F32,
+        dtype: ByteDType::holding(DType::F32),
         scope: MemScope::Global,
         size: ElementCount::new(128),
     });

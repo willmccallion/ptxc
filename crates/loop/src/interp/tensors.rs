@@ -3,7 +3,7 @@
 use super::value::Value;
 use ptxc_core::convert::f64_to_f32;
 use ptxc_core::float::{Bf16, F8E4M3Fn, F8E5M2, F16, Overflow};
-use ptxc_core::{DType, TensorData};
+use ptxc_core::{DType, I4, TensorData};
 
 /// Each element of `data` as a value.
 pub(super) fn values(data: &TensorData) -> Vec<Value> {
@@ -13,6 +13,7 @@ pub(super) fn values(data: &TensorData) -> Vec<Value> {
         TensorData::Bf16(v) => v.iter().map(|x| Value::Float(x.to_f64())).collect(),
         TensorData::F8E4M3Fn(v) => v.iter().map(|x| Value::Float(x.to_f64())).collect(),
         TensorData::F8E5M2(v) => v.iter().map(|x| Value::Float(x.to_f64())).collect(),
+        TensorData::I4(v) => v.iter().map(|x| Value::Int(i64::from(x.get()))).collect(),
         TensorData::I8(v) => v.iter().map(|&x| Value::Int(i64::from(x))).collect(),
         TensorData::U8(v) => v.iter().map(|&x| Value::Int(i64::from(x))).collect(),
         TensorData::I32(v) => v.iter().map(|&x| Value::Int(i64::from(x))).collect(),
@@ -36,6 +37,10 @@ pub(super) fn data(values: &[Value], dtype: DType) -> TensorData {
         }
         DType::F8E5M2 => {
             floats().map(|x| F8E5M2::from_f64(x, Overflow::NonFinite)).collect::<Vec<_>>().into()
+        }
+        DType::I4 => {
+            let narrow = |x| i8::try_from(x).ok().and_then(I4::new).unwrap_or_default();
+            ints().map(narrow).collect::<Vec<_>>().into()
         }
         DType::I8 => ints().map(|x| i8::try_from(x).unwrap_or_default()).collect::<Vec<_>>().into(),
         DType::U8 => ints().map(|x| u8::try_from(x).unwrap_or_default()).collect::<Vec<_>>().into(),

@@ -95,7 +95,7 @@ fn extreme(
         DType::U8 => vec![if low { u8::MIN } else { u8::MAX }].into(),
         DType::I32 => vec![if low { i32::MIN } else { i32::MAX }].into(),
         DType::I64 => vec![if low { i64::MIN } else { i64::MAX }].into(),
-        DType::F8E4M3Fn | DType::F8E5M2 | DType::Bool => {
+        DType::F8E4M3Fn | DType::F8E5M2 | DType::I4 | DType::Bool => {
             return Err(crate::error::Unsupported::DType(format!("{dtype:?} for Clip")).into());
         }
     };

@@ -5,7 +5,7 @@ use crate::compute::TensorName;
 use crate::expr::{ExprArena, Interval, VarId, VarRanges};
 use crate::schedule::{LoopAnnotation, LoopTree};
 use crate::stmt::{Access, Buffer, BufferId, KernelParam, KernelVar, MemScope};
-use ptxc_core::{DType, ElementCount, IndexVec, Shape};
+use ptxc_core::{ByteDType, DType, ElementCount, IndexVec, Shape};
 use std::collections::HashMap;
 
 /// What every stage of a kernel adds to: its expressions, variables,
@@ -59,7 +59,12 @@ impl KernelParts {
         size: u64,
     ) -> BufferId {
         let name = TensorName::new(name);
-        self.buffers.push(Buffer { name, dtype, scope, size: ElementCount::new(size) })
+        self.buffers.push(Buffer {
+            name,
+            dtype: ByteDType::holding(dtype),
+            scope,
+            size: ElementCount::new(size),
+        })
     }
 
     /// A new global buffer, a kernel parameter `access` reads or writes.
@@ -71,7 +76,12 @@ impl KernelParts {
         access: Access,
     ) -> BufferId {
         let size = shape.element_count();
-        let buffer = self.buffers.push(Buffer { name, dtype, scope: MemScope::Global, size });
+        let buffer = self.buffers.push(Buffer {
+            name,
+            dtype: ByteDType::holding(dtype),
+            scope: MemScope::Global,
+            size,
+        });
         self.params.push(KernelParam { buffer, access });
         buffer
     }

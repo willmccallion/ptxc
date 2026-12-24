@@ -1,8 +1,8 @@
 //! `Scalar`: a typed constant in a tensor expression.
 
-use ptxc_core::DType;
 use ptxc_core::convert::f64_to_f32;
 use ptxc_core::float::{Bf16, F8E4M3Fn, F8E5M2, F16, Overflow};
+use ptxc_core::{DType, I4};
 use std::fmt;
 
 /// A constant of one element type. Floats are kept as `f64` bits, so
@@ -33,6 +33,7 @@ impl Scalar {
     /// holds `value`.
     pub fn int(dtype: DType, value: i64) -> Option<Self> {
         let fits = match dtype {
+            DType::I4 => (I4::MIN.get().into()..=I4::MAX.get().into()).contains(&value),
             DType::I8 => i8::try_from(value).is_ok(),
             DType::U8 => u8::try_from(value).is_ok(),
             DType::I32 => i32::try_from(value).is_ok(),
@@ -72,6 +73,7 @@ impl Scalar {
     pub const fn lowest(dtype: DType) -> Self {
         match dtype {
             DType::F8E4M3Fn => Self::extreme(dtype, -448.0, 0, false),
+            DType::I4 => Self::extreme(dtype, 0.0, I4::MIN.get() as i64, false),
             DType::I8 => Self::extreme(dtype, 0.0, i8::MIN as i64, false),
             DType::U8 => Self::extreme(dtype, 0.0, 0, false),
             DType::I32 => Self::extreme(dtype, 0.0, i32::MIN as i64, false),
@@ -84,6 +86,7 @@ impl Scalar {
     pub const fn highest(dtype: DType) -> Self {
         match dtype {
             DType::F8E4M3Fn => Self::extreme(dtype, 448.0, 0, true),
+            DType::I4 => Self::extreme(dtype, 0.0, I4::MAX.get() as i64, true),
             DType::I8 => Self::extreme(dtype, 0.0, i8::MAX as i64, true),
             DType::U8 => Self::extreme(dtype, 0.0, u8::MAX as i64, true),
             DType::I32 => Self::extreme(dtype, 0.0, i32::MAX as i64, true),
@@ -98,7 +101,7 @@ impl Scalar {
             DType::F32 | DType::F16 | DType::Bf16 | DType::F8E4M3Fn | DType::F8E5M2 => {
                 ScalarValue::Float(float.to_bits())
             }
-            DType::I8 | DType::U8 | DType::I32 | DType::I64 => ScalarValue::Int(int),
+            DType::I4 | DType::I8 | DType::U8 | DType::I32 | DType::I64 => ScalarValue::Int(int),
             DType::Bool => ScalarValue::Bool(bool),
         };
         Self { dtype, value }
@@ -140,7 +143,7 @@ fn round_to(dtype: DType, value: f64) -> Option<f64> {
         DType::Bf16 => Bf16::from_f64(value).to_f64(),
         DType::F8E4M3Fn => F8E4M3Fn::from_f64(value, Overflow::Saturate).to_f64(),
         DType::F8E5M2 => F8E5M2::from_f64(value, Overflow::Saturate).to_f64(),
-        DType::I8 | DType::U8 | DType::I32 | DType::I64 | DType::Bool => return None,
+        DType::I4 | DType::I8 | DType::U8 | DType::I32 | DType::I64 | DType::Bool => return None,
     })
 }
 

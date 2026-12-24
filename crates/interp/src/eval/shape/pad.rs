@@ -3,7 +3,7 @@
 use crate::error::{InterpError, Malformed};
 use crate::eval::first;
 use crate::extents::Extents;
-use crate::movement::{join, take, zero};
+use crate::movement::{join, take};
 use crate::numeric::signed;
 use ptxc_core::{HostTensor, TensorData};
 use ptxc_graph::{PadAttrs, PadMode, TensorType, TriangularPart, TriluAttrs};
@@ -91,5 +91,5 @@ pub(in crate::eval) fn trilu(
             if kept { flat } else { fill }
         })
         .collect();
-    Ok(take(&join(&[input.data(), &zero(input.dtype())])?, &positions))
+    Ok(take(&join(&[input.data(), HostTensor::zero(input.dtype()).data()])?, &positions))
 }

@@ -164,7 +164,7 @@ fn the_partials_hold_each_slice_outermost_in_the_reductions_type() {
     let split = rfactor(&compute, k, slices(4)).unwrap();
 
     assert_eq!(split.partial.output_shape(), &shape(&[4, 3, 4]));
-    assert_eq!(split.partial.outputs()[0].dtype, DType::F32);
+    assert_eq!(split.partial.outputs()[0].dtype.get(), DType::F32);
     assert_eq!(split.partial.inputs()[TensorParamId::new(0)].shape, shape(&[4, 3, 3]));
     assert_eq!(split.partial.inputs()[TensorParamId::new(1)].shape, shape(&[4, 4, 3]));
     assert_eq!(split.combine.inputs()[TensorParamId::new(0)].shape, shape(&[4, 3, 4]));

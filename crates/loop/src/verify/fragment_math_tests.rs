@@ -9,7 +9,7 @@ use crate::stmt::{
     Buffer, FragmentShape, FragmentTile, KernelVar, LoweredKernel, MemScope, Stmt, ValueExpr,
 };
 use crate::test_kernels::warp_kernel;
-use ptxc_core::{DType, Dim, ElementCount};
+use ptxc_core::{ByteDType, DType, Dim, ElementCount};
 
 /// A one-warp kernel and its fragments, each allocated around the body.
 struct Fragments {
@@ -28,7 +28,12 @@ impl Fragments {
         let size = ElementCount::new(rows * columns * tiles);
         let name = TensorName::new(format!("f{}", self.allocated.len()));
         let scope = MemScope::Fragment(shape);
-        let buffer = self.kernel.buffers.push(Buffer { name, dtype, scope, size });
+        let buffer = self.kernel.buffers.push(Buffer {
+            name,
+            dtype: ByteDType::holding(dtype),
+            scope,
+            size,
+        });
         let tile = FragmentTile { buffer, tile: self.kernel.exprs.constant(0) };
         self.allocated.push(tile);
         tile

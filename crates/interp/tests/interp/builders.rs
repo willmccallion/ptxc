@@ -76,6 +76,7 @@ pub(crate) fn values(tensor: &HostTensor) -> Vec<f64> {
 /// An integer or bool tensor's elements as i64.
 pub(crate) fn ints(tensor: &HostTensor) -> Vec<i64> {
     match tensor.data() {
+        TensorData::I4(v) => v.iter().map(|x| i64::from(x.get())).collect(),
         TensorData::I8(v) => v.iter().map(|&x| i64::from(x)).collect(),
         TensorData::U8(v) => v.iter().map(|&x| i64::from(x)).collect(),
         TensorData::I32(v) => v.iter().map(|&x| i64::from(x)).collect(),

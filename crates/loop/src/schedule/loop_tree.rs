@@ -6,7 +6,7 @@ use super::staged_output::OutputWrite;
 use crate::compute::{ComputeDef, IterKind, IterVarId, Scalar, TensorParamId, VarName};
 use crate::expr::{Expr, ExprArena, ExprId, Interval, Simplifier, VarId, VarRanges};
 use crate::stmt::{Swizzle, WARP_LANES};
-use ptxc_core::{DType, Dim, Idx, IndexVec};
+use ptxc_core::{ByteDType, Dim, Idx, IndexVec};
 use ptxc_target::MmaInstruction;
 
 ptxc_core::define_index!(
@@ -103,7 +103,7 @@ pub struct CacheRead {
     pub padding: Option<Scalar>,
     /// The type the tile holds its elements in: the input's, or a wider one
     /// (`Primitive::Widen`).
-    pub held: DType,
+    pub held: ByteDType,
     /// The swizzle the tile's bytes are placed by, if any.
     pub swizzle: Option<Swizzle>,
     /// The unused elements after each row of the tile, if any.

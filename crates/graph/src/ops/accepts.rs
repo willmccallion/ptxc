@@ -3,8 +3,9 @@
 use super::TypeError;
 use ptxc_core::DType;
 
-/// A class of element types. FP8 is storage only: it reaches arithmetic
-/// through `Cast` or dequantization, as ONNX's arithmetic ops require.
+/// A class of element types. FP8 and 4-bit integers are storage only: they
+/// reach arithmetic through `Cast` or dequantization, as ONNX's arithmetic
+/// ops require.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Accepts {
     /// Floats and integers.

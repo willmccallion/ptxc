@@ -137,10 +137,10 @@ impl Lowerer<'_, '_> {
     pub(super) fn run(&self, tile: &Tile) -> Run {
         let dtype = self.compute.inputs()[tile.tensor].dtype;
         let nonzero_padding = tile.padding.is_some_and(|padding| padding != Scalar::zero(dtype));
-        let element = dtype.element_size().get();
+        let element = tile.held.element_size().get();
         let (length, copy) = if nonzero_padding || self.empty_input(tile) {
             (None, RunCopy::Direct)
-        } else if tile.held == dtype {
+        } else if tile.held.get() == dtype {
             let mut lengths = RUN_BYTES.iter().map(|bytes| bytes / element);
             let length = lengths.find(|&run| self.holds_runs(tile, run)).unwrap_or(1);
             (Some(length).filter(|run| RUN_BYTES.contains(&(run * element))), RunCopy::Async)
@@ -212,7 +212,7 @@ impl Lowerer<'_, '_> {
         let copied = Stmt::Store { buffer: tile.buffer, index: first, value };
         let guarded = guarded_by(in_input, copied);
         let outside = tile.padding.map_or_else(
-            || ValueExpr::Const(Scalar::zero(tile.held)),
+            || ValueExpr::Const(Scalar::zero(tile.held.get())),
             |padding| self.widened(tile, ValueExpr::Const(padding)),
         );
         let set = Stmt::Store { buffer: tile.buffer, index: first, value: outside };

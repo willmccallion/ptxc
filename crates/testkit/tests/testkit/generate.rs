@@ -18,6 +18,7 @@ fn values(tensor: &HostTensor) -> Vec<f64> {
         TensorData::Bf16(v) => v.iter().map(|x| x.to_f64()).collect(),
         TensorData::F8E4M3Fn(v) => v.iter().map(|x| x.to_f64()).collect(),
         TensorData::F8E5M2(v) => v.iter().map(|x| x.to_f64()).collect(),
+        TensorData::I4(v) => v.iter().map(|x| f64::from(x.get())).collect(),
         TensorData::I8(v) => v.iter().map(|&x| f64::from(x)).collect(),
         TensorData::U8(v) => v.iter().map(|&x| f64::from(x)).collect(),
         TensorData::I32(v) => v.iter().map(|&x| f64::from(x)).collect(),

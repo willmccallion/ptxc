@@ -2,7 +2,7 @@
 
 use crate::error::{ImportError, ImportErrorKind, Unsupported};
 use ptxc_core::float::{Bf16, F8E4M3Fn, F8E5M2, F16};
-use ptxc_core::{DType, Dim, HostTensor, Shape, TensorData};
+use ptxc_core::{DType, Dim, ElementCount, HostTensor, I4, Shape, TensorData};
 use ptxc_onnx_proto::TensorProto;
 use ptxc_onnx_proto::tensor_proto::{DataLocation, DataType};
 use std::fs::File;
@@ -18,6 +18,7 @@ pub(crate) fn dtype_from_onnx(code: i32) -> Result<DType, Unsupported> {
         Some(DataType::Bfloat16) => Ok(DType::Bf16),
         Some(DataType::Float8e4m3fn) => Ok(DType::F8E4M3Fn),
         Some(DataType::Float8e5m2) => Ok(DType::F8E5M2),
+        Some(DataType::Int4) => Ok(DType::I4),
         Some(DataType::Int8) => Ok(DType::I8),
         Some(DataType::Uint8) => Ok(DType::U8),
         Some(DataType::Int32) => Ok(DType::I32),
@@ -37,17 +38,17 @@ pub fn tensor_from_proto(
     let dtype =
         dtype_from_onnx(proto.data_type.ok_or(ImportErrorKind::Missing("tensor data_type"))?)?;
     let shape = shape_from_dims(&proto.dims)?;
+    let count = shape.element_count();
     let data = if proto.data_location == Some(DataLocation::External as i32) {
-        decode_raw(dtype, &read_external(proto, model_dir)?)
+        decode_raw((dtype, count), &read_external(proto, model_dir)?)
     } else if let Some(raw) = &proto.raw_data {
-        decode_raw(dtype, raw)
+        decode_raw((dtype, count), raw)
     } else {
-        decode_typed(dtype, proto)?
+        decode_typed((dtype, count), proto)?
     };
     let actual = with_len(&data);
-    HostTensor::new(shape.clone(), data).map_err(|_| {
-        ImportErrorKind::DataLength { name, expected: shape.element_count().get(), actual }.into()
-    })
+    HostTensor::new(shape, data)
+        .map_err(|_| ImportErrorKind::DataLength { name, expected: count.get(), actual }.into())
 }
 
 /// Imports a serialised `TensorProto`, such as an ONNX test case's
@@ -76,15 +77,16 @@ fn with_len(data: &TensorData) -> u64 {
     u64::try_from(len).unwrap_or(u64::MAX)
 }
 
-/// Little-endian bytes as elements; a trailing partial element is dropped,
-/// which the length check then reports.
-fn decode_raw(dtype: DType, bytes: &[u8]) -> TensorData {
+/// Little-endian bytes as elements, which should be `count`; a trailing
+/// partial element is dropped, which the length check then reports.
+fn decode_raw((dtype, count): (DType, ElementCount), bytes: &[u8]) -> TensorData {
     match dtype {
         DType::F32 => le::<4, _>(bytes, f32::from_le_bytes).into(),
         DType::F16 => le::<2, _>(bytes, |b| F16::from_bits(u16::from_le_bytes(b))).into(),
         DType::Bf16 => le::<2, _>(bytes, |b| Bf16::from_bits(u16::from_le_bytes(b))).into(),
         DType::F8E4M3Fn => bytes.iter().map(|&b| F8E4M3Fn::from_bits(b)).collect::<Vec<_>>().into(),
         DType::F8E5M2 => bytes.iter().map(|&b| F8E5M2::from_bits(b)).collect::<Vec<_>>().into(),
+        DType::I4 => unpadded(I4::unpack(bytes), count).into(),
         DType::I8 => bytes.iter().map(|&b| i8::from_le_bytes([b])).collect::<Vec<_>>().into(),
         DType::U8 => bytes.to_vec().into(),
         DType::I32 => le::<4, _>(bytes, i32::from_le_bytes).into(),
@@ -93,18 +95,36 @@ fn decode_raw(dtype: DType, bytes: &[u8]) -> TensorData {
     }
 }
 
+/// `unpacked` without the half byte that pads an odd `count` of elements.
+fn unpadded(mut unpacked: Vec<I4>, count: ElementCount) -> Vec<I4> {
+    let padded = !count.get().is_multiple_of(2);
+    if padded && u64::try_from(unpacked.len()) == Ok(count.get() + 1) {
+        let _padding = unpacked.pop();
+    }
+    unpacked
+}
+
 fn le<const N: usize, T>(bytes: &[u8], from: impl Fn([u8; N]) -> T) -> Vec<T> {
     bytes.as_chunks::<N>().0.iter().map(|&chunk| from(chunk)).collect()
 }
 
 /// The typed fields: `float_data` for f32, `int64_data` for i64, and
-/// `int32_data` for every narrower type, holding narrow floats as bits.
-fn decode_typed(dtype: DType, proto: &TensorProto) -> Result<TensorData, ImportError> {
+/// `int32_data` for every narrower type, holding narrow floats as bits and
+/// 4-bit integers as the bytes that pack them.
+fn decode_typed(
+    (dtype, count): (DType, ElementCount),
+    proto: &TensorProto,
+) -> Result<TensorData, ImportError> {
     let narrow = |what: &'static str| invalid("int32_data", format!("a value does not fit {what}"));
     Ok(match dtype {
         DType::F32 => proto.float_data.clone().into(),
         DType::I64 => proto.int64_data.clone().into(),
         DType::I32 => proto.int32_data.clone().into(),
+        DType::I4 => {
+            let bytes = convert(&proto.int32_data, |v| u8::try_from(v).ok())
+                .ok_or_else(|| narrow("a byte"))?;
+            unpadded(I4::unpack(&bytes), count).into()
+        }
         DType::I8 => {
             convert(&proto.int32_data, |v| i8::try_from(v).ok()).ok_or_else(|| narrow("i8"))?.into()
         }

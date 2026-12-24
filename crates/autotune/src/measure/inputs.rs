@@ -2,7 +2,7 @@
 //! so every candidate of a workload sees the same.
 
 use ptxc_core::float::{Bf16, F8E4M3Fn, F8E5M2, F16, Overflow};
-use ptxc_core::{DType, TensorData};
+use ptxc_core::{DType, I4, TensorData};
 
 /// The steps of the sine wave floats follow before they repeat.
 const WAVE_STEPS: u16 = 4096;
@@ -31,6 +31,7 @@ pub(crate) fn generated(dtype: DType, count: usize) -> TensorData {
         DType::F8E5M2 => TensorData::F8E5M2(
             floats().map(|value| F8E5M2::from_f32(value, Overflow::Saturate)).collect(),
         ),
+        DType::I4 => TensorData::I4(small().map(I4::wrapping).collect()),
         DType::I8 => TensorData::I8(small().collect()),
         DType::U8 => TensorData::U8(small().map(i8::unsigned_abs).collect()),
         DType::I32 => TensorData::I32(small().map(i32::from).collect()),
@@ -46,9 +47,7 @@ mod tests {
 
     #[test]
     fn every_type_generates_the_count_asked_for() {
-        let types = [DType::F32, DType::F16, DType::Bf16, DType::F8E4M3Fn, DType::F8E5M2];
-        let more = [DType::I8, DType::U8, DType::I32, DType::I64, DType::Bool];
-        for dtype in types.into_iter().chain(more) {
+        for dtype in DType::ALL {
             let data = generated(dtype, 37);
 
             assert_eq!(data.dtype(), dtype);

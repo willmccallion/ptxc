@@ -10,7 +10,7 @@ use crate::compute::Scalar;
 use crate::expr::ExprId;
 use crate::stmt::{BufferId, ForKind, MemScope, Stmt, ValueExpr};
 use ptxc_core::float::Overflow;
-use ptxc_core::{DType, Dim};
+use ptxc_core::{ByteDType, Dim};
 
 /// The elements a thread widens at once where a tile allows, longest first:
 /// 8 or 4 bytes of its input.
@@ -21,7 +21,7 @@ const VECTOR_BYTES: u64 = 16;
 
 /// The elements a thread may widen at once into a tile that holds `held`,
 /// longest first.
-pub(super) fn widened_runs(held: DType) -> impl Iterator<Item = u64> {
+pub(super) fn widened_runs(held: ByteDType) -> impl Iterator<Item = u64> {
     RUNS.into_iter().filter(move |run| run * held.element_size().get() <= VECTOR_BYTES)
 }
 
@@ -110,7 +110,7 @@ impl Lowerer<'_, '_> {
     /// `held` widened and stored in `tile`'s buffer from `target`.
     fn store_run(&mut self, tile: &Tile, held: HeldRun, target: ExprId) -> Stmt {
         let name = format!("{}_wide", self.compute.inputs()[tile.tensor].name);
-        let wide = self.scratch(&name, tile.held, MemScope::Local, held.length);
+        let wide = self.scratch(&name, tile.held.get(), MemScope::Local, held.length);
         let widen = self.each_of_run(tile, held.length, ForKind::Unrolled, |this, at| {
             let index = this.kernel.exprs.add(held.first, at);
             let value = this.widened(tile, ValueExpr::Load { buffer: held.bytes, index });
@@ -140,10 +140,10 @@ impl Lowerer<'_, '_> {
 
     /// `element` of `tile`'s input in the type the tile holds.
     pub(super) fn widened(&self, tile: &Tile, element: ValueExpr) -> ValueExpr {
-        if tile.held == self.compute.inputs()[tile.tensor].dtype {
+        if tile.held.get() == self.compute.inputs()[tile.tensor].dtype {
             return element;
         }
         let value = Box::new(element);
-        ValueExpr::Cast { to: tile.held, overflow: Overflow::Saturate, value }
+        ValueExpr::Cast { to: tile.held.get(), overflow: Overflow::Saturate, value }
     }
 }

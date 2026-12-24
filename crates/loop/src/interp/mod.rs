@@ -162,10 +162,10 @@ fn filled(
     let mut globals = HashMap::new();
     for (index, (param, tensor)) in params.iter().zip(given).enumerate() {
         let buffer = &kernel.buffers()[param.buffer];
-        if tensor.dtype() != buffer.dtype || tensor.shape().element_count() != buffer.size {
+        if tensor.dtype() != buffer.dtype.get() || tensor.shape().element_count() != buffer.size {
             return Err(RunError::Input {
                 index,
-                dtype: buffer.dtype,
+                dtype: buffer.dtype.get(),
                 elements: buffer.size.get(),
             });
         }
@@ -198,7 +198,7 @@ fn outputs(
         let buffer = &kernel.buffers()[param.buffer];
         let Some(memory) = globals.get(&param.buffer) else { continue };
         let values = memory.values()?;
-        let tensor = HostTensor::vector(tensors::data(&values, buffer.dtype));
+        let tensor = HostTensor::vector(tensors::data(&values, buffer.dtype.get()));
         outputs.push(tensor);
     }
     Ok(outputs)

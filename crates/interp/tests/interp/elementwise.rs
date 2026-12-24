@@ -217,9 +217,19 @@ fn float_to_integer_casts_truncate_and_saturate() {
 }
 
 #[test]
+fn float_to_4_bit_casts_truncate_and_wrap() {
+    let x = f32s(&[6], &[2.9, -2.9, 15.0, -9.0, f32::NAN, 1e30]);
+
+    assert_exact(&op("cast<to=i4>", "i4[6]", &[x]), &[6], &[2, -2, -1, 7, 0, -1]);
+}
+
+#[test]
 fn integer_casts_wrap_and_bools_become_zero_and_one() {
     let x = i64s(&[4], &[300, -1, 0, 70_000]);
 
+    let narrow = op("cast<to=i4>", "i4[4]", std::slice::from_ref(&x));
+    assert_exact(&narrow, &[4], &[-4, -1, 0, 0]);
+    assert_exact(&op("cast<to=i64>", "i64[4]", &[narrow]), &[4], &[-4, -1, 0, 0]);
     assert_exact(&op("cast<to=u8>", "u8[4]", std::slice::from_ref(&x)), &[4], &[44, 255, 0, 112]);
     assert_exact(
         &op("cast<to=i32>", "i32[4]", std::slice::from_ref(&x)),

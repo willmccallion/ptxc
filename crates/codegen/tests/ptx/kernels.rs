@@ -12,6 +12,7 @@ use ptxc_loop::{
     ArgKind, BinaryOp, ComputeBuilder, ComputeDef, ComputeName, InfSign, IterVarId, ReduceOp,
     Scalar, Schedule, TensorExpr, TensorName, TieBreak, UnaryOp, VarName,
 };
+use ptxc_testkit::families::values::written_types;
 use ptxc_testkit::golden;
 use ptxc_testkit::row_reductions::{Rows, rows, warp_rows};
 use ptxc_testkit::softmax_sum::{
@@ -132,8 +133,8 @@ fn an_elementwise_add_emits_one_thread_per_element() {
 #[test]
 fn casts_select_per_type_pair() {
     let mut table = String::new();
-    for from in DType::ALL {
-        for to in DType::ALL {
+    for from in written_types() {
+        for to in written_types() {
             let modes: &[Overflow] = if matches!(to, DType::F8E4M3Fn | DType::F8E5M2) {
                 &[Overflow::Saturate, Overflow::NonFinite]
             } else {
@@ -236,7 +237,7 @@ fn binary_operations_select_per_type() {
 #[test]
 fn selects_and_constants_select_per_type() {
     let mut table = String::new();
-    for dtype in DType::ALL {
+    for dtype in written_types() {
         let select = |x: &[TensorExpr]| TensorExpr::Select {
             condition: Box::new(x[0].clone()),
             then: Box::new(x[1].clone()),
@@ -245,11 +246,11 @@ fn selects_and_constants_select_per_type() {
         let compute = scalar(&[DType::Bool, dtype, dtype], select).unwrap();
         table += &entry(&format!("select {}", dtype.name()), &compute);
     }
-    for dtype in DType::ALL {
+    for dtype in written_types() {
         let constant = |_: &[TensorExpr]| TensorExpr::Const(Scalar::one(dtype));
         table += &entry(&format!("one {}", dtype.name()), &scalar(&[], constant).unwrap());
     }
-    for dtype in DType::ALL.into_iter().filter(|dtype| dtype.is_float()) {
+    for dtype in written_types().filter(|dtype| dtype.is_float()) {
         let constant = |_: &[TensorExpr]| TensorExpr::Const(Scalar::float(dtype, 1000.1).unwrap());
         table += &entry(&format!("1000.1 {}", dtype.name()), &scalar(&[], constant).unwrap());
     }

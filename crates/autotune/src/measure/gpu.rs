@@ -5,7 +5,7 @@
 use super::inputs::generated;
 use super::measurer::{Candidate, MeasureError, Measurer};
 use ptxc_codegen::generate;
-use ptxc_core::{ByteSize, DType, HostTensor, Microseconds, SizeError, TensorData};
+use ptxc_core::{ByteSize, DType, ElementCount, HostTensor, Microseconds, TensorData};
 use ptxc_cuda::{BlockDim, Context, CudaError, DeviceBuffer, Function, GridDim, Stream};
 use ptxc_loop::{Access, LoweredKernel, WorkloadKey};
 use ptxc_schedule::Workload;
@@ -104,13 +104,14 @@ impl GpuMeasurer {
     fn load(&self, kernel: &LoweredKernel) -> Result<Loaded, MeasureError> {
         let module = self.context.load_ptx(&generate(kernel, &self.target)?.to_string())?;
         let function = module.function(kernel.name())?;
-        let outputs = output_sizes(kernel)?
+        let outputs = written_elements(kernel)
             .into_iter()
-            .map(|(dtype, bytes)| {
+            .map(|(dtype, elements)| {
+                let bytes = elements.in_bytes(dtype)?;
                 let buffer = self.context.alloc(ByteSize::new(bytes.get().max(1)))?;
-                Ok(Output { dtype, bytes, buffer })
+                Ok(Output { dtype, elements, buffer })
             })
-            .collect::<Result<Vec<_>, CudaError>>()?;
+            .collect::<Result<Vec<_>, MeasureError>>()?;
         Ok(Loaded { kernel: kernel.clone(), function, outputs })
     }
 
@@ -126,11 +127,16 @@ impl GpuMeasurer {
             .outputs
             .iter()
             .map(|output| {
-                let mut host = vec![0_u8; host_length(output.bytes.get())?];
+                let mut host =
+                    vec![0_u8; host_length(output.elements.in_bytes(output.dtype)?.get())?];
                 if !host.is_empty() {
                     self.stream.copy_to_host(&output.buffer, &mut host)?;
                 }
-                Ok(HostTensor::vector(TensorData::from_le_bytes(output.dtype, &host)?))
+                Ok(HostTensor::vector(TensorData::from_le_bytes(
+                    output.dtype,
+                    output.elements,
+                    &host,
+                )?))
             })
             .collect()
     }
@@ -176,7 +182,7 @@ struct Loaded {
 /// A buffer on the device that a kernel writes an output to.
 struct Output {
     dtype: DType,
-    bytes: ByteSize,
+    elements: ElementCount,
     buffer: DeviceBuffer,
 }
 
@@ -202,14 +208,14 @@ impl Loaded {
     }
 }
 
-/// The type and size of each buffer `kernel` writes, in its parameters'
-/// order.
-fn output_sizes(kernel: &LoweredKernel) -> Result<Vec<(DType, ByteSize)>, SizeError> {
+/// The type and number of the elements of each buffer `kernel` writes, in
+/// its parameters' order.
+fn written_elements(kernel: &LoweredKernel) -> Vec<(DType, ElementCount)> {
     let written = kernel.params().iter().filter(|param| param.access == Access::Write);
     written
         .map(|param| {
             let buffer = &kernel.buffers()[param.buffer];
-            Ok((buffer.dtype, buffer.size.in_bytes(buffer.dtype)?))
+            (buffer.dtype.get(), buffer.size)
         })
         .collect()
 }
@@ -228,8 +234,8 @@ fn host_length(count: u64) -> Result<usize, MeasureError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{median, output_sizes};
-    use ptxc_core::{ByteSize, DType, Dim, ElementCount, Shape};
+    use super::{median, written_elements};
+    use ptxc_core::{DType, Dim, ElementCount, Shape};
     use ptxc_loop::{
         ComputeBuilder, ComputeDef, ComputeName, ReduceOp, TensorExpr, TensorName, VarName,
     };
@@ -268,6 +274,6 @@ mod tests {
         let target = preset(SmVersion::SM_89).unwrap();
         let kernel = ptxc_schedule::default_schedule(row_sums(), &target).unwrap().lower();
 
-        assert_eq!(output_sizes(&kernel).unwrap(), [(DType::F32, ByteSize::new(8 * 4))]);
+        assert_eq!(written_elements(&kernel), [(DType::F32, ElementCount::new(8))]);
     }
 }

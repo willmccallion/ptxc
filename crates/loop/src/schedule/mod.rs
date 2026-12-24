@@ -34,7 +34,7 @@ pub(crate) use validate_softmax_tile::TensorizedSoftmax;
 pub(crate) use validate_tensorize::{Operand, TensorizedProduct};
 
 use crate::compute::{ComputeDef, TensorParamId};
-use ptxc_core::{ByteSize, DType, Dim};
+use ptxc_core::{ByteDType, ByteSize, Dim};
 use std::sync::Arc;
 
 /// A schedule being built: primitives can still be applied.
@@ -163,7 +163,7 @@ impl<S> Schedule<S> {
 
     /// The type `tensor`'s staged tile holds its elements in, if it is
     /// staged.
-    pub fn staged_dtype(&self, tensor: TensorParamId) -> Option<DType> {
+    pub fn staged_dtype(&self, tensor: TensorParamId) -> Option<ByteDType> {
         self.loops.caches().iter().find(|cache| cache.tensor == tensor).map(|cache| cache.held)
     }
 

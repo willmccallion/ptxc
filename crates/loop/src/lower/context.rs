@@ -127,7 +127,7 @@ impl<'s, 'k> Lowerer<'s, 'k> {
         for output in self.compute.outputs() {
             let shape = self.compute.stored_shape(output);
             let buffer =
-                self.kernel.global(output.name.clone(), output.dtype, shape, Access::Write);
+                self.kernel.global(output.name.clone(), output.dtype.get(), shape, Access::Write);
             self.outputs.push(buffer);
         }
     }
@@ -395,7 +395,8 @@ impl<'s, 'k> Lowerer<'s, 'k> {
     /// Whether `read` loads an input whose staged tile holds its elements as
     /// `to`, so a cast to it changes nothing.
     fn is_held_as(&self, read: &TensorExpr, to: DType) -> bool {
-        matches!(read, TensorExpr::Load { tensor, .. } if self.held_dtype(*tensor) == Some(to))
+        let TensorExpr::Load { tensor, .. } = read else { return false };
+        self.held_dtype(*tensor).is_some_and(|held| held.get() == to)
     }
 
     /// `body` inside the loops of `loops`, outermost first, each loop that

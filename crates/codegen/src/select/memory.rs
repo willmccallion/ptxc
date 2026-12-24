@@ -77,7 +77,8 @@ impl Selector<'_> {
             return Ok(());
         }
         let found = &self.kernel.buffers()[buffer];
-        let bytes = found.size.in_bytes(found.dtype).map_err(|_| CodegenError::TooLarge)?.get();
+        let bytes =
+            found.size.in_bytes(found.dtype.get()).map_err(|_| CodegenError::TooLarge)?.get();
         let (space, bytes) = match found.scope {
             MemScope::Shared { .. } => (Space::Shared, bytes),
             MemScope::Local | MemScope::Global => (Space::Local, bytes),
@@ -221,7 +222,7 @@ impl Selector<'_> {
 
     /// Element `index` of `buffer`, as a held value.
     pub(super) fn load(&mut self, buffer: BufferId, index: ExprId) -> Result<Held, CodegenError> {
-        let dtype = self.kernel.buffers()[buffer].dtype;
+        let dtype = self.kernel.buffers()[buffer].dtype.get();
         let at = self.element(buffer, index)?;
         self.load_at(dtype, &at)
     }
@@ -257,7 +258,7 @@ impl Selector<'_> {
         index: ExprId,
         value: Held,
     ) -> Result<(), CodegenError> {
-        let dtype = self.kernel.buffers()[buffer].dtype;
+        let dtype = self.kernel.buffers()[buffer].dtype.get();
         let at = self.element(buffer, index)?;
         self.store_at(dtype, &at, value)
     }

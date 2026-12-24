@@ -7,7 +7,7 @@ use super::names::{ComputeName, TensorName, VarName};
 use super::scalar_op::UnaryOp;
 use super::tensor_expr::{TensorExpr, TensorParamId};
 use crate::expr::{ExprArena, ExprId, VarId};
-use ptxc_core::{DType, IndexVec, Layout, Shape};
+use ptxc_core::{ByteDType, DType, IndexVec, Layout, Shape};
 
 /// An input tensor.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -44,8 +44,9 @@ pub enum IndexVar {
 pub struct OutputDef {
     /// The name it prints with.
     pub name: TensorName,
-    /// The element type `expr` has.
-    pub dtype: DType,
+    /// The element type `expr` has, which fills whole bytes: two threads
+    /// writing halves of one byte would race.
+    pub dtype: ByteDType,
     /// Each element's value.
     pub expr: TensorExpr,
     /// The order its elements are stored in: its destination's, if it has

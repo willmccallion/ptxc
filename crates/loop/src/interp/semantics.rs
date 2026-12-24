@@ -192,6 +192,8 @@ fn values_wrap_saturate_and_round_to_their_type() {
     assert_eq!(wrap(i128::from(i64::MAX) + 1, DType::I64), i(i64::MIN));
     assert_eq!(saturate(1 << 40, DType::I32), i(i64::from(i32::MAX)));
     assert_eq!(saturate(-200, DType::I8), i(-128));
+    assert_eq!(saturate(8, DType::I4), i(7));
+    assert_eq!(saturate(-9, DType::I4), i(-8));
     assert_eq!(saturate(300, DType::U8), i(255));
     assert_eq!(saturate(-1, DType::U8), i(0));
     assert_eq!(round(0.1, DType::Bf16, Overflow::Saturate), f(0.100_097_656_25));
