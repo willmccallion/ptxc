@@ -73,6 +73,7 @@ pub(super) fn encode(op: &Op) -> OpText {
         Op::Pad(attrs) => shape::encode_pad(attrs),
         Op::Trilu(attrs) => shape::encode_trilu(*attrs),
         Op::Gather(axis) => shape::encode_axis("gather", *axis),
+        Op::TensorScatter(attrs) => shape::encode_tensor_scatter(*attrs),
         Op::GatherElements(axis) => shape::encode_axis("gather_elements", *axis),
         Op::GatherNd(batch_dims) => shape::encode_gather_nd(*batch_dims),
         Op::Quantize(attrs) => quant::encode_quantize(attrs),

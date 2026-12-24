@@ -10,9 +10,9 @@ use ptxc_graph::{
     Inclusion, InfDetection, InstanceNormAttrs, KeepDims, LayerNormAttrs, LayerNormKind,
     MatMulIntegerAttrs, ModKind, NormOutputs, Op, Orientation, PadAttrs, PadCounting, PadMode,
     Padding, PoolAttrs, PoolAxis, PoolKind, ReduceAttrs, ReduceOp, RepeatCount, Rounding,
-    ScanDirection, SliceAttrs, SliceAxis, SliceStep, SoftmaxAttrs, SoftmaxKind, SplitAttrs,
-    StashType, TensorType, TieBreak, TileAttrs, TransposeAttrs, TriangularPart, TriluAttrs,
-    UnaryOp, VariadicOp, ZeroPoints,
+    ScanDirection, ScatterMode, SliceAttrs, SliceAxis, SliceStep, SoftmaxAttrs, SoftmaxKind,
+    SplitAttrs, StashType, TensorScatterAttrs, TensorType, TieBreak, TileAttrs, TransposeAttrs,
+    TriangularPart, TriluAttrs, UnaryOp, VariadicOp, ZeroPoints,
 };
 
 /// Every elementwise variant.
@@ -267,6 +267,11 @@ pub(in crate::text) fn shape_ops() -> Vec<(Op, Vec<TensorType>)> {
         ),
         (Op::GatherNd(Rank::new(1)), vec![input.clone(), tensor_type(DType::I64, &[2, 5, 2])]),
     ];
+    for mode in [ScatterMode::Linear, ScatterMode::Circular] {
+        let scatter = Op::TensorScatter(TensorScatterAttrs { axis: Axis::new(1), mode });
+        let update = tensor_type(input.dtype(), &[2, 1, 4]);
+        cases.push((scatter, vec![input.clone(), update, tensor_type(DType::I64, &[2])]));
+    }
     for mode in [PadMode::Reflect, PadMode::Edge, PadMode::Wrap] {
         cases.push((Op::Pad(pads(mode)), vec![input.clone()]));
     }

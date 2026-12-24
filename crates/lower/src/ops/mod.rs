@@ -14,6 +14,7 @@ mod quant_requantize;
 mod quant_sum;
 mod reduce;
 mod resize;
+mod scatter;
 mod shape;
 mod window;
 
@@ -61,6 +62,7 @@ pub(crate) fn lower_node(cx: &NodeContext<'_>) -> Result<LoweredGroup, LowerErro
         Op::Trilu(attrs) => shape::trilu(cx, *attrs),
         Op::Gather(axis) => gather::gather(cx, *axis),
         Op::GatherElements(axis) => gather::gather_elements(cx, *axis),
+        Op::TensorScatter(attrs) => scatter::tensor_scatter(cx, *attrs),
         Op::GatherNd(batch) => gather::gather_nd(cx, *batch),
         Op::MatMul => matmul::matmul(cx),
         Op::Gemm(attrs) => matmul::gemm(cx, *attrs),

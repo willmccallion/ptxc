@@ -99,6 +99,9 @@ pub enum TypeError {
         /// The extent this operand has.
         actual: Dim,
     },
+    /// A scatter along the batch axis, whose samples each have an index.
+    #[error("a scatter cannot write along axis 0, the batch")]
+    ScatteredBatch,
     /// A slice that takes an element outside its axis.
     #[error("the slice of axis {} goes out of bounds", .0.index())]
     SliceOutOfBounds(Axis),

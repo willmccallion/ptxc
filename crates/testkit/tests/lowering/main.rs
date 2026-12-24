@@ -16,6 +16,7 @@ mod norm;
 mod quant;
 mod reduce;
 mod resize;
+mod scatter;
 mod shape;
 mod split_k;
 mod staged_output;

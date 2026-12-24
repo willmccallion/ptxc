@@ -16,6 +16,7 @@ mod pool;
 mod quant;
 mod reduce;
 mod resize;
+mod scatter;
 mod shape;
 mod type_error;
 mod window;
@@ -42,6 +43,7 @@ pub use resize::{
     Antialias, CoordinateTransform, NearestRounding, OutsideWeights, ResizeAttrs, ResizeAxis,
     ResizeMode,
 };
+pub use scatter::{ScatterMode, TensorScatterAttrs};
 pub use shape::{
     AxisPadding, DiagonalOffset, PadAttrs, PadMode, RepeatCount, SliceAttrs, SliceAxis, SliceStep,
     SplitAttrs, TileAttrs, TransposeAttrs, TriangularPart, TriluAttrs,
@@ -124,6 +126,8 @@ pub enum Op {
     /// Slices of data selected by index tuples, after this many leading
     /// batch axes that data and indices share.
     GatherNd(Rank),
+    /// A tensor written into a cache at a run-time position.
+    TensorScatter(TensorScatterAttrs),
     /// A float tensor rounded onto a quantization grid.
     Quantize(QuantizeAttrs),
     /// A quantized tensor mapped back to floats.
@@ -180,6 +184,7 @@ impl TypeRule for Op {
             Self::Gather(axis) => gather::infer_gather(*axis, operands),
             Self::GatherElements(axis) => gather::infer_gather_elements(*axis, operands),
             Self::GatherNd(batch_dims) => gather::infer_gather_nd(*batch_dims, operands),
+            Self::TensorScatter(attrs) => attrs.infer(operands),
             Self::Quantize(attrs) => attrs.infer(operands),
             Self::Dequantize(attrs) => attrs.infer(operands),
             Self::QMatMul(attrs) => attrs.infer(operands),

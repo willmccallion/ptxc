@@ -97,6 +97,7 @@ pub(super) const fn role(node: &Node) -> Role {
         | Op::Gather(_)
         | Op::GatherElements(_)
         | Op::GatherNd(_)
+        | Op::TensorScatter(_)
         | Op::Resize(_) => Role::Apart,
     }
 }
