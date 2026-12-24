@@ -1047,6 +1047,7 @@ dependencies = [
  "ptxc-core",
  "ptxc-cuda",
  "ptxc-graph",
+ "ptxc-graph-opt",
  "ptxc-interp",
  "ptxc-loop",
  "ptxc-program",

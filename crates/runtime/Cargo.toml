@@ -22,6 +22,7 @@ ptxc-cuda.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+ptxc-graph-opt.workspace = true
 proptest.workspace = true
 ptxc-codegen.workspace = true
 ptxc-compiler.workspace = true

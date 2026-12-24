@@ -208,6 +208,13 @@ them, lowering gives a reshape a copy stage like any other op.
   interpreter know nothing of it; lowering checks one linear
   `TensorScatter` alone reads the input and makes the output, and has it
   write its update in place. The text format writes `%held into %cache`.
+- **`cached(graph, chunk)`** makes a decoder that reads its whole context
+  into one that reads `chunk` tokens from a run-time position on and keeps
+  every attention's keys and values as states (D161). `rows.rs` says which
+  rows of its operands an op's rows need, `demand.rs` traces them from the
+  output back to the inputs or refuses the model, and `build.rs` and `attention.rs` build the
+  graph. It runs on an optimised graph, whose causal masks are already
+  attributes, and what it returns goes through the passes again.
 - **Rewrite rules are data:**
   `RewriteRule { name, lhs: Pattern, rhs: Template, guard: Guard }`.
   `RewriteEngine` is a trait. `GreedyEngine` (one sweep in topological
@@ -912,7 +919,8 @@ kernel.launch()
   uploads its constants, producing a `LoadedProgram`. Each tensor the
   program keeps between runs is allocated as zeros;
   `LoadedProgram::load_beside` loads another program that keeps the same
-  ones, by name, type and shape, on the first one's (D160).
+  ones, by name, type and shape, on the first one's (D160), and uploads
+  only the constants whose bytes the first does not hold (D161).
 - `Executor<Eager>` runs the steps in order on one stream. `bind` copies a
   program's inputs to the device on a caller's stream and keeps them
   there with room for the outputs, so the caller can queue the program

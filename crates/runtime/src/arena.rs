@@ -2,6 +2,7 @@
 //! arena, of the constants, or of an input's, output's or state's own
 //! allocation.
 
+use crate::constants::Constants;
 use crate::error::RuntimeError;
 use ptxc_core::{ByteOffset, Idx, IndexVec};
 use ptxc_cuda::{DeviceBuffer, DeviceSlice};
@@ -11,7 +12,7 @@ use std::sync::Arc;
 /// The device memory one run of a program uses.
 pub(crate) struct Memory<'a> {
     pub(crate) arena: &'a DeviceBuffer,
-    pub(crate) constants: &'a DeviceBuffer,
+    pub(crate) constants: &'a Constants,
     pub(crate) inputs: &'a [DeviceBuffer],
     pub(crate) outputs: &'a [DeviceBuffer],
     pub(crate) states: &'a IndexVec<StateIndex, Arc<DeviceBuffer>>,
@@ -28,7 +29,10 @@ impl<'a> Memory<'a> {
         let size = found.elements.in_bytes(found.dtype).map_err(|_| RuntimeError::TooLarge)?;
         let (allocation, offset) = match found.location {
             Location::Arena(offset) => (self.arena, offset),
-            Location::Constant(offset) => (self.constants, offset),
+            Location::Constant(offset) => {
+                let place = self.constants.place(offset);
+                (&*place.blob, place.offset)
+            }
             Location::Input(index) => (&self.inputs[index.index()], ByteOffset::new(0)),
             Location::Output(index) => (&self.outputs[index.index()], ByteOffset::new(0)),
             Location::State(index) => (&*self.states[index], ByteOffset::new(0)),
