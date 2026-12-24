@@ -23,5 +23,5 @@ compute instance_norm_0(%in0: f32[1, 2, 4], %in1: f32[2], %in2: f32[2], %in3: f3
   %i0 = spatial 1
   %i1 = spatial 2
   %i2 = spatial 4
-  %out0: f32[1, 2, 4] = add(mul(mul(sub(%in0[0, %i1, %i2], %in4[%i0, %i1, 0]), %in3[%i0, %i1, 0]), %in1[%i1]), %in2[%i1])
+  %out0: f32[1, 2, 4] = add(mul(mul(sub(%in0[%i0, %i1, %i2], %in4[%i0, %i1, 0]), %in3[%i0, %i1, 0]), %in1[%i1]), %in2[%i1])
 }
