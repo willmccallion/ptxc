@@ -4381,3 +4381,20 @@ the old one.
   development timings every shape tried of Qwen3-0.6B, GPT-2 and BERT-base
   was faster at every step of keys and number of stages, long prompts most,
   with the outputs unchanged.
+
+## D166. A pipeline's stages count only the tiles staged at its loop
+
+- **Context:** the stages a pipelined loop gets are as many as fit shared
+  memory. The count took every staged tile as one a stage repeats, but
+  attention stages Q once, outside the steps over the keys (D145). For heads
+  128 wide, whose Q takes 16 KiB and each step of 32 keys as much, it found
+  32 KiB a stage and gave the steps one stage, so every step waited for its
+  own copies.
+- **Choice:** a stage is the tiles staged at the pipelined loop, beside one
+  copy of those staged elsewhere. Such heads get their two stages in the 48
+  KiB a block may have. Products stage both operands at one loop, so theirs
+  are as they were.
+- **Reason:** the next step's keys load while this step's multiply. In
+  development timings Qwen3-0.6B's attention was faster at every prompt
+  length tried. Steps of 64 keys, which fit once, were faster on short
+  prompts and slower on long ones, so the default keeps 32.
