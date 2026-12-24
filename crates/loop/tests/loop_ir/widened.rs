@@ -12,8 +12,8 @@ use ptxc_core::float::Overflow;
 use ptxc_core::{ByteSize, DType, Dim, Idx};
 use ptxc_loop::{
     BinaryOp, ComputeBuilder, ComputeDef, ComputeName, ExprId, Open, Primitive, ReduceOp, Scalar,
-    Schedule, ScheduleError, SplitFactor, TensorExpr, TensorName, TensorParamId, ThreadAxis,
-    TileOrder, VarName, parse_trace, print_kernel, print_schedule, print_trace, run,
+    Schedule, ScheduleError, SplitFactor, StageCount, TensorExpr, TensorName, TensorParamId,
+    ThreadAxis, TileOrder, VarName, parse_trace, print_kernel, print_schedule, print_trace, run,
 };
 use ptxc_target::{MmaInstruction, MmaShape};
 use ptxc_testkit::tensorized::{
@@ -81,6 +81,21 @@ fn byte_weights(extents: [u64; 3], layout: Layout) -> (Arc<ComputeDef>, Schedule
     let stored = [DType::Bf16, DType::I8];
     let compute = stored_product(bf16_instruction(), stored, extents, operands);
     let schedule = tensorized(&compute, layout, bf16_instruction());
+    (compute, schedule)
+}
+
+/// `byte_weights` with `b`'s tile widened and its steps pipelined over
+/// `stages`.
+fn pipelined_byte_weights(
+    extents: [u64; 3],
+    layout: Layout,
+    stages: u32,
+) -> (Arc<ComputeDef>, Schedule<Open>) {
+    let (compute, mut schedule) = byte_weights(extents, layout);
+    schedule.apply(Primitive::Widen { tensor: b() }).unwrap();
+    let steps = schedule.loops().caches()[0].at;
+    let stages = StageCount::new(stages).unwrap();
+    schedule.apply(Primitive::Pipeline { loop_: steps, stages }).unwrap();
     (compute, schedule)
 }
 
@@ -200,6 +215,31 @@ fn a_thread_widens_a_run_of_eight_bytes_where_the_rows_of_weights_hold_whole_one
     });
 
     assert_eq!(runs, [Some(8), Some(4), None]);
+}
+
+#[test]
+fn a_pipelined_step_multiplies_between_loading_a_later_steps_bytes_and_storing_them() {
+    let (compute, schedule) = pipelined_byte_weights([32, 16, 96], ONE_TILE, 3);
+
+    let kernel = print_kernel(&lower(schedule.clone()));
+
+    let (_, step) = kernel.split_once("async wait 1").unwrap();
+    let place = |text: &str| step.find(text).unwrap_or_else(|| panic!("{text} in {kernel}"));
+    let [load, multiply, store] = ["= %b[", "= mma", "cast<bf16>"].map(place);
+    assert!(load < multiply && multiply < store, "{kernel}");
+    agrees_with_default(&compute, schedule);
+}
+
+#[test]
+fn pipelined_widened_tiles_filled_in_several_rounds_keep_an_overhanging_product() {
+    for stages in 2..=4 {
+        // 4 tiles of columns are 64 runs of 8 bytes, 2 a thread of one warp.
+        let layout = Layout { tiles: [1, 4], ..ONE_TILE };
+        let (compute, schedule) = pipelined_byte_weights([20, 45, 104], layout, stages);
+
+        assert!(print_kernel(&lower(schedule.clone())).contains("for %b_fill in 2"));
+        agrees_with_default(&compute, schedule);
+    }
 }
 
 #[test]

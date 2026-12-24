@@ -4528,6 +4528,12 @@ the old one.
   - The tensor-core rule widens each operand stored narrower than its
     instruction's multiplicands. Swizzles, stages and `ldmatrix` rows are
     those of a bf16 tile.
-- **Cost:** a widened tile takes the shared memory of its float type, and
-  its fill passes through registers, so it holds a thread until the bytes
-  arrive where an asynchronous copy does not.
+  - A pipelined step loads the bytes of the step `S - 1` ahead before its
+    `mma`s, keeps them in registers, and casts and stores them after. The
+    slot they go to is read only past the next barrier, so storing late is
+    as safe as storing early, and no thread waits on memory between its
+    load and its store. Splitting the fills before the loop the same way
+    gained nothing, so they load and store at once.
+- **Cost:** a widened tile takes the shared memory of its float type, and a
+  register for every 4 bytes a thread carries across a step; a loop that is
+  not pipelined still waits for its bytes.
