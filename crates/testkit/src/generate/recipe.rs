@@ -3,8 +3,9 @@
 
 use super::connect::is_continuous;
 use super::inputs::{Input, Source};
-use ptxc_core::HostTensor;
+use ptxc_core::{Evaluate, HostTensor};
 use ptxc_graph::{Graph, GraphBuilder, Layout, Op, TensorType, ValueId, ValueName};
+use ptxc_interp::Interpreter;
 
 /// Where a node's operand comes from.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -79,6 +80,24 @@ impl Recipe {
     pub fn compares_with_reference(&self) -> bool {
         self.inputs.iter().all(|input| input.source == Source::Moderate)
             && self.nodes.iter().all(|node| is_continuous(&node.op))
+    }
+
+    /// What node `node` computes, one tensor per output, or `None` if the
+    /// recipe is ill-typed or the reference interpreter refuses it.
+    pub(crate) fn outputs_of(&self, node: usize) -> Option<Vec<HostTensor>> {
+        let nodes = self.nodes.get(..=node)?.to_vec();
+        let (builder, produced) = Self { inputs: self.inputs.clone(), nodes }.builder()?;
+        let graph = builder.finish(produced.into_iter().next_back()?).ok()?;
+        let inputs: Vec<HostTensor> =
+            self.inputs.iter().map(|input| input.tensor.clone()).collect();
+        Interpreter::new(&graph).evaluate(&inputs).ok()
+    }
+
+    /// Where a value computed from the inputs came from: the first family
+    /// that drew one of them, as its edge cases may have reached the value.
+    pub(crate) fn source(&self) -> Source {
+        let drawn = self.inputs.iter().map(|input| input.source);
+        drawn.into_iter().find(|&source| source != Source::Moderate).unwrap_or(Source::Moderate)
     }
 
     /// Whether some node reads `operand`.
