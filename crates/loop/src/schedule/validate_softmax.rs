@@ -1,14 +1,16 @@
 //! Checks a softmax sum's nest has a shape lowering builds its one pass
 //! over: a thread's, every loop over its keys serial and outside its
 //! product's loops and the spatial loops inside them, with nothing staged
-//! (D112); or a warp's, tensorized (D115).
+//! (D112); the same with its keys shared between a block's warps (D162); or
+//! a warp's, tensorized (D115).
 
 use super::error::ScheduleError;
 use super::loop_tree::{LoopAnnotation, LoopId, LoopKind, LoopTree};
 use super::validate_softmax_tile::{TensorizedSoftmax, check_tensorized_softmax};
+use super::validate_softmax_warps::check_warps_of_keys;
 use crate::compute::{ComputeDef, IndexVar, IterVarId, TensorExpr};
 use ptxc_core::Dim;
-use ptxc_target::ThreadsPerBlock;
+use ptxc_target::{SmemBytes, Target, ThreadsPerBlock};
 use thiserror::Error;
 
 /// A softmax sum's nest that lowering does not build.
@@ -56,6 +58,18 @@ pub enum SoftmaxSumError {
     /// combining.
     #[error("the softmax sum's reduction loop {0} is bound to threads")]
     Bound(crate::compute::VarName),
+    /// Warps sharing the keys whose lanes do not share the product's depth
+    /// and the output's elements, or are not the block's only other axis.
+    #[error("the lanes of warps sharing a softmax sum's keys must share its depth and elements")]
+    Lanes,
+    /// Warps sharing the keys whose partial sums do not fit shared memory.
+    #[error("the warps' partial sums take {bytes} bytes of shared memory, more than {}", .limit.get())]
+    PartialsTooLarge {
+        /// The bytes they take.
+        bytes: u64,
+        /// The target's limit.
+        limit: SmemBytes,
+    },
     /// A vectorized loop.
     #[error("the softmax sum's loop {0} is vectorized")]
     Vectorized(crate::compute::VarName),
@@ -72,19 +86,23 @@ pub enum SoftmaxSumError {
 /// lowering builds it from; the tensorized softmax sum, if it is one. The
 /// staged tiles have `extents`, filled by `threads`.
 pub(super) fn check_softmax_sum(
-    compute: &ComputeDef,
-    tree: &LoopTree,
+    (compute, tree): (&ComputeDef, &LoopTree),
     tiles: (&[Vec<Dim>], ThreadsPerBlock),
+    target: &Target,
 ) -> Result<Option<TensorizedSoftmax>, ScheduleError> {
-    let reduction = compute.outputs().first().and_then(|output| output.expr.reduction());
-    let Some(TensorExpr::SoftmaxSum { axis, logit, value, .. }) = reduction else {
+    let Some(TensorExpr::SoftmaxSum { axis, logit, value, .. }) = reduction(compute) else {
         return Ok(None);
     };
     if compute.vars().iter().any(|var| matches!(var, IndexVar::Loaded { .. })) {
         return Err(SoftmaxSumError::Gather.into());
     }
-    check_annotations(tree)?;
     let keys = key_loops(tree, *axis)?;
+    if shares_keys(compute, tree) {
+        check_warps_of_keys((compute, tree), (&keys, logit), target)?;
+    } else {
+        check_unshared(tree)?;
+    }
+    check_vectorized(tree)?;
     if !tree.local_caches.is_empty() {
         return Err(SoftmaxSumError::Staged.into());
     }
@@ -97,6 +115,25 @@ pub(super) fn check_softmax_sum(
     }
     check_key_order(tree, &keys)?;
     Ok(None)
+}
+
+/// The serial loops from the first reduction loop, the first key loop, on.
+fn inside_keys(tree: &LoopTree) -> Vec<LoopId> {
+    let bound = |id: LoopId| matches!(tree.loops[id].annotation, LoopAnnotation::Bound(_));
+    let serial = tree.nest.iter().copied().filter(|&id| !bound(id));
+    serial.skip_while(|&id| tree.loops[id].kind != LoopKind::Reduce).collect()
+}
+
+/// `compute`'s reduction.
+fn reduction(compute: &ComputeDef) -> Option<&TensorExpr> {
+    compute.outputs().first().and_then(|output| output.expr.reduction())
+}
+
+/// Whether `compute` is a softmax sum whose keys `tree` shares between a
+/// block's warps: one of their loops is bound to `threadIdx.y`.
+pub(super) fn shares_keys(compute: &ComputeDef, tree: &LoopTree) -> bool {
+    let Some(TensorExpr::SoftmaxSum { axis, .. }) = reduction(compute) else { return false };
+    tree.warps_over(*axis).is_some()
 }
 
 /// The nest's loops over the softmax's axis `axis`, after checking no
@@ -115,34 +152,26 @@ fn key_loops(tree: &LoopTree, axis: IterVarId) -> Result<Vec<LoopId>, SoftmaxSum
     }
 }
 
-/// Fails on a reduction loop bound to threads or any vectorized loop.
-fn check_annotations(tree: &LoopTree) -> Result<(), SoftmaxSumError> {
-    for &id in &tree.nest {
-        let found = &tree.loops[id];
-        match found.annotation {
-            LoopAnnotation::Bound(_) if found.kind == LoopKind::Reduce => {
-                return Err(SoftmaxSumError::Bound(found.name.clone()));
-            }
-            LoopAnnotation::Vectorized => {
-                return Err(SoftmaxSumError::Vectorized(found.name.clone()));
-            }
-            _ => {}
-        }
-    }
-    Ok(())
+/// Fails on a reduction loop bound to threads.
+fn check_unshared(tree: &LoopTree) -> Result<(), SoftmaxSumError> {
+    let mut loops = tree.nest.iter().map(|&id| &tree.loops[id]);
+    let bound = loops.find(|found| {
+        found.kind == LoopKind::Reduce && matches!(found.annotation, LoopAnnotation::Bound(_))
+    });
+    bound.map_or(Ok(()), |found| Err(SoftmaxSumError::Bound(found.name.clone())))
+}
+
+/// Fails on any vectorized loop.
+fn check_vectorized(tree: &LoopTree) -> Result<(), SoftmaxSumError> {
+    let mut loops = tree.nest.iter().map(|&id| &tree.loops[id]);
+    let vectorized = loops.find(|found| found.annotation == LoopAnnotation::Vectorized);
+    vectorized.map_or(Ok(()), |found| Err(SoftmaxSumError::Vectorized(found.name.clone())))
 }
 
 /// Fails unless the serial loops from the first reduction loop on start
 /// with every key loop.
 fn check_key_order(tree: &LoopTree, keys: &[LoopId]) -> Result<(), SoftmaxSumError> {
-    let serial: Vec<LoopId> = tree
-        .nest
-        .iter()
-        .copied()
-        .filter(|&id| !matches!(tree.loops[id].annotation, LoopAnnotation::Bound(_)))
-        .collect();
-    let first = serial.iter().position(|&id| tree.loops[id].kind == LoopKind::Reduce);
-    let inner = first.map_or(&[][..], |first| &serial[first..]);
+    let inner = inside_keys(tree);
     let leading = inner.iter().take_while(|id| keys.contains(id)).count();
     match inner[leading..].iter().find(|id| keys.contains(id)) {
         Some(&inside) => Err(SoftmaxSumError::KeyInside(tree.loops[inside].name.clone())),
