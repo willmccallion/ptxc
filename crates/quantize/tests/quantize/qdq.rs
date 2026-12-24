@@ -1,4 +1,4 @@
-use crate::models::{Model, f32_tensor, initializer, matmul, node, value_info};
+use crate::models::{Model, external, f32_tensor, initializer, matmul, node, value_info};
 use ptxc_core::{Axis, Evaluate, HostTensor, TensorData};
 use ptxc_graph::ValueName;
 use ptxc_interp::Interpreter;
@@ -186,4 +186,32 @@ fn an_activation_scale_is_its_threshold_over_127() {
     };
     assert_eq!(scale, [0.1]);
     assert!(thresholds.contains_key(&ValueName::new("y".to_owned())));
+}
+
+#[test]
+fn constants_kept_in_files_are_read_into_the_quantized_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let model = Model {
+        inputs: vec![value_info("x", &[1, 2])],
+        nodes: vec![
+            node("Relu", &["x"], "r"),
+            node("MatMul", &["r", "w"], "p"),
+            node("Add", &["p", "b"], "y"),
+        ],
+        initializers: vec![
+            external(initializer("w", &[2, 2], vec![127.0, 1.0, 1.0, 127.0]), dir.path()),
+            external(initializer("b", &[2], vec![3.0, -4.0]), dir.path()),
+        ],
+        outputs: vec![value_info("y", &[1, 2])],
+    }
+    .proto();
+    let sites = Sites::of(&model).unwrap();
+
+    let quantized =
+        quantized_model(&model, &sites, &thresholds(&model, 127.0), Some(dir.path())).unwrap();
+
+    let TensorData::F32(bias) = initializer_of(&quantized, "b").unwrap().into_parts().1 else {
+        panic!("the bias stays in f32")
+    };
+    assert_eq!(bias, [3.0, -4.0]);
 }

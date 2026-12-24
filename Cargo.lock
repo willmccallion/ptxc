@@ -1034,6 +1034,7 @@ dependencies = [
  "ptxc-interp",
  "ptxc-onnx",
  "ptxc-onnx-proto",
+ "tempfile",
  "thiserror",
 ]
 

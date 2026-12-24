@@ -6,6 +6,7 @@
 use crate::added::Added;
 use crate::bias::raise_for_bias;
 use crate::error::QuantizeError;
+use crate::external::embed_external;
 use crate::sites::{BiasSite, Sites, initializer};
 use crate::threshold::Threshold;
 use crate::weights::{channel_grids, channel_scales};
@@ -20,7 +21,8 @@ use std::path::Path;
 pub type Thresholds = HashMap<ValueName, Threshold>;
 
 /// `model` with its `sites` quantized: activations per tensor on their
-/// `thresholds`, weights per channel, read from `model_dir` if external.
+/// `thresholds`, weights per channel. Constants kept in files in `model_dir`
+/// are read into the model.
 pub fn quantized_model(
     model: &ModelProto,
     sites: &Sites,
@@ -44,6 +46,7 @@ pub fn quantized_model(
         added.add_activation(graph, name, activation_scale(thresholds, name)?)?;
     }
     added.apply(graph)?;
+    embed_external(graph, model_dir)?;
     Ok(quantized)
 }
 

@@ -21,3 +21,6 @@ ptxc-interp.workspace = true
 ptxc-onnx.workspace = true
 ptxc-onnx-proto.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
