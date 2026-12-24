@@ -142,12 +142,19 @@ pub(in crate::text) fn attention() -> Vec<(Op, Vec<TensorType>)> {
     ];
     let plain_operands =
         vec![f32_type(&[2, 4, 5, 16]), f32_type(&[2, 2, 7, 16]), f32_type(&[2, 2, 7, 16])];
+    let trailing = AttentionAttrs {
+        causality: Causality::Trailing,
+        nonpad_lengths: Presence::Present,
+        ..plain
+    };
+    let trailing_operands = [plain_operands.clone(), vec![tensor_type(DType::I64, &[2])]].concat();
     let sequence_major = AttentionAttrs { layout: AttentionLayout::SequenceMajor, ..plain };
     let sequence_major_operands =
         vec![f32_type(&[2, 5, 4, 16]), f32_type(&[2, 7, 4, 16]), f32_type(&[2, 7, 4, 16])];
     vec![
         (Op::Attention(full), full_operands),
         (Op::Attention(plain), plain_operands),
+        (Op::Attention(trailing), trailing_operands),
         (Op::Attention(sequence_major), sequence_major_operands),
     ]
 }

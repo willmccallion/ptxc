@@ -1,7 +1,7 @@
 //! `Attention`, against a NumPy port of ONNX's reference implementation.
 //! Q has two heads sharing K and V's one head.
 
-use crate::builders::{assert_close, f32s, i64s, run, tensor};
+use crate::builders::{assert_close, bools, f32s, i64s, run, tensor, values};
 use ptxc_core::HostTensor;
 
 fn q() -> HostTensor {
@@ -285,6 +285,21 @@ fn non_pad_lengths_hide_each_samples_padding() {
             -0.011_255_818_778_028_838,
         ],
     );
+}
+
+/// The last query sees the valid keys, 2 of the 3, and the first one fewer.
+#[test]
+fn trailing_queries_end_at_the_last_valid_key() {
+    let trailing = format!(
+        "layout=heads, mask=none, causality=trailing, past=absent, present=absent, nonpad_lengths=present, scale={SCALE}, precision=f32"
+    );
+    let masked = heads("boolean", &format!("scale={SCALE}, precision=f32"));
+    let visible = bools(&[2, 3], &[true, false, false, true, true, false]);
+
+    let y = attention(&trailing, &[q(), k(), v(), i64s(&[1], &[2])], &[Y]);
+
+    let expected = attention(&masked, &[q(), k(), v(), visible], &[Y]);
+    assert_close(&y[0], &[1, 2, 2, 2], &values(&expected[0]));
 }
 
 #[test]

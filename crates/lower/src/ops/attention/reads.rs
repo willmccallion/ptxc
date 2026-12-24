@@ -91,6 +91,36 @@ const fn negative_infinity() -> TensorExpr {
     TensorExpr::Const(Scalar::lowest(DType::F32))
 }
 
+/// The tests that hide `key` from `query`, by its position or by how many
+/// keys the sample has.
+fn hidden_keys(
+    cx: &NodeContext<'_>,
+    stage: &mut StageBuilder<'_>,
+    geometry: &Geometry,
+    [batch, query, key]: [ExprId; 3],
+) -> Result<Vec<TensorExpr>, LowerError> {
+    let mut hidden = Vec::new();
+    if geometry.causality == Causality::Causal {
+        let last_visible = shifted(stage.exprs(), query, cx.signed(geometry.past)?);
+        hidden.push(binary(BinaryOp::Greater, position(key), position(last_visible)));
+    }
+    if let Some(lengths) = geometry.lengths {
+        let reached = match geometry.causality {
+            Causality::Trailing => {
+                let last_query = cx.signed(geometry.q_sequence)? - 1;
+                let back = stage.constant(-1);
+                let before = stage.exprs().mul(query, back);
+                let after = shifted(stage.exprs(), before, last_query);
+                stage.exprs().add(key, after)
+            }
+            Causality::Causal | Causality::Full => key,
+        };
+        let length = stage.load(Binding::Value(lengths), vec![batch]).expr;
+        hidden.push(binary(BinaryOp::GreaterOrEqual, position(reached), length));
+    }
+    Ok(hidden)
+}
+
 /// What score `[batch, head, query, key]` gets added before the softmax:
 /// negative infinity where causality, a non-pad length or a mask hides the
 /// key, the additive mask's value, or 0; `None` when nothing is hidden.
@@ -100,15 +130,7 @@ pub(super) fn bias(
     geometry: &Geometry,
     [batch, head, query, key]: Point,
 ) -> Result<Option<TensorExpr>, LowerError> {
-    let mut hidden = Vec::new();
-    if geometry.causality == Causality::Causal {
-        let last_visible = shifted(stage.exprs(), query, cx.signed(geometry.past)?);
-        hidden.push(binary(BinaryOp::Greater, position(key), position(last_visible)));
-    }
-    if let Some(lengths) = geometry.lengths {
-        let length = stage.load(Binding::Value(lengths), vec![batch]).expr;
-        hidden.push(binary(BinaryOp::GreaterOrEqual, position(key), length));
-    }
+    let hidden = hidden_keys(cx, stage, geometry, [batch, query, key])?;
     let masked = match geometry.mask {
         Some(mask) => Some(mask_value(cx, stage, geometry, mask, [batch, head, query, key])?),
         None => None,

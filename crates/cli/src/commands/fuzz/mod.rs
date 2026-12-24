@@ -194,7 +194,7 @@ mod tests {
         let generator = Generator::default();
         let recipe = (0..40)
             .map(|seed| generator.generate(Seed(seed)))
-            .find(|recipe| check(recipe, None).is_ok())
+            .find(|recipe| recipe.compares_with_reference() && check(recipe, None).is_ok())
             .unwrap();
         let none = |_: &Graph, _: &[HostTensor]| Ok(Vec::new());
 

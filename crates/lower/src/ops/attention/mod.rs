@@ -156,15 +156,17 @@ fn output_stage(
     let mut stage = group.stage(cx.name(), ty.shape());
     let [batch, head, at, element] = geometry.y_point(cx, &mut stage)?;
     let (key_axis, key) = stage.reduce_axis(geometry.total());
-    let unhidden = geometry.without_causality();
-    let logit = masked_scores(cx, &mut stage, (&unhidden, attrs), [batch, head, at, key])?;
+    let (scored, visible) = match geometry.causality {
+        Causality::Causal => {
+            let last_visible = shifted(stage.exprs(), at, cx.signed(geometry.past)?);
+            (geometry.without_causality(), Some(last_visible))
+        }
+        Causality::Full | Causality::Trailing => (geometry.clone(), None),
+    };
+    let logit = masked_scores(cx, &mut stage, (&scored, attrs), [batch, head, at, key])?;
     let kv_head = geometry.kv_head(cx, &mut stage, head)?;
     let values = (geometry.v, geometry.past_value, geometry.v_head_size);
     let value = key_or_value(cx, &mut stage, geometry, values, [batch, kv_head, key, element])?;
-    let visible = match geometry.causality {
-        Causality::Causal => Some(shifted(stage.exprs(), at, cx.signed(geometry.past)?)),
-        Causality::Full => None,
-    };
     let weighted = TensorExpr::SoftmaxSum {
         axis: key_axis,
         logit: Box::new(logit),
