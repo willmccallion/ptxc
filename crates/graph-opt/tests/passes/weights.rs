@@ -1,11 +1,10 @@
-//! Integer products' constant 8-bit weights stored with their depth
-//! innermost, read through a transpose the partitioner folds into the
-//! product (D148).
+//! Products' constant weights stored with their depth innermost, read
+//! through a transpose the partitioner folds into the product (D148, D163).
 
 use crate::{graph, run};
 use ptxc_core::{Dim, Evaluate, HostTensor, Shape};
 use ptxc_graph_opt::{
-    GreedyPartitioner, Partitioner, Pass, PassReport, StoreByteWeightsDepthInnermost,
+    GreedyPartitioner, Partitioner, Pass, PassReport, StoreWeightsDepthInnermost,
 };
 use ptxc_interp::Interpreter;
 
@@ -35,7 +34,7 @@ fn output(text: &str) -> Vec<u8> {
 fn byte_weights_are_stored_depth_innermost_and_read_through_a_transpose() {
     let text = product("");
 
-    let (after, report) = run(&StoreByteWeightsDepthInnermost, &text);
+    let (after, report) = run(&StoreWeightsDepthInnermost, &text);
 
     let expected = "\
 graph(%a: i8[2, 4]) {
@@ -70,7 +69,7 @@ graph(%a: i8[2, 4], %b: i8[3, 2]) {
 ";
 
     for text in [returned.as_str(), input, multiplied] {
-        let (after, report) = run(&StoreByteWeightsDepthInnermost, text);
+        let (after, report) = run(&StoreWeightsDepthInnermost, text);
 
         assert_eq!(after, text);
         assert_eq!(report, PassReport { changed: false });
@@ -80,9 +79,67 @@ graph(%a: i8[2, 4], %b: i8[3, 2]) {
 #[test]
 fn the_transpose_runs_inside_the_product_s_kernel() {
     let mut rewritten = graph(&product(""));
-    let _report = StoreByteWeightsDepthInnermost.run(&mut rewritten).unwrap();
+    let _report = StoreWeightsDepthInnermost.run(&mut rewritten).unwrap();
 
     let partitioned = GreedyPartitioner.partition(rewritten).unwrap();
 
     assert_eq!(partitioned.groups().len(), 1);
+}
+
+/// One row times constant bf16 weights, by a graph that keeps a tensor
+/// between runs if `kept` ties its second output to its second input.
+fn row_product(kept: &str) -> String {
+    format!(
+        "\
+graph(%row: bf16[1, 2], %past: bf16[1, 3]) {{
+  %0 = const bf16[2, 3] [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+  %1 = matmul %row, %0 : bf16[1, 3]
+  %2 = add %past, %1 : bf16[1, 3]
+  return %1, %2{kept}
+}}
+"
+    )
+}
+
+#[test]
+fn a_graph_that_keeps_states_stores_float_weights_depth_innermost_too() {
+    let (after, report) = run(&StoreWeightsDepthInnermost, &row_product(" into %past"));
+
+    let expected = "\
+graph(%row: bf16[1, 2], %past: bf16[1, 3]) {
+  %0 = const bf16[3, 2] [1.0, 4.0, 2.0, 5.0, 3.0, 6.0]
+  %1 = transpose<permutation=[1, 0]> %0 : bf16[2, 3]
+  %2 = matmul %row, %1 : bf16[1, 3]
+  %3 = add %past, %2 : bf16[1, 3]
+  return %2, %3 into %past
+}
+";
+    assert_eq!(after, expected);
+    assert_eq!(report, PassReport { changed: true });
+}
+
+#[test]
+fn float_weights_of_a_graph_without_states_stay_as_they_are() {
+    let text = row_product("");
+
+    let (after, report) = run(&StoreWeightsDepthInnermost, &text);
+
+    assert_eq!(after, text);
+    assert_eq!(report, PassReport { changed: false });
+}
+
+#[test]
+fn weights_two_products_share_are_stored_once() {
+    let text = "\
+graph(%a: i8[2, 2], %b: i8[1, 2]) {
+  %0 = const i8[2, 3] [1, 2, 3, 4, 5, 6]
+  %1 = matmul_integer<a=[0], b=[0]> %a, %0 : i32[2, 3]
+  %2 = matmul_integer<a=[0], b=[0]> %b, %0 : i32[1, 3]
+  return %1, %2
+}
+";
+
+    let (after, _) = run(&StoreWeightsDepthInnermost, text);
+
+    assert_eq!(after.matches("const ").count(), 1, "{after}");
 }

@@ -3745,7 +3745,7 @@ the old one.
   - store constant 8-bit weights `[N, K]` at compile time and read them
     through a `Transpose`, which fusion folds into the product, as TVM's
     weight layout transforms and TensorRT's builder pre-arrange weights.
-- **Choice:** a graph pass, `StoreByteWeightsDepthInnermost`, after
+- **Choice:** a graph pass, `StoreWeightsDepthInnermost`, after
   quantization folding and before layout choice. It rewrites a constant
   row-major 8-bit weights operand read only as byte products' weights into
   `Transpose(const [.., N, K])`, the inner transpose of the constant folded.
@@ -4304,3 +4304,31 @@ the old one.
   rows grew, about 1,024 over the grid, which the default aims for.
 - **Reading a prompt gains too:** 128 tokens into that cache took 12.1 ms
   and take 7.5, the tensor-core kernel no longer staging the empty part.
+
+## D163. A decoder's weights are all stored depth-innermost
+
+- **Context:** a one-token program multiplies one row by every weight
+  matrix, 1.19 GB for Qwen3-0.6B. ONNX stores them `[K, N]`, so each
+  column's elements lie a row apart, and the kernel for one row that
+  matches the vendor BLAS (D107) needs them side by side. Everything but
+  attention took 12.5 ms a token.
+- **Options:**
+  - a kernel for one row over `[K, N]` weights, each block summing scaled
+    rows: every block writes the whole output, so the partial sums must be
+    merged through memory;
+  - store the weights `[N, K]` in the one-token program alone, and keep both
+    copies on the GPU, 1.19 GB more of its 8;
+  - store them `[N, K]` in both programs.
+- **Choice:** the last. D148's pass, `StoreWeightsDepthInnermost`, takes
+  every product's constant weights in a graph that keeps states (D160). Both
+  of a decoder's programs keep them, so they store the same bytes and
+  `load_beside` uploads them once (D161). Products in other graphs keep
+  ONNX's order.
+- **Result:** everything but attention went from 12.5 to 5.9 ms, and reading
+  a prompt takes as long as before: tensor-core tiles load either order at
+  one speed in 16-bit types (D94).
+- **Transposing on the host:** the interpreter, which folds constants (D12),
+  took 7 s a program over the weights. The pass uses the reorder
+  channels-last constants already go through, made to walk strides rather
+  than multi-indices, and a program compiles in 2 to 3 s. Its tests compare
+  the rewritten graph's outputs with the original's.

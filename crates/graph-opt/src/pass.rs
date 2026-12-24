@@ -3,9 +3,9 @@
 
 use crate::passes::{
     Canonicalize, CausalAttention, ChooseLayouts, ConstFold, Cse, Dce, FoldQdq, FuseAttention,
-    PadConvChannels, Simplify, StoreByteWeightsDepthInnermost,
+    PadConvChannels, Simplify, StoreWeightsDepthInnermost,
 };
-use ptxc_core::SizeError;
+use ptxc_core::{LayoutError, SizeError};
 use ptxc_graph::{CycleError, Graph, RewriteError, VerifyError};
 use ptxc_interp::InterpError;
 use thiserror::Error;
@@ -32,6 +32,9 @@ pub enum PassError {
     /// A tensor's size overflows.
     #[error(transparent)]
     Size(#[from] SizeError),
+    /// A constant could not be stored in another order.
+    #[error(transparent)]
+    Layout(#[from] LayoutError),
     /// A rule set still rewrote the graph after this many sweeps: rules
     /// undoing each other, a bug in the set.
     #[error("the rewrites did not converge after {sweeps} sweeps")]
@@ -106,7 +109,7 @@ impl PassManager {
             Box::new(Cse),
             Box::new(Dce),
             Box::new(PadConvChannels),
-            Box::new(StoreByteWeightsDepthInnermost),
+            Box::new(StoreWeightsDepthInnermost),
             Box::new(ChooseLayouts),
         ])
     }

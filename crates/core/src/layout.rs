@@ -61,15 +61,7 @@ impl Layout {
         if is_row_major(&order) {
             return Ok(Cow::Borrowed(tensor));
         }
-        let extents: Vec<usize> = dims
-            .iter()
-            .map(|dim| usize::try_from(dim.get()).map_err(|_| LayoutError::TooLarge))
-            .collect::<Result<_, _>>()?;
-        let shape = Shape::new(order.iter().map(|axis| dims[axis.index()]).collect())?;
-        let data: TensorData = with_tensor_data!(tensor.data(), values => {
-            reordered(values, &extents, &order).into()
-        });
-        Ok(Cow::Owned(HostTensor::new(shape, data)?))
+        Ok(Cow::Owned(permuted(tensor, &order)?))
     }
 
     /// The inverse of [`Self::arrange`]: `stored`, the elements of a tensor
@@ -98,6 +90,31 @@ impl Layout {
     }
 }
 
+impl HostTensor {
+    /// The transpose of each of the tensor's matrices: its last two axes
+    /// swapped. A tensor of fewer axes is returned as it is.
+    pub fn matrices_transposed(&self) -> Result<Cow<'_, Self>, LayoutError> {
+        let mut order: Vec<Axis> = self.shape().rank().axes().collect();
+        let [.., rows, columns] = order.as_mut_slice() else { return Ok(Cow::Borrowed(self)) };
+        std::mem::swap(rows, columns);
+        Ok(Cow::Owned(permuted(self, &order)?))
+    }
+}
+
+/// `tensor` with its axes in `order`, a permutation of them.
+fn permuted(tensor: &HostTensor, order: &[Axis]) -> Result<HostTensor, LayoutError> {
+    let dims = tensor.shape().dims();
+    let extents: Vec<usize> = dims
+        .iter()
+        .map(|dim| usize::try_from(dim.get()).map_err(|_| LayoutError::TooLarge))
+        .collect::<Result<_, _>>()?;
+    let shape = Shape::new(order.iter().map(|axis| dims[axis.index()]).collect())?;
+    let data: TensorData = with_tensor_data!(tensor.data(), values => {
+        reordered(values, &extents, order).into()
+    });
+    Ok(HostTensor::new(shape, data)?)
+}
+
 /// Whether `order`, axes from slowest to fastest, is row-major.
 fn is_row_major(order: &[Axis]) -> bool {
     order.iter().enumerate().all(|(position, axis)| axis.index() == position)
@@ -105,27 +122,34 @@ fn is_row_major(order: &[Axis]) -> bool {
 
 /// `values`, a row-major tensor of `extents`, read in `order` of its axes,
 /// slowest first.
-fn reordered<T: Clone>(values: &[T], extents: &[usize], order: &[Axis]) -> Vec<T> {
+fn reordered<T: Copy>(values: &[T], extents: &[usize], order: &[Axis]) -> Vec<T> {
     let mut strides = vec![1; extents.len()];
     for axis in (0..extents.len().saturating_sub(1)).rev() {
         strides[axis] = strides[axis + 1] * extents[axis + 1];
     }
-    let (extents, strides): (Vec<usize>, Vec<usize>) =
-        order.iter().map(|axis| (extents[axis.index()], strides[axis.index()])).unzip();
-    let mut position = vec![0; extents.len()];
+    let read: Vec<(usize, usize)> =
+        order.iter().map(|axis| (extents[axis.index()], strides[axis.index()])).collect();
     let mut found = Vec::with_capacity(values.len());
-    for _ in 0..values.len() {
-        let source: usize = position.iter().zip(&strides).map(|(at, stride)| at * stride).sum();
-        found.push(values[source].clone());
-        for axis in (0..position.len()).rev() {
-            position[axis] += 1;
-            if position[axis] < extents[axis] {
-                break;
-            }
-            position[axis] = 0;
-        }
+    if !values.is_empty() {
+        read_from(values, 0, &read, &mut found);
     }
     found
+}
+
+/// Appends to `found` the elements of `values` from `base` on that the loops
+/// `axes` reach, outermost first, each an extent and a stride.
+fn read_from<T: Copy>(values: &[T], base: usize, axes: &[(usize, usize)], found: &mut Vec<T>) {
+    match *axes {
+        [] => found.push(values[base]),
+        [(extent, stride)] => {
+            found.extend(values[base..].iter().step_by(stride).take(extent).copied());
+        }
+        [(extent, stride), ref inner @ ..] => {
+            for at in 0..extent {
+                read_from(values, base + at * stride, inner, found);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -214,5 +238,32 @@ mod tests {
 
         let TensorData::I32(values) = nhwc.data() else { panic!() };
         assert_eq!(values, &[0, 2, 1, 3, 10, 12, 11, 13]);
+    }
+
+    #[test]
+    fn transposing_matrices_swaps_the_last_two_axes_of_each() {
+        let pair = tensor(&[2, 2, 3], (0..12).collect());
+
+        let transposed = pair.matrices_transposed().unwrap();
+
+        assert_eq!(transposed.shape().dims(), [2, 3, 2].map(Dim::new));
+        let TensorData::I32(values) = transposed.data() else { panic!() };
+        assert_eq!(values, &[0, 3, 1, 4, 2, 5, 6, 9, 7, 10, 8, 11]);
+    }
+
+    #[test]
+    fn an_empty_matrix_transposes_to_an_empty_one() {
+        let transposed = tensor(&[0, 3], vec![]);
+
+        let transposed = transposed.matrices_transposed().unwrap();
+
+        assert_eq!(transposed.shape().dims(), [3, 0].map(Dim::new));
+    }
+
+    #[test]
+    fn a_vector_has_no_matrices_to_transpose() {
+        let vector = tensor(&[3], vec![1, 2, 3]);
+
+        assert!(matches!(vector.matrices_transposed().unwrap(), Cow::Borrowed(_)));
     }
 }

@@ -562,7 +562,9 @@ fn the_standard_passes_fold_quantization_before_constant_folding_dequantizes_the
 
         let _reports = PassManager::standard().run(&mut folded).unwrap();
 
-        let ops: Vec<&str> = folded.nodes().map(|(_, node)| node.op().mnemonic()).collect();
+        let order = folded.topological_order().unwrap();
+        let ops: Vec<&str> =
+            order.iter().map(|&node| folded.node(node).unwrap().op().mnemonic()).collect();
         assert_eq!(ops, folded_ops);
     }
 }

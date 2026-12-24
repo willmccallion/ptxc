@@ -2,7 +2,6 @@
 
 #![allow(clippy::unwrap_used, clippy::panic, reason = "test code: a panic is a test failure")]
 
-mod byte_weights;
 mod canonicalize;
 mod causal_attention;
 mod const_fold;
@@ -21,6 +20,7 @@ mod rms_norm;
 mod sequence_major;
 mod simplify;
 mod unflattened_gemm;
+mod weights;
 
 use ptxc_graph::Graph;
 use ptxc_graph::text::{parse, print};

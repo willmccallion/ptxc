@@ -1,6 +1,5 @@
 //! Graph passes.
 
-mod byte_weights;
 mod canonicalize;
 mod causal_attention;
 mod const_fold;
@@ -11,8 +10,8 @@ mod fuse_attention;
 mod layout;
 mod pad_channels;
 mod simplify;
+mod weights;
 
-pub use byte_weights::StoreByteWeightsDepthInnermost;
 pub use canonicalize::Canonicalize;
 pub use causal_attention::CausalAttention;
 pub use const_fold::ConstFold;
@@ -23,6 +22,7 @@ pub use fuse_attention::FuseAttention;
 pub use layout::ChooseLayouts;
 pub use pad_channels::PadConvChannels;
 pub use simplify::Simplify;
+pub use weights::StoreWeightsDepthInnermost;
 
 use crate::pass::{PassError, PassReport};
 use crate::rewrite::{GreedyEngine, RewriteEngine, RewriteRule};
