@@ -13,6 +13,7 @@ mod compute_at;
 mod compute_build;
 mod compute_errors;
 mod compute_types;
+mod destination;
 mod expressions;
 mod fused;
 mod inline;

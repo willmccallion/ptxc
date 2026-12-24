@@ -4,6 +4,7 @@
 
 use super::builder::ComputeBuilder;
 use super::compute_def::{ComputeDef, IndexVar};
+use super::destination::Destination;
 use super::error::ComputeError;
 use super::iter_var::{IterKind, IterVarId};
 use super::names::{ComputeName, TensorName, VarName};
@@ -40,6 +41,10 @@ pub enum InlineError {
     /// The producer computes several outputs.
     #[error("the producer computes more than one output")]
     SeveralOutputs,
+    /// The producer writes its output into a larger tensor, which holds
+    /// more than it computes.
+    #[error("the producer computes only part of the tensor it writes")]
+    Destination,
     /// The consumer's input is not of the producer's output's type and
     /// shape.
     #[error("the consumer's input is not the producer's output")]
@@ -53,7 +58,8 @@ pub enum InlineError {
     /// value does not have.
     #[error("the consumer reads the producer with padding")]
     Padded,
-    /// The producer or the consumer gathers, reading loaded indices.
+    /// The producer or the consumer gathers, reading loaded indices; one
+    /// saying only where the consumer's output goes is no gather.
     #[error("a definition with loaded indices is not inlined")]
     Gather,
     /// The inlined definition is not well-formed.
@@ -75,6 +81,9 @@ pub fn inline(
     producer: &ComputeDef,
 ) -> Result<Inlined, InlineError> {
     let [output] = producer.outputs() else { return Err(InlineError::SeveralOutputs) };
+    if output.destination.is_some() {
+        return Err(InlineError::Destination);
+    }
     for &input in inputs {
         let read = consumer.inputs().get(input).ok_or(ComputeError::UnknownTensor(input))?;
         let matches =
@@ -83,7 +92,7 @@ pub fn inline(
             return Err(InlineError::Mismatch);
         }
     }
-    if [consumer, producer].iter().any(|compute| gathers(compute)) {
+    if has_loaded(producer) || gathers(consumer) || starts_from(consumer, inputs) {
         return Err(InlineError::Gather);
     }
     if reads_padded(consumer, inputs) {
@@ -96,9 +105,23 @@ pub fn inline(
     Inliner::new(consumer, inputs, producer, name).finish()
 }
 
-/// Whether `compute` reads loaded indices.
-fn gathers(compute: &ComputeDef) -> bool {
+/// Whether `compute` has loaded indices.
+fn has_loaded(compute: &ComputeDef) -> bool {
     compute.vars().iter().any(|var| matches!(var, IndexVar::Loaded { .. }))
+}
+
+/// Whether what `compute` computes reads loaded indices.
+fn gathers(compute: &ComputeDef) -> bool {
+    let indices = compute.outputs().iter().flat_map(|output| output.expr.indices());
+    let mut read = indices.flat_map(|index| compute.exprs().vars(index));
+    read.any(|var| matches!(compute.vars()[var], IndexVar::Loaded { .. }))
+}
+
+/// Whether `compute` loads an index from one of `inputs`.
+fn starts_from(compute: &ComputeDef, inputs: &[TensorParamId]) -> bool {
+    let from =
+        |var: &IndexVar| matches!(var, IndexVar::Loaded { tensor, .. } if inputs.contains(tensor));
+    compute.vars().iter().any(from)
 }
 
 /// Whether `consumer` reduces nothing and reads `inputs` only at its own
@@ -244,10 +267,34 @@ impl<'c> Inliner<'c> {
         }
     }
 
+    /// The indices the consumer loads to place its output, each over the
+    /// variables declared before it.
+    fn declare_loaded(&mut self) -> Result<(), ComputeError> {
+        for (var, definition) in self.consumer.vars().iter_enumerated() {
+            let IndexVar::Loaded { name, tensor, index } = definition else { continue };
+            let read = self.consumer_tensors.get(tensor).copied();
+            let read = read.ok_or(ComputeError::UnknownTensor(*tensor))?;
+            let index = Consumer(self).indices(index)?;
+            let name = VarName::new(unique(name.as_str(), "at", &mut self.taken.axes));
+            let loaded = self.builder.loaded_index(name, read, index);
+            let _old = self.consumer_vars.insert(var, loaded);
+        }
+        Ok(())
+    }
+
     fn finish(mut self) -> Result<Inlined, InlineError> {
+        self.declare_loaded()?;
         for output in self.consumer.outputs() {
             let expr = rebuild(&output.expr, &mut Consumer(&mut self))?;
-            self.builder.output(output.name.clone(), expr);
+            let name = output.name.clone();
+            match &output.destination {
+                None => self.builder.output(name, expr),
+                Some(Destination { shape, axis, start }) => {
+                    let start = Consumer(&mut self).index(*start)?;
+                    let destination = Destination { shape: shape.clone(), axis: *axis, start };
+                    self.builder.output_into(name, expr, destination);
+                }
+            }
         }
         let inputs: Vec<Layout> = self
             .inputs
@@ -284,6 +331,13 @@ impl<'c> Inliner<'c> {
 /// read it.
 struct Consumer<'i, 'c>(&'i mut Inliner<'c>);
 
+impl Consumer<'_, '_> {
+    /// Each of `index`, a read's indices in the consumer.
+    fn indices(&mut self, index: &[ExprId]) -> Result<Vec<ExprId>, ComputeError> {
+        index.iter().map(|&part| self.index(part)).collect()
+    }
+}
+
 impl Rebuild for Consumer<'_, '_> {
     fn index(&mut self, index: ExprId) -> Result<ExprId, ComputeError> {
         let (from, vars) = (self.0.consumer.exprs(), &self.0.consumer_vars);
@@ -301,7 +355,7 @@ impl Rebuild for Consumer<'_, '_> {
         index: &[ExprId],
         padding: Option<Scalar>,
     ) -> Result<TensorExpr, ComputeError> {
-        let index = index.iter().map(|&part| self.index(part)).collect::<Result<Vec<_>, _>>()?;
+        let index = self.indices(index)?;
         if self.0.inlined.contains(&tensor) {
             return self.0.produce(&index);
         }

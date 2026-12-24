@@ -3,7 +3,7 @@
 use super::cast::cast_name;
 use super::index::write_index;
 use crate::compute::{
-    ComputeDef, IndexVar, IterKind, IterVarId, TensorExpr, TensorParamId, UnaryOp,
+    ComputeDef, Destination, IndexVar, IterKind, IterVarId, TensorExpr, TensorParamId, UnaryOp,
 };
 use crate::expr::{ExprId, VarId};
 use ptxc_core::{Dim, Layout, Shape};
@@ -33,8 +33,12 @@ pub fn print_compute(def: &ComputeDef) -> String {
         printer.write_var(&mut out, var, definition);
     }
     for output in def.outputs() {
-        let ty = type_text(output.dtype.name(), def.output_shape(), output.layout);
-        let _infallible = write!(out, "  %{}: {ty} = ", output.name);
+        let ty = type_text(output.dtype.name(), def.stored_shape(output), output.layout);
+        let _infallible = write!(out, "  %{}", output.name);
+        if let Some(destination) = &output.destination {
+            printer.write_destination(&mut out, destination);
+        }
+        let _infallible = write!(out, ": {ty} = ");
         printer.write_expr(&mut out, &output.expr);
         out.push('\n');
     }
@@ -79,6 +83,14 @@ impl ComputePrinter<'_> {
             }
         }
         out.push('\n');
+    }
+
+    /// `[axis 2 from %start]`, after the name of an output written into
+    /// `destination`.
+    fn write_destination(&self, out: &mut String, destination: &Destination) {
+        let _infallible = write!(out, "[axis {} from ", destination.axis.index());
+        write_index(out, self.def.exprs(), destination.start, &|var| self.var_name(var));
+        out.push(']');
     }
 
     fn write_load(&self, out: &mut String, tensor: TensorParamId, index: &[ExprId]) {

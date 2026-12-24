@@ -17,12 +17,13 @@ mod test_kernels;
 pub use compute::{
     ArgKind, BinaryOp, ChainError, ChainInput, ChainParamId, ChainStage, ChainStageId,
     CombineInput, ComputeBuilder, ComputeChain, ComputeDef, ComputeError, ComputeName, Constant,
-    IndexVar, InfSign, InlineError, Inlined, InlinedInput, IterKind, IterVar, IterVarId, OutputDef,
-    ReduceOp, RfactorError, Rfactored, Scalar, Slices, TensorExpr, TensorName, TensorParam,
-    TensorParamId, TieBreak, UnaryOp, VarName, WorkloadKey, inline, rfactor,
+    Destination, IndexVar, InfSign, InlineError, Inlined, InlinedInput, IterKind, IterVar,
+    IterVarId, OutputDef, ReduceOp, RfactorError, Rfactored, Scalar, Slices, TensorExpr,
+    TensorName, TensorParam, TensorParamId, TieBreak, UnaryOp, VarName, WorkloadKey, inline,
+    rfactor,
 };
 pub use expr::{Expr, ExprArena, ExprId, Interval, Simplifier, VarId, VarRanges};
-pub use interp::{RunError, run};
+pub use interp::{RunError, run, run_over};
 pub use schedule::{
     AttachError, Attached, CacheRead, ChainSchedule, ChainScheduleError, Guard, LocalCache, Loop,
     LoopAnnotation, LoopId, LoopKind, LoopTree, Open, OutputWrite, Primitive, Reindexed,

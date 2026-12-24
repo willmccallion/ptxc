@@ -125,31 +125,61 @@ pub fn run(kernel: &LoweredKernel, inputs: &[HostTensor]) -> Result<Vec<HostTens
     execute(kernel, inputs)
 }
 
+/// As `run`, but each output starts as the tensor `outputs` holds for it,
+/// in order, and keeps the elements `kernel` does not store.
+pub fn run_over(
+    kernel: &LoweredKernel,
+    inputs: &[HostTensor],
+    outputs: &[HostTensor],
+) -> Result<Vec<HostTensor>, RunError> {
+    verify(kernel)?;
+    let mut globals = filled(kernel, Access::Read, inputs)?;
+    globals.extend(filled(kernel, Access::Write, outputs)?);
+    execute_on(kernel, globals)
+}
+
 /// `kernel`'s outputs for `inputs`, the kernel trusted to verify.
 fn execute(kernel: &LoweredKernel, inputs: &[HostTensor]) -> Result<Vec<HostTensor>, RunError> {
-    let mut globals = HashMap::new();
-    let input_params: Vec<_> =
-        kernel.params().iter().filter(|param| param.access == Access::Read).collect();
-    if input_params.len() != inputs.len() {
-        return Err(RunError::InputCount { expected: input_params.len(), actual: inputs.len() });
-    }
-    for (index, (param, input)) in input_params.iter().zip(inputs).enumerate() {
+    let mut globals = filled(kernel, Access::Read, inputs)?;
+    for param in kernel.params().iter().filter(|param| param.access == Access::Write) {
         let buffer = &kernel.buffers()[param.buffer];
-        if input.dtype() != buffer.dtype || input.shape().element_count() != buffer.size {
+        let size = usize::try_from(buffer.size.get()).unwrap_or(usize::MAX);
+        let _new = globals.insert(param.buffer, Memory::unset(buffer.name.clone(), size));
+    }
+    execute_on(kernel, globals)
+}
+
+/// `kernel`'s parameters of `access`, holding `given` in order.
+fn filled(
+    kernel: &LoweredKernel,
+    access: Access,
+    given: &[HostTensor],
+) -> Result<HashMap<BufferId, Memory>, RunError> {
+    let params: Vec<_> = kernel.params().iter().filter(|param| param.access == access).collect();
+    if params.len() != given.len() {
+        return Err(RunError::InputCount { expected: params.len(), actual: given.len() });
+    }
+    let mut globals = HashMap::new();
+    for (index, (param, tensor)) in params.iter().zip(given).enumerate() {
+        let buffer = &kernel.buffers()[param.buffer];
+        if tensor.dtype() != buffer.dtype || tensor.shape().element_count() != buffer.size {
             return Err(RunError::Input {
                 index,
                 dtype: buffer.dtype,
                 elements: buffer.size.get(),
             });
         }
-        let _new = globals
-            .insert(param.buffer, Memory::of(buffer.name.clone(), tensors::values(input.data())));
+        let memory = Memory::of(buffer.name.clone(), tensors::values(tensor.data()));
+        let _new = globals.insert(param.buffer, memory);
     }
-    for param in kernel.params().iter().filter(|param| param.access == Access::Write) {
-        let buffer = &kernel.buffers()[param.buffer];
-        let size = usize::try_from(buffer.size.get()).unwrap_or(usize::MAX);
-        let _new = globals.insert(param.buffer, Memory::unset(buffer.name.clone(), size));
-    }
+    Ok(globals)
+}
+
+/// `kernel`'s outputs after it runs on `globals`, its parameters' memory.
+fn execute_on(
+    kernel: &LoweredKernel,
+    globals: HashMap<BufferId, Memory>,
+) -> Result<Vec<HostTensor>, RunError> {
     let mut grid = Grid { kernel, globals, writers: race::GlobalWriters::default() };
     let launch = kernel.launch();
     let blocks: u64 = launch.grid.iter().map(|count| u64::from(count.get())).product();

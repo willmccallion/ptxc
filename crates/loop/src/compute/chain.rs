@@ -97,6 +97,12 @@ pub enum ChainError {
         /// Its outputs.
         outputs: usize,
     },
+    /// A stage read by a later one writes all of the tensor that one reads.
+    #[error("stage {stage} computes only part of the tensor it writes, and is read by a later one")]
+    Destination {
+        /// The stage.
+        stage: usize,
+    },
     /// Every stage but the last is read by a later one.
     #[error("stage {0} is read by no later stage")]
     Unread(usize),
@@ -168,6 +174,9 @@ impl ComputeChain {
             let outputs = compute.outputs().len();
             return Err(ChainError::SeveralOutputs { stage: stage.index(), outputs });
         };
+        if output.destination.is_some() {
+            return Err(ChainError::Destination { stage: stage.index() });
+        }
         Ok(TensorParam {
             name: output.name.clone(),
             dtype: output.dtype,

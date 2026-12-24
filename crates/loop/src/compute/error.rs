@@ -65,6 +65,16 @@ pub enum ComputeError {
     /// Several outputs alongside a reduction.
     #[error("a compute definition with a reduction has exactly one output")]
     ReductionWithSeveralOutputs,
+    /// A reduction whose output goes into a larger tensor.
+    #[error("{0} reduces, so it is not written into a larger tensor")]
+    ReductionIntoDestination(TensorName),
+    /// A destination that differs from its output's shape off its axis.
+    #[error("{0}'s destination differs from its shape on more than the one axis")]
+    DestinationShape(TensorName),
+    /// A destination whose start changes along its axis, so two elements
+    /// could share a place.
+    #[error("{0}'s start in its destination moves along the axis it is written on")]
+    DestinationStart(TensorName),
     /// A load index that can leave its axis over the iteration domain.
     #[error("index {} of {tensor} can leave [0, {})", .axis.index(), .extent.get())]
     IndexOutOfBounds {

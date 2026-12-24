@@ -1,0 +1,7 @@
+compute append(%rows: i32[2, 2, 3], %starts: i64[2]) {
+  %b = spatial 2
+  %n = spatial 2
+  %w = spatial 3
+  %start = load %starts[%b]
+  %held[axis 1 from %start]: i32[2, 5, 3] = %rows[%b, %n, %w]
+}
