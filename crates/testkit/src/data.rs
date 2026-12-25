@@ -66,7 +66,8 @@ pub(crate) fn baselines_command(arguments: &str) -> String {
 /// An export's weights, float inputs and float outputs, and its input
 /// sets, are all of it; a QDQ model quantizes the f32 export to it, its
 /// inputs and outputs staying f32 (D120); a weights-only model stores the
-/// export's matrices in int8 and computes in the export's type (D170).
+/// export's matrices in int8 (D170) or int4 (D176) and computes in the
+/// export's type.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Precision {
     /// The model as trained.
@@ -83,7 +84,14 @@ pub enum Precision {
     F32Int8,
     /// The bf16 export with its weights in int8.
     Bf16Int8,
+    /// The bf16 export with its matrices in int4 and its embeddings in int8.
+    Bf16Int4,
 }
+
+/// How `ptxc quantize --weights-only` is asked for int4 weights: rounded for
+/// windows of WikiText-2's training split, none of them text a model is
+/// scored on. Only a language model has them.
+const INT4_WEIGHTS: &str = "int4 --calibration data/inputs/wikitext-2-train-qwen3-window1024-128-batch1 --dim batch=1 --dim sequence=1024";
 
 /// What makes a model of a precision.
 enum Maker {
@@ -91,8 +99,9 @@ enum Maker {
     Export,
     /// `ptxc-baselines quantize`.
     Quantize,
-    /// `ptxc quantize --weights-only`, from the export of a float type.
-    WeightsOnly(Precision),
+    /// `ptxc quantize --weights-only` with `weights`, from the export in
+    /// `float`.
+    WeightsOnly { float: Precision, weights: &'static str },
 }
 
 impl Precision {
@@ -106,6 +115,7 @@ impl Precision {
             Self::Fp8 => "fp8",
             Self::F32Int8 => "f32-int8",
             Self::Bf16Int8 => "bf16-int8",
+            Self::Bf16Int4 => "bf16-int4",
         }
     }
 
@@ -131,8 +141,9 @@ impl Precision {
         match self {
             Self::F32 | Self::F16 | Self::Bf16 => Maker::Export,
             Self::Int8 | Self::Fp8 => Maker::Quantize,
-            Self::F32Int8 => Maker::WeightsOnly(Self::F32),
-            Self::Bf16Int8 => Maker::WeightsOnly(Self::Bf16),
+            Self::F32Int8 => Maker::WeightsOnly { float: Self::F32, weights: "int8" },
+            Self::Bf16Int8 => Maker::WeightsOnly { float: Self::Bf16, weights: "int8" },
+            Self::Bf16Int4 => Maker::WeightsOnly { float: Self::Bf16, weights: INT4_WEIGHTS },
         }
     }
 }
@@ -159,7 +170,7 @@ impl Export {
         let precision = match self.precision.maker() {
             Maker::Export => self.precision,
             Maker::Quantize => Precision::F32,
-            Maker::WeightsOnly(float) => float,
+            Maker::WeightsOnly { float, .. } => float,
         };
         Self { precision, ..self }
     }
@@ -172,9 +183,9 @@ impl Export {
         match self.precision.maker() {
             Maker::Export => by("export"),
             Maker::Quantize => by("quantize"),
-            Maker::WeightsOnly(float) => format!(
+            Maker::WeightsOnly { float, weights } => format!(
                 "cargo run --release -p ptxc-cli -- quantize data/models/{}/model.onnx \
-                 --weights-only int8 -o data/models/{}/model.onnx",
+                 --weights-only {weights} -o data/models/{}/model.onnx",
                 float.suffixed(self.model),
                 self.name()
             ),

@@ -16,9 +16,13 @@ use std::path::{Path, PathBuf};
 /// M6's and M9's bound: ptxc's perplexity within 0.5% of PyTorch's.
 const BOUND: RelativeDifference = RelativeDifference::percent(0.5);
 
-/// The bound of a model whose weights alone are quantized, which PyTorch's
+/// The bound of a model whose weights alone are in int8, which PyTorch's
 /// float one does not share: what rounding them may cost.
-const WEIGHTS_ONLY_BOUND: RelativeDifference = RelativeDifference::percent(1.0);
+const INT8_WEIGHTS_BOUND: RelativeDifference = RelativeDifference::percent(1.0);
+
+/// The bound of one whose weights are in int4, a third of what rounding
+/// each to its nearest step costs (D181).
+const INT4_WEIGHTS_BOUND: RelativeDifference = RelativeDifference::percent(5.0);
 
 /// 4 windows a part: a batch whose logits, 823 MB of GPT-2's in f32 and
 /// 1.2 GB of Qwen3's in bf16, fit an 8 GB GPU beside the model.
@@ -62,7 +66,8 @@ pub(super) fn check(language_model: LanguageModel, precision: Precision) -> anyh
 /// How far from PyTorch's float model a model in `precision` may score.
 const fn bound(precision: Precision) -> RelativeDifference {
     match precision {
-        Precision::F32Int8 | Precision::Bf16Int8 => WEIGHTS_ONLY_BOUND,
+        Precision::F32Int8 | Precision::Bf16Int8 => INT8_WEIGHTS_BOUND,
+        Precision::Bf16Int4 => INT4_WEIGHTS_BOUND,
         _ => BOUND,
     }
 }
@@ -160,12 +165,13 @@ mod tests {
     }
 
     #[test]
-    fn only_a_model_of_quantized_weights_may_stray_by_a_whole_percent() {
+    fn a_model_may_stray_further_the_fewer_bits_its_weights_have() {
         let floats = [Precision::F32, Precision::F16, Precision::Bf16].map(bound);
-        let weights_only = [Precision::F32Int8, Precision::Bf16Int8].map(bound);
+        let int8_weights = [Precision::F32Int8, Precision::Bf16Int8].map(bound);
 
         assert_eq!(floats, [RelativeDifference::percent(0.5); 3]);
-        assert_eq!(weights_only, [RelativeDifference::percent(1.0); 2]);
+        assert_eq!(int8_weights, [RelativeDifference::percent(1.0); 2]);
+        assert_eq!(bound(Precision::Bf16Int4), RelativeDifference::percent(5.0));
     }
 
     #[test]
