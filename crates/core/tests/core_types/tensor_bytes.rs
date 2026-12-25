@@ -63,6 +63,17 @@ fn elements_are_little_endian_and_booleans_one_byte() {
 }
 
 #[test]
+fn elements_are_added_after_the_bytes_already_there() {
+    let mut bytes = vec![9];
+
+    TensorData::from(vec![0x0102_i32]).append_le_bytes(&mut bytes);
+    TensorData::from(i4s(&[1, 2])).append_le_bytes(&mut bytes);
+    TensorData::from(vec![7_u8]).append_le_bytes(&mut bytes);
+
+    assert_eq!(bytes, [9, 2, 1, 0, 0, 0x21, 7]);
+}
+
+#[test]
 fn bytes_that_are_not_whole_elements_are_rejected() {
     let count = ElementCount::new(1);
     let error = TensorData::from_le_bytes(DType::I32, count, &[1, 2, 3, 4, 5]).unwrap_err();

@@ -35,18 +35,25 @@ pub enum BytesError {
 impl TensorData {
     /// The elements as little-endian bytes.
     pub fn to_le_bytes(&self) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        self.append_le_bytes(&mut bytes);
+        bytes
+    }
+
+    /// Adds the elements to `bytes` as little-endian bytes.
+    pub fn append_le_bytes(&self, bytes: &mut Vec<u8>) {
         match self {
-            Self::F32(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
-            Self::F16(v) => v.iter().flat_map(|x| x.to_bits().to_le_bytes()).collect(),
-            Self::Bf16(v) => v.iter().flat_map(|x| x.to_bits().to_le_bytes()).collect(),
-            Self::F8E4M3Fn(v) => v.iter().map(|x| x.to_bits()).collect(),
-            Self::F8E5M2(v) => v.iter().map(|x| x.to_bits()).collect(),
-            Self::I4(v) => I4::pack(v),
-            Self::I8(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
-            Self::U8(v) => v.clone(),
-            Self::I32(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
-            Self::I64(v) => v.iter().flat_map(|x| x.to_le_bytes()).collect(),
-            Self::Bool(v) => v.iter().map(|&x| u8::from(x)).collect(),
+            Self::F32(v) => encode(v, bytes, f32::to_le_bytes),
+            Self::F16(v) => encode(v, bytes, |x| x.to_bits().to_le_bytes()),
+            Self::Bf16(v) => encode(v, bytes, |x| x.to_bits().to_le_bytes()),
+            Self::F8E4M3Fn(v) => encode(v, bytes, |x| [x.to_bits()]),
+            Self::F8E5M2(v) => encode(v, bytes, |x| [x.to_bits()]),
+            Self::I4(v) => bytes.extend(I4::pack(v)),
+            Self::I8(v) => encode(v, bytes, i8::to_le_bytes),
+            Self::U8(v) => bytes.extend_from_slice(v),
+            Self::I32(v) => encode(v, bytes, i32::to_le_bytes),
+            Self::I64(v) => encode(v, bytes, i64::to_le_bytes),
+            Self::Bool(v) => encode(v, bytes, |x| [u8::from(x)]),
         }
     }
 
@@ -104,6 +111,19 @@ impl TensorData {
 /// Whether `a` and `b` are as long and each pair has the same `bits`.
 fn alike<T: Copy, B: PartialEq>(a: &[T], b: &[T], bits: impl Fn(T) -> B) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| bits(a) == bits(b))
+}
+
+/// Adds each of `elements` to `bytes`, in the `N` bytes `encoded` gives.
+fn encode<const N: usize, T: Copy>(
+    elements: &[T],
+    bytes: &mut Vec<u8>,
+    encoded: impl Fn(T) -> [u8; N],
+) {
+    let start = bytes.len();
+    bytes.resize(start + elements.len() * N, 0);
+    for (to, &element) in bytes[start..].as_chunks_mut::<N>().0.iter_mut().zip(elements) {
+        *to = encoded(element);
+    }
 }
 
 /// Each `N`-byte element of `bytes`, whole elements, decoded by `element`.
