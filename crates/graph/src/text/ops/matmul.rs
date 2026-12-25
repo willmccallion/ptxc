@@ -15,16 +15,15 @@ text_words! {
     }
 }
 
-pub(super) fn encode_gemm(attrs: GemmAttrs) -> OpText {
-    OpText::new(
-        "gemm",
+pub(super) fn encode_gemm(attrs: GemmAttrs) -> OpText<'static> {
+    OpText::new("gemm", move || {
         vec![
             ("a", AttrValue::word(attrs.a.word())),
             ("b", AttrValue::word(attrs.b.word())),
             ("alpha", AttrValue::float(attrs.alpha.get())),
             ("beta", AttrValue::float(attrs.beta.get())),
-        ],
-    )
+        ]
+    })
 }
 
 fn zero_points_value(points: &ZeroPoints) -> AttrValue {
@@ -37,11 +36,10 @@ fn zero_points_value(points: &ZeroPoints) -> AttrValue {
     }
 }
 
-pub(super) fn encode_matmul_integer(attrs: &MatMulIntegerAttrs) -> OpText {
-    OpText::new(
-        "matmul_integer",
-        vec![("a", zero_points_value(&attrs.a)), ("b", zero_points_value(&attrs.b))],
-    )
+pub(super) fn encode_matmul_integer(attrs: &MatMulIntegerAttrs) -> OpText<'_> {
+    OpText::new("matmul_integer", || {
+        vec![("a", zero_points_value(&attrs.a)), ("b", zero_points_value(&attrs.b))]
+    })
 }
 
 pub(super) fn decode(name: &str, attrs: &mut Attrs) -> Option<Result<Op, ParseError>> {

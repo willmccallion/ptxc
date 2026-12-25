@@ -2,8 +2,8 @@
 //! per tensor, `[i8, axis, [[scale, zero_point], ...]]` per axis, or
 //! `[i4, axis, block, [[scale, zero_point], ...]]` per block.
 
-use super::OpText;
 use super::window::{conv_attrs, decode_conv};
+use super::{AttrText, OpText};
 use crate::ops::{DequantizeAttrs, Op, QConvAttrs, QMatMulAttrs, QuantizeAttrs, QuantizedOutput};
 use crate::text::attr::{Attr, AttrValue, Attrs, TextWord, text_words};
 use crate::text::error::ParseError;
@@ -46,50 +46,52 @@ fn params_value(params: &QuantParams) -> AttrValue {
     }
 }
 
-pub(super) fn encode_quantize(attrs: &QuantizeAttrs) -> OpText {
-    let mut fields = vec![("params", params_value(attrs.params()))];
-    if matches!(attrs.params().dtype(), QuantDType::F8E4M3Fn | QuantDType::F8E5M2) {
-        fields.push(("overflow", AttrValue::word(attrs.overflow().word())));
-    }
-    OpText::new("quantize", fields)
+pub(super) fn encode_quantize(attrs: &QuantizeAttrs) -> OpText<'_> {
+    OpText::new("quantize", move || {
+        let mut fields = vec![("params", params_value(attrs.params()))];
+        if matches!(attrs.params().dtype(), QuantDType::F8E4M3Fn | QuantDType::F8E5M2) {
+            fields.push(("overflow", AttrValue::word(attrs.overflow().word())));
+        }
+        fields
+    })
 }
 
-pub(super) fn encode_dequantize(attrs: &DequantizeAttrs) -> OpText {
-    OpText::new(
-        "dequantize",
+pub(super) fn encode_dequantize(attrs: &DequantizeAttrs) -> OpText<'_> {
+    OpText::new("dequantize", || {
         vec![
             ("params", params_value(&attrs.params)),
             ("output", AttrValue::word(attrs.output.word())),
-        ],
-    )
+        ]
+    })
 }
 
 /// A quantized result is written as `output=` its grid; a float one as
 /// `result=` its type.
-pub(super) fn encode_qmatmul(attrs: &QMatMulAttrs) -> OpText {
-    OpText::new(
-        "qmatmul",
+pub(super) fn encode_qmatmul(attrs: &QMatMulAttrs) -> OpText<'_> {
+    OpText::new("qmatmul", || {
         vec![
             ("a", params_value(&attrs.a)),
             ("b", params_value(&attrs.b)),
             output_field(&attrs.output),
-        ],
-    )
+        ]
+    })
 }
 
-pub(super) fn encode_qconv(attrs: &QConvAttrs) -> OpText {
-    let mut fields = conv_attrs(&attrs.conv);
-    fields.extend([
-        ("input", params_value(&attrs.input)),
-        ("weights", params_value(&attrs.weights)),
-        output_field(&attrs.output),
-    ]);
-    OpText::new("qconv", fields)
+pub(super) fn encode_qconv(attrs: &QConvAttrs) -> OpText<'_> {
+    OpText::new("qconv", move || {
+        let mut fields = conv_attrs(&attrs.conv);
+        fields.extend([
+            ("input", params_value(&attrs.input)),
+            ("weights", params_value(&attrs.weights)),
+            output_field(&attrs.output),
+        ]);
+        fields
+    })
 }
 
 /// A quantized op's output: its grid as `output`, or its float type as
 /// `result`.
-fn output_field(output: &QuantizedOutput) -> (&'static str, AttrValue) {
+fn output_field(output: &QuantizedOutput) -> AttrText {
     match output {
         QuantizedOutput::Quantized(params) => ("output", params_value(params)),
         QuantizedOutput::Float(dtype) => ("result", AttrValue::word(dtype.word())),

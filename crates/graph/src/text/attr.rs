@@ -6,6 +6,9 @@ use super::lexer::Token;
 use crate::ops::F32Attr;
 use ptxc_core::{Axis, Dim, Rank};
 
+/// An attribute as text: `key=value`.
+pub(super) type AttrText = (&'static str, AttrValue);
+
 /// An attribute value: a word, a number or a list of values.
 #[derive(Clone, PartialEq, Debug)]
 pub(super) enum AttrValue {
@@ -69,7 +72,7 @@ pub(super) fn push_formatted(out: &mut String, args: std::fmt::Arguments<'_>) {
 }
 
 /// Writes `<key=value, ...>`, or nothing when there are no attributes.
-pub(super) fn write_attrs(out: &mut String, attrs: &[(&'static str, AttrValue)]) {
+pub(super) fn write_attrs(out: &mut String, attrs: &[AttrText]) {
     if attrs.is_empty() {
         return;
     }

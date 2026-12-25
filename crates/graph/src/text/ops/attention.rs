@@ -2,7 +2,7 @@
 //! packed layout, `qk` only when that output is produced, and `softcap`
 //! only when it is set.
 
-use super::OpText;
+use super::{AttrText, OpText};
 use crate::ops::{
     AttentionAttrs, AttentionLayout, AttentionMask, Causality, HeadCount, Op, Presence, QkOutput,
 };
@@ -32,7 +32,11 @@ text_words! {
     }
 }
 
-pub(super) fn encode(attrs: &AttentionAttrs) -> OpText {
+pub(super) fn encode(attrs: &AttentionAttrs) -> OpText<'_> {
+    OpText::new("attention", || attention_attrs(attrs))
+}
+
+fn attention_attrs(attrs: &AttentionAttrs) -> Vec<AttrText> {
     let mut fields = match attrs.layout {
         AttentionLayout::Heads => vec![("layout", AttrValue::word("heads"))],
         AttentionLayout::SequenceMajor => vec![("layout", AttrValue::word("sequence_major"))],
@@ -57,7 +61,7 @@ pub(super) fn encode(attrs: &AttentionAttrs) -> OpText {
         fields.push(("softcap", AttrValue::float(softcap.get())));
     }
     fields.push(("precision", AttrValue::word(attrs.softmax_precision.word())));
-    OpText::new("attention", fields)
+    fields
 }
 
 pub(super) fn decode(name: &str, attrs: &mut Attrs) -> Option<Result<Op, ParseError>> {

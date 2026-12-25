@@ -45,36 +45,33 @@ text_words! {
     }
 }
 
-pub(super) fn encode_reduce(attrs: &ReduceAttrs) -> OpText {
-    OpText::new(
-        attrs.op.word(),
+pub(super) fn encode_reduce(attrs: &ReduceAttrs) -> OpText<'_> {
+    OpText::new(attrs.op.word(), || {
         vec![
             ("axes", AttrValue::list(attrs.axes.iter(), |axis| AttrValue::int(axis.index()))),
             ("keep_dims", AttrValue::word(attrs.keep_dims.word())),
-        ],
-    )
+        ]
+    })
 }
 
-pub(super) fn encode_arg_reduce(attrs: ArgReduceAttrs) -> OpText {
-    OpText::new(
-        attrs.kind.word(),
+pub(super) fn encode_arg_reduce(attrs: ArgReduceAttrs) -> OpText<'static> {
+    OpText::new(attrs.kind.word(), move || {
         vec![
             ("axis", AttrValue::int(attrs.axis.index())),
             ("keep_dims", AttrValue::word(attrs.keep_dims.word())),
             ("tie", AttrValue::word(attrs.tie.word())),
-        ],
-    )
+        ]
+    })
 }
 
-pub(super) fn encode_cum_sum(attrs: CumSumAttrs) -> OpText {
-    OpText::new(
-        "cum_sum",
+pub(super) fn encode_cum_sum(attrs: CumSumAttrs) -> OpText<'static> {
+    OpText::new("cum_sum", move || {
         vec![
             ("axis", AttrValue::int(attrs.axis.index())),
             ("inclusion", AttrValue::word(attrs.inclusion.word())),
             ("direction", AttrValue::word(attrs.direction.word())),
-        ],
-    )
+        ]
+    })
 }
 
 pub(super) fn decode(name: &str, attrs: &mut Attrs) -> Option<Result<Op, ParseError>> {

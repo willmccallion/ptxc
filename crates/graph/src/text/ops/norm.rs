@@ -1,7 +1,7 @@
 //! Text for softmax and normalisation: `softmax<axis=1>`,
 //! `layer_norm<axis=2, epsilon=1e-5, stash=f32, outputs=normalized>`.
 
-use super::OpText;
+use super::{AttrText, OpText};
 use crate::ops::{
     BatchNormAttrs, F32Attr, InstanceNormAttrs, LayerNormAttrs, LayerNormKind, NormOutputs, Op,
     SoftmaxAttrs, SoftmaxKind, StashType,
@@ -24,27 +24,32 @@ text_words! {
     }
 }
 
-pub(super) fn encode_softmax(attrs: SoftmaxAttrs) -> OpText {
-    OpText::new(attrs.kind.word(), vec![("axis", AttrValue::int(attrs.axis.index()))])
+pub(super) fn encode_softmax(attrs: SoftmaxAttrs) -> OpText<'static> {
+    OpText::new(attrs.kind.word(), move || vec![("axis", AttrValue::int(attrs.axis.index()))])
 }
 
-pub(super) fn encode_layer_norm(attrs: LayerNormAttrs) -> OpText {
+pub(super) fn encode_layer_norm(attrs: LayerNormAttrs) -> OpText<'static> {
+    let name = match attrs.kind {
+        LayerNormKind::Layer(_) => "layer_norm",
+        LayerNormKind::Rms => "rms_norm",
+    };
+    OpText::new(name, move || layer_norm_attrs(attrs))
+}
+
+fn layer_norm_attrs(attrs: LayerNormAttrs) -> Vec<AttrText> {
     let mut fields = vec![
         ("axis", AttrValue::int(attrs.axis.index())),
         ("epsilon", AttrValue::float(attrs.epsilon.get())),
         ("stash", AttrValue::word(attrs.stash.word())),
     ];
-    match attrs.kind {
-        LayerNormKind::Layer(outputs) => {
-            fields.push(("outputs", AttrValue::word(outputs.word())));
-            OpText::new("layer_norm", fields)
-        }
-        LayerNormKind::Rms => OpText::new("rms_norm", fields),
+    if let LayerNormKind::Layer(outputs) = attrs.kind {
+        fields.push(("outputs", AttrValue::word(outputs.word())));
     }
+    fields
 }
 
-pub(super) fn encode_epsilon(name: &'static str, epsilon: F32Attr) -> OpText {
-    OpText::new(name, vec![("epsilon", AttrValue::float(epsilon.get()))])
+pub(super) fn encode_epsilon(name: &'static str, epsilon: F32Attr) -> OpText<'static> {
+    OpText::new(name, move || vec![("epsilon", AttrValue::float(epsilon.get()))])
 }
 
 pub(super) fn decode(name: &str, attrs: &mut Attrs) -> Option<Result<Op, ParseError>> {
