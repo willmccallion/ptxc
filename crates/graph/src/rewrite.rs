@@ -4,7 +4,7 @@ use crate::graph::{Graph, NodeError};
 use crate::node::{NodeId, NodeSlot};
 use crate::ops::Op;
 use crate::tensor_type::TensorType;
-use crate::value::{GraphOutputIndex, Use, ValueId};
+use crate::value::{GraphOutputIndex, Use, ValueId, ValueName};
 use ptxc_core::HostTensor;
 use thiserror::Error;
 
@@ -76,6 +76,16 @@ impl Rewriter<'_> {
     /// value computed inside the graph can be read after it runs.
     pub fn add_output(&mut self, value: ValueId) -> Result<GraphOutputIndex, NodeError> {
         self.graph.push_output(value)
+    }
+
+    /// Makes `value` the graph's next output, called `name` whatever the
+    /// value is called.
+    pub fn add_named_output(
+        &mut self,
+        value: ValueId,
+        name: ValueName,
+    ) -> Result<GraphOutputIndex, NodeError> {
+        self.graph.push_output_as(value, Some(name))
     }
 
     /// Makes every reader of `old`, graph outputs included, read `new`.

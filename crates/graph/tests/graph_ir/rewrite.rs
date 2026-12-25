@@ -224,6 +224,19 @@ fn an_added_output_reads_an_inner_value_under_its_name() {
 }
 
 #[test]
+fn an_added_output_can_have_a_name_its_value_does_not() {
+    let (mut graph, _, negated, _) = chain();
+    assert_eq!(graph.value(negated).name(), None);
+    let name = ValueName::new("negated".to_owned());
+
+    let index = graph.rewriter().add_named_output(negated, name.clone()).unwrap();
+
+    assert_eq!(graph.outputs()[index], negated);
+    assert_eq!(graph.output_name(index), Some(&name));
+    assert_eq!(graph.verify(), Ok(()));
+}
+
+#[test]
 fn an_erased_value_cannot_become_an_output() {
     let (mut graph, x, negated, out) = chain();
     let mut rewriter = graph.rewriter();
