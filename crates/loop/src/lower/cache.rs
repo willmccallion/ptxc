@@ -19,21 +19,28 @@ use crate::stmt::{BufferId, MemScope, Stmt, ValueExpr};
 use ptxc_core::{ByteDType, Dim, Idx};
 use ptxc_target::ThreadsPerBlock;
 
-/// A staged input's tile, as lowering fills and reads it.
+/// What a tile holds.
 #[derive(Clone, Debug)]
-pub(super) struct Tile {
+pub(super) struct TileContents {
+    /// The input it holds elements of.
     pub(super) tensor: TensorParamId,
-    pub(super) at: LoopId,
-    pub(super) buffer: BufferId,
+    /// The space it is a box in.
+    pub(super) space: TileSpace,
     /// The type it holds its elements in.
     pub(super) held: ByteDType,
     /// What it holds for each element of its input, if not the element
     /// itself.
     pub(super) widened: Option<TensorExpr>,
-    /// The space the tile is a box in.
-    pub(super) space: TileSpace,
-    /// What its loads read outside the input, which the tile holds there.
+    /// What its loads read outside the input, which it holds there.
     pub(super) padding: Option<Scalar>,
+}
+
+/// A staged input's tile, as lowering fills and reads it.
+#[derive(Clone, Debug)]
+pub(super) struct Tile {
+    pub(super) contents: TileContents,
+    pub(super) at: LoopId,
+    pub(super) buffer: BufferId,
     /// The coordinates of the element a load reads, over the kernel's
     /// loops.
     pub(super) coordinates: Vec<ExprId>,
@@ -124,14 +131,17 @@ impl Lowerer<'_, '_> {
             let size = slots.get() * tile_size(&stored);
             let scope = MemScope::Shared { swizzle: cache.swizzle };
             let buffer = self.scratch(&name, cache.held.get(), scope, size);
-            let tile = Tile {
+            let contents = TileContents {
                 tensor: cache.tensor,
-                at: cache.at,
-                buffer,
+                space,
                 held: cache.held,
                 widened: widened_read(compute, cache).cloned(),
-                space,
                 padding: cache.padding,
+            };
+            let tile = Tile {
+                contents,
+                at: cache.at,
+                buffer,
                 coordinates,
                 origin,
                 extents: extents.clone(),
@@ -251,7 +261,8 @@ impl Lowerer<'_, '_> {
         if let Some(local) = self.local_load(tensor) {
             return Some(local);
         }
-        let (cache, tile) = self.tiles.iter_enumerated().find(|(_, tile)| tile.tensor == tensor)?;
+        let (cache, tile) =
+            self.tiles.iter_enumerated().find(|(_, tile)| tile.contents.tensor == tensor)?;
         let buffer = tile.buffer;
         Some(ValueExpr::Load { buffer, index: self.tile_position(cache) })
     }
@@ -259,8 +270,8 @@ impl Lowerer<'_, '_> {
     /// The input whose staged tile holds what `expr` gives for each of its
     /// elements, if one does.
     pub(super) fn widened_as(&self, expr: &TensorExpr) -> Option<TensorParamId> {
-        let holds = |tile: &&Tile| tile.widened.as_ref() == Some(expr);
-        self.tiles.iter().find(holds).map(|tile| tile.tensor)
+        let holds = |tile: &&Tile| tile.contents.widened.as_ref() == Some(expr);
+        self.tiles.iter().find(holds).map(|tile| tile.contents.tensor)
     }
 
     /// The position in stage `cache`'s tile of the element a load of its

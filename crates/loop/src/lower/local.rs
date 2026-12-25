@@ -72,7 +72,7 @@ impl Lowerer<'_, '_> {
                 .collect();
             let input = &self.compute.inputs()[local.tensor];
             let name = format!("{}_local", input.name);
-            let held = self.tiles[shared].held;
+            let held = self.tiles[shared].contents.held;
             let buffer = self.scratch(&name, held.get(), MemScope::Local, tile_size(extents));
             let local = LocalTile {
                 tensor: local.tensor,
@@ -88,7 +88,10 @@ impl Lowerer<'_, '_> {
 
     /// The stage of `tensor`'s shared tile, if it is staged.
     fn shared_tile_of(&self, tensor: TensorParamId) -> Option<CacheId> {
-        self.tiles.iter_enumerated().find(|(_, tile)| tile.tensor == tensor).map(|(cache, _)| cache)
+        self.tiles
+            .iter_enumerated()
+            .find(|(_, tile)| tile.contents.tensor == tensor)
+            .map(|(cache, _)| cache)
     }
 
     /// A load of `tensor` from its registers, if it is held in them.
@@ -197,15 +200,7 @@ impl Lowerer<'_, '_> {
 
     /// The position in `local`'s shared tile of its element at `offsets`.
     fn shared_position(&mut self, local: &LocalTile, offsets: &[ExprId]) -> ExprId {
-        let coordinates: Vec<ExprId> = local
-            .origin
-            .iter()
-            .zip(offsets)
-            .map(|(&origin, &offset)| {
-                let coordinate = self.kernel.exprs.add(origin, offset);
-                self.simplify(coordinate)
-            })
-            .collect();
+        let coordinates = self.places_from(&local.origin, offsets);
         let position = self.tile_position_at(local.shared, &coordinates);
         self.simplify(position)
     }
@@ -214,7 +209,7 @@ impl Lowerer<'_, '_> {
     /// `RUN_BYTES` that divides its innermost extent and the shared tile's
     /// rows and whose every run starts aligned in the tile, or 1.
     fn local_run(&mut self, local: &LocalTile) -> u64 {
-        let element = self.tiles[local.shared].held.element_size().get();
+        let element = self.tiles[local.shared].contents.held.element_size().get();
         let (Some(extent), Some(row)) =
             (local.extents.last(), self.tiles[local.shared].stored.last().copied())
         else {
