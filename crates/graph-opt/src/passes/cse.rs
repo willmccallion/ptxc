@@ -1,7 +1,7 @@
 //! Common-subexpression elimination.
 
 use crate::pass::{Pass, PassError, PassReport};
-use ptxc_core::{DType, Shape};
+use ptxc_core::{DType, Shape, TensorData};
 use ptxc_graph::{Graph, NodeId, Op, Rewriter, ValueDef, ValueId};
 use std::collections::HashMap;
 
@@ -30,18 +30,21 @@ impl Pass for Cse {
 
 /// Moves the readers of each constant to the first constant with its type
 /// and bytes; whether any moved.
+///
+/// Only constants of one type and shape are compared, and two that differ
+/// mostly do so within their first elements, so a model's weights are not
+/// read through.
 fn merge_constants(rewriter: &mut Rewriter<'_>) -> Result<bool, PassError> {
     let graph = rewriter.graph();
-    let mut first: HashMap<(DType, Shape, Vec<u8>), ValueId> = HashMap::new();
+    let mut distinct: HashMap<(DType, &Shape), Vec<(ValueId, &TensorData)>> = HashMap::new();
     let mut repeats = Vec::new();
     for (id, value) in graph.values() {
         let ValueDef::Constant(constant) = value.def() else { continue };
         let tensor = graph.constant(constant);
-        let key = (tensor.dtype(), tensor.shape().clone(), tensor.data().to_le_bytes());
-        if let Some(&earlier) = first.get(&key) {
-            repeats.push((id, earlier));
-        } else {
-            let _new = first.insert(key, id);
+        let earlier = distinct.entry((tensor.dtype(), tensor.shape())).or_default();
+        match earlier.iter().find(|(_, data)| data.same_bits(tensor.data())) {
+            Some(&(first, _)) => repeats.push((id, first)),
+            None => earlier.push((id, tensor.data())),
         }
     }
     for &(repeat, earlier) in &repeats {

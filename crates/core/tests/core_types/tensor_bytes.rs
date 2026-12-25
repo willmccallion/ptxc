@@ -11,9 +11,9 @@ fn round_trip(data: &TensorData) -> TensorData {
     TensorData::from_le_bytes(data.dtype(), count, &data.to_le_bytes()).unwrap()
 }
 
-#[test]
-fn every_type_round_trips_through_its_bytes() {
-    let cases: Vec<TensorData> = vec![
+/// Elements of every type.
+fn of_every_type() -> Vec<TensorData> {
+    vec![
         vec![1.5_f32, -0.0, f32::INFINITY].into(),
         vec![F16::from_f32(-2.5), F16::from_f32(65504.0)].into(),
         vec![Bf16::from_f32(3.0), Bf16::from_f32(-1e30)].into(),
@@ -26,10 +26,33 @@ fn every_type_round_trips_through_its_bytes() {
         vec![i32::MIN, 7].into(),
         vec![i64::MAX, -3].into(),
         vec![true, false].into(),
-    ];
-    for data in cases {
+    ]
+}
+
+#[test]
+fn every_type_round_trips_through_its_bytes() {
+    for data in of_every_type() {
         assert_eq!(format!("{:?}", round_trip(&data)), format!("{data:?}"));
     }
+}
+
+#[test]
+fn elements_have_the_same_bits_as_themselves_and_no_others() {
+    let cases = of_every_type();
+    for (at, data) in cases.iter().enumerate() {
+        for (other_at, other) in cases.iter().enumerate() {
+            assert_eq!(data.same_bits(other), at == other_at, "{data:?}, {other:?}");
+        }
+    }
+}
+
+#[test]
+fn floats_are_the_same_by_their_bits_and_not_their_values() {
+    let floats = |values: &[f32]| TensorData::from(values.to_vec());
+
+    assert!(floats(&[f32::NAN, 1.0]).same_bits(&floats(&[f32::NAN, 1.0])));
+    assert!(!floats(&[0.0]).same_bits(&floats(&[-0.0])));
+    assert!(!floats(&[1.0, 2.0]).same_bits(&floats(&[1.0])));
 }
 
 #[test]
