@@ -13,6 +13,7 @@ use ptxc_loop::{
 };
 use ptxc_target::MmaShape;
 use ptxc_testkit::golden;
+use ptxc_testkit::scaled_weights::{ScaledProduct, Scales};
 use ptxc_testkit::tensorized::{ONE_TILE, Operands, stored_product, tensorized};
 use std::sync::Arc;
 
@@ -75,4 +76,24 @@ fn a_thread_loads_eight_weights_as_a_word_and_stores_them_as_one_vector() {
     let text = module.to_string();
     assert!(text.contains("ld.global.b32") && text.contains("st.shared.v4.b32"), "{text}");
     assert!(!text.contains("ld.global.s8") && !text.contains("ld.local.s8"), "{text}");
+}
+
+/// One bf16 row times int4 weights, each block of 32 with a bf16 scale.
+#[test]
+fn a_lane_loads_eight_weights_of_a_row_their_scale_and_what_they_multiply_in_three() {
+    let product = ScaledProduct {
+        float: DType::Bf16,
+        weights: DType::I4,
+        extents: [1, 96, 1024],
+        order: TileOrder::Transposed,
+        scales: Scales::Blocks(32),
+    };
+
+    let module = emitted(product.compute());
+
+    assemble(&module);
+    let text = module.to_string();
+    let instructions = text.lines().filter_map(|line| line.split_whitespace().next());
+    let loads: Vec<&str> = instructions.filter(|name| name.starts_with("ld.global")).collect();
+    assert_eq!(loads, ["ld.global.v4.b32", "ld.global.b32", "ld.global.b16"], "{text}");
 }

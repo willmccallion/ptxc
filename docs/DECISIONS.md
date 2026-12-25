@@ -2751,7 +2751,8 @@ the old one.
   shared memory or barrier.
 - **Divergence:** cuBLAS's `gemv` reads B with 16-byte loads. Here each
   lane reads one element a step: four elements a lane, unvectorized,
-  measured slower, as each load then strides the warp's accesses.
+  measured slower, as each load then strides the warp's accesses. Elements
+  that share bytes are the exception (D180).
 
 ## D108. The tuning baseline is TVM's MetaSchedule, run as TVM runs it
 
@@ -4732,3 +4733,24 @@ the old one.
 - **Divergence:** TVM's `cache_read` copies elements as they are stored. Here
   they are converted once on the way in, so each partial that reads a weight
   does not convert it again.
+
+## D180. A lane of a one-row product reads int4 weights a word at a time
+
+- **Context:** a decoder writing a token multiplies one row by every weight
+  it has, so its speed is bound by the bytes read. On `warp_gemv` (D107) each
+  lane reads one weight a step, so with int4 two lanes load the same byte and
+  every lane loads a scale for each weight.
+- **Choice:** where the right operand's elements share bytes, each lane takes
+  a 32-bit word of them in a step, eight int4 weights, and holds them in
+  registers already scaled (D179). The left operand's eight elements are held
+  too, 16 bytes of bf16 in one load. Eight weights then take three loads: the
+  word, its scale, and the activations.
+  - It applies where the depth is whole words, at least one for each lane. A
+    shorter column keeps one element a lane.
+  - Other types keep one element a step. Whether they gain from a word a lane
+    is a measurement still to make: D107 measured the elements loaded one at a
+    time, which `cache_local` no longer needs.
+- **Reason:** 32 lanes of consecutive words are one 128-byte cache line, the
+  access the hardware merges best, and a block of 32 weights is four lanes.
+- **Limit:** the word is not a knob. One more would change the points that
+  tuning records hold for this rule, for a choice with one good answer.

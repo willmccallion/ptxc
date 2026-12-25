@@ -738,8 +738,8 @@ and the GPU tests check them.
   - tensor cores: warps and `mma` tiles a warp, by rows and columns, the
     step's `mma` steps and the stages wanted.
 - Rules: injective (elementwise), reduction (block or warp), warp per
-  column for a transposed product of few rows (`warp_gemv`, D107), SIMT matmul,
-  tensor-core matmul (`ldmatrix` + `mma.sync`, cp.async multi-stage
+  column for a transposed product of few rows (`warp_gemv`, D107, D180), SIMT
+  matmul, tensor-core matmul (`ldmatrix` + `mma.sync`, cp.async multi-stage
   pipelines, XOR-swizzled shared memory as in CUTLASS's layouts), and
   implicit-GEMM convolution. Fusing attention online (FlashAttention-2's
   schedule) is the M6 rule.
