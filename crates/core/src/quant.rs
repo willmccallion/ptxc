@@ -132,6 +132,16 @@ pub enum Granularity {
     },
 }
 
+impl Granularity {
+    /// The maps, in the order of the elements they are for.
+    pub const fn maps(&self) -> &[Affine] {
+        match self {
+            Self::PerTensor(map) => std::slice::from_ref(map),
+            Self::PerAxis { maps, .. } => maps.as_slice(),
+        }
+    }
+}
+
 /// How a tensor is quantized: its quantized type and its affine maps.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct QuantParams {
@@ -142,12 +152,9 @@ pub struct QuantParams {
 impl QuantParams {
     /// Parameters for `dtype`, checking every zero point against its range.
     pub fn new(dtype: QuantDType, granularity: Granularity) -> Result<Self, QuantError> {
-        let maps = match &granularity {
-            Granularity::PerTensor(map) => std::slice::from_ref(map),
-            Granularity::PerAxis { maps, .. } => maps.as_slice(),
-        };
         let range = dtype.zero_point_range();
-        if let Some(map) = maps.iter().find(|map| !range.contains(&map.zero_point.0)) {
+        if let Some(map) = granularity.maps().iter().find(|map| !range.contains(&map.zero_point.0))
+        {
             return Err(QuantError::ZeroPointOutOfRange { zero_point: map.zero_point, dtype });
         }
         Ok(Self { dtype, granularity })
@@ -161,5 +168,10 @@ impl QuantParams {
     /// Which elements share an affine map, and the maps.
     pub const fn granularity(&self) -> &Granularity {
         &self.granularity
+    }
+
+    /// Whether every zero point is 0, so quantized zero is real zero.
+    pub fn is_symmetric(&self) -> bool {
+        self.granularity.maps().iter().all(|map| map.zero_point.0 == 0)
     }
 }

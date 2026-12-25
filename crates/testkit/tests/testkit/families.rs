@@ -5,7 +5,7 @@
 use proptest::strategy::{Strategy, ValueTree};
 use proptest::test_runner::TestRunner;
 use ptxc_core::convert::{f64_to_f32, int_to_f64, truncate};
-use ptxc_core::{DType, Granularity, HostTensor, QuantDType, TensorData};
+use ptxc_core::{DType, HostTensor, QuantDType, TensorData};
 use ptxc_graph::{Activation, BinaryOp, Op, PoolKind, Presence};
 use ptxc_testkit::families::activation::activation_cases;
 use ptxc_testkit::families::attention::attention_cases;
@@ -88,10 +88,7 @@ fn integer_quantization_draws_zero_points_away_from_zero() {
             _ => None,
         });
         params
-            .flat_map(|params| match params.granularity() {
-                Granularity::PerTensor(map) => vec![*map],
-                Granularity::PerAxis { maps, .. } => maps.clone(),
-            })
+            .flat_map(|params| params.granularity().maps())
             .map(|map| map.zero_point.get())
             .collect()
     };

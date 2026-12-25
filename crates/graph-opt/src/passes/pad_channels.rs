@@ -5,7 +5,7 @@
 use super::const_fold::fold;
 use super::{INPUT_OPERAND, RUN_BYTES, WEIGHTS_OPERAND};
 use crate::pass::{Pass, PassError, PassReport};
-use ptxc_core::{ByteDType, Dim, Granularity, HostTensor, Idx, QuantParams};
+use ptxc_core::{ByteDType, Dim, HostTensor, Idx};
 use ptxc_graph::{
     AxisPadding, Graph, NodeId, Op, OperandIndex, PadAttrs, PadMode, Padding, RewriteError,
     ValueDef, ValueId,
@@ -57,9 +57,8 @@ fn padded_channels(graph: &Graph, node: NodeId) -> Option<Dim> {
     let pads_with_zero = match contents.op() {
         Op::Conv(attrs) => attrs.groups.get() == 1,
         Op::QConv(attrs) => {
-            let zero_points_zero =
-                [&attrs.input, &attrs.weights].into_iter().all(zero_points_are_zero);
-            attrs.conv.groups.get() == 1 && zero_points_zero
+            let zero_is_exact = attrs.input.is_symmetric() && attrs.weights.is_symmetric();
+            attrs.conv.groups.get() == 1 && zero_is_exact
         }
         _ => false,
     };
@@ -78,16 +77,6 @@ fn padded_channels(graph: &Graph, node: NodeId) -> Option<Dim> {
         return None;
     }
     Some(Dim::new(bytes.next_multiple_of(word) / element))
-}
-
-/// Whether every one of `params`' zero points is 0, so a padded channel's
-/// products are exactly zero. A convolution's input has one map and its
-/// weights' maps vary only along the output channels, not the padded ones.
-fn zero_points_are_zero(params: &QuantParams) -> bool {
-    match params.granularity() {
-        Granularity::PerTensor(map) => map.zero_point.get() == 0,
-        Granularity::PerAxis { maps, .. } => maps.iter().all(|map| map.zero_point.get() == 0),
-    }
 }
 
 /// Makes the convolution `node` read its input and weights padded to

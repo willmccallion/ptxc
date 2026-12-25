@@ -102,3 +102,16 @@ fn different_scales_hash_differently() {
     assert_ne!(hash(Scale::new(0.25)), hash(Scale::new(0.5)));
     assert_eq!(hash(Scale::new(0.25)), hash(Scale::new(0.25)));
 }
+
+#[test]
+fn params_are_symmetric_only_if_every_zero_point_is_0() {
+    let per_axis = |zero_points: [i32; 2]| {
+        let maps = zero_points.map(affine).to_vec();
+        QuantParams::new(QuantDType::I8, Granularity::PerAxis { axis: Axis::new(0), maps }).unwrap()
+    };
+
+    assert!(per_tensor(QuantDType::U8, 0).unwrap().is_symmetric());
+    assert!(!per_tensor(QuantDType::U8, 128).unwrap().is_symmetric());
+    assert!(per_axis([0, 0]).is_symmetric());
+    assert!(!per_axis([0, 1]).is_symmetric());
+}
