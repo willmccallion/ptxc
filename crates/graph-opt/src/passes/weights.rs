@@ -5,7 +5,7 @@
 
 use super::WEIGHTS_OPERAND;
 use crate::pass::{Pass, PassError, PassReport};
-use ptxc_core::{Axis, DType, Idx};
+use ptxc_core::{Axis, DType, Idx, Rank};
 use ptxc_graph::{
     DequantizeAttrs, Graph, Layout, Node, NodeId, Op, OperandIndex, RewriteError, TransposeAttrs,
     Use, ValueDef, ValueId,
@@ -64,6 +64,32 @@ fn depth_strided_weights(graph: &Graph, node: NodeId) -> Option<ValueId> {
     (stored && matrix && only_weights).then_some(weights)
 }
 
+/// Whether `node` is a transpose this pass reads weights through: of a
+/// constant's matrices, for products that gain from its depth being innermost.
+pub(super) fn reads_stored_weights(graph: &Graph, node: NodeId) -> bool {
+    let Some(contents) = graph.node(node) else { return false };
+    let (Op::Transpose(attrs), &[stored], &[weights]) = (
+        contents.op(),
+        contents.operands().iter().as_slice(),
+        contents.outputs().iter().as_slice(),
+    ) else {
+        return false;
+    };
+    let (def, ty) = (graph.value(stored).def(), graph.value(stored).ty());
+    matches!(def, ValueDef::Constant(_))
+        && attrs.permutation == matrices_swapped(ty.shape().rank())
+        && are_only_weights(graph, weights, ty.dtype())
+}
+
+/// The axes of a tensor of `rank`, two at least, with the last two swapped.
+fn matrices_swapped(rank: Rank) -> Vec<Axis> {
+    let mut permutation: Vec<Axis> = rank.axes().collect();
+    if let [.., rows, columns] = permutation.as_mut_slice() {
+        std::mem::swap(rows, columns);
+    }
+    permutation
+}
+
 /// What the cast or dequantize giving `value` reads, if one gives it.
 fn widened_from(graph: &Graph, value: ValueId) -> Option<ValueId> {
     let node = graph.node(graph.producer(value)?)?;
@@ -104,9 +130,7 @@ fn gains(graph: &Graph, node: NodeId, element: DType) -> bool {
 fn store_transposed(graph: &mut Graph, weights: ValueId) -> Result<(), PassError> {
     let ValueDef::Constant(constant) = graph.value(weights).def() else { return Ok(()) };
     let swapped = graph.constant(constant).matrices_transposed()?.into_owned();
-    let rank = swapped.shape().rank().get();
-    let mut permutation: Vec<Axis> = (0..rank).map(Axis::new).collect();
-    permutation.swap(rank - 2, rank - 1);
+    let permutation = matrices_swapped(swapped.shape().rank());
     let dequantizes = dequantizes_of(graph, weights);
     let stored = graph.rewriter().add_constant(swapped);
     for node in dequantizes {
