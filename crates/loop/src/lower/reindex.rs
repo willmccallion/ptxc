@@ -3,7 +3,7 @@
 //! across it, the input element each of its elements holds, and whether a
 //! run of its elements is adjacent in the input.
 
-use super::cache::{Tile, tile_size};
+use super::cache::{TileContents, tile_size};
 use super::context::Lowerer;
 use crate::compute::{IndexVar, IterVarId, TensorParamId};
 use crate::expr::{ExprId, VarId};
@@ -53,14 +53,18 @@ impl Lowerer<'_, '_> {
         Ok(())
     }
 
-    /// The input's index of the element of `tile` at `coordinates`: the
-    /// coordinates themselves, or, reindexed, the input's index with each
-    /// group's axes at their places in its coordinate.
-    pub(super) fn tile_read(&mut self, tile: &Tile, coordinates: &[ExprId]) -> Vec<ExprId> {
-        let TileSpace::Iteration { index, .. } = &tile.space else {
+    /// The input's index of the element of a tile of `contents` at
+    /// `coordinates`: the coordinates themselves, or, reindexed, the input's
+    /// index with each group's axes at their places in its coordinate.
+    pub(super) fn tile_read(
+        &mut self,
+        contents: &TileContents,
+        coordinates: &[ExprId],
+    ) -> Vec<ExprId> {
+        let TileSpace::Iteration { index, .. } = &contents.space else {
             return coordinates.to_vec();
         };
-        let axes = self.axes_at(tile, coordinates);
+        let axes = self.axes_at(contents, coordinates);
         index
             .iter()
             .map(|&part| {
@@ -70,16 +74,16 @@ impl Lowerer<'_, '_> {
             .collect()
     }
 
-    /// The axes `tile`'s element at `coordinates` places, at the values it
-    /// gives them: those that alone index the input, or, reindexed, those
-    /// of the groups.
+    /// The axes the element of a tile of `contents` at `coordinates` places,
+    /// at the values it gives them: those that alone index the input, or,
+    /// reindexed, those of the groups.
     pub(super) fn axes_at(
         &mut self,
-        tile: &Tile,
+        contents: &TileContents,
         coordinates: &[ExprId],
     ) -> HashMap<IterVarId, ExprId> {
         let mut axes = HashMap::new();
-        match &tile.space {
+        match &contents.space {
             TileSpace::Input { index } => {
                 for (&part, &coordinate) in index.iter().zip(coordinates) {
                     axes.extend(self.compute.lone_axis(part).map(|axis| (axis, coordinate)));
@@ -96,41 +100,42 @@ impl Lowerer<'_, '_> {
         axes
     }
 
-    /// The values that lie in `[0, bound)` where the element of `tile` at
-    /// `coordinates`, which reads the input at `read`, is in the input:
-    /// each part of `read` within its axis, and, reindexed, each coordinate
-    /// within its group.
+    /// The values that lie in `[0, bound)` where the element of `contents`'
+    /// tile at `coordinates`, which reads the input at `read`, is in the
+    /// input: each part of `read` within its axis, and, reindexed, each
+    /// coordinate within its group.
     pub(super) fn read_ranges(
         &self,
-        tile: &Tile,
+        contents: &TileContents,
         coordinates: &[ExprId],
         read: &[ExprId],
     ) -> Vec<(ExprId, Dim)> {
         let mut ranges = Vec::new();
-        if let TileSpace::Iteration { groups, .. } = &tile.space {
+        if let TileSpace::Iteration { groups, .. } = &contents.space {
             let totals = groups.iter().map(|group| Dim::new(tile_size(&self.axis_extents(group))));
             ranges.extend(coordinates.iter().copied().zip(totals));
         }
-        let dims = self.compute.inputs()[tile.tensor].shape.dims();
+        let dims = self.compute.inputs()[contents.tensor].shape.dims();
         ranges.extend(read.iter().copied().zip(dims.iter().copied()));
         ranges
     }
 
-    /// Whether `run` elements of `tile` adjacent along its innermost
-    /// coordinate, from a multiple of `run`, are adjacent in the input's
-    /// memory, from a multiple of `run`. A box of the input's axes runs along
-    /// its last axis, which only row-major stores innermost. Reindexed, the
-    /// innermost group's innermost axis then steps by one through a whole
-    /// run, and must step the index of the axis stored innermost alike, and
-    /// no other index: in channels-last, the channels (D92).
-    pub(super) fn runs_in_input(&self, tile: &Tile, run: u64) -> bool {
+    /// Whether `run` elements of a tile of `contents` adjacent along its
+    /// innermost coordinate, from a multiple of `run`, are adjacent in the
+    /// input's memory, from a multiple of `run`. A box of the input's axes
+    /// runs along its last axis, which only row-major stores innermost.
+    /// Reindexed, the innermost group's innermost axis then steps by one
+    /// through a whole run, and must step the index of the axis stored
+    /// innermost alike, and no other index: in channels-last, the channels
+    /// (D92).
+    pub(super) fn runs_in_input(&self, contents: &TileContents, run: u64) -> bool {
         let compute = self.compute;
-        let dims = compute.inputs()[tile.tensor].shape.dims();
-        let Some(innermost) = self.stored_innermost(tile.tensor) else { return false };
+        let dims = compute.inputs()[contents.tensor].shape.dims();
+        let Some(innermost) = self.stored_innermost(contents.tensor) else { return false };
         if !dims[innermost].get().is_multiple_of(run) {
             return false;
         }
-        let TileSpace::Iteration { groups, index } = &tile.space else {
+        let TileSpace::Iteration { groups, index } = &contents.space else {
             return innermost + 1 == dims.len();
         };
         let Some(group) = groups.last() else { return false };
@@ -140,13 +145,15 @@ impl Lowerer<'_, '_> {
         whole_runs && self.steps_alone(group, (index, innermost), run)
     }
 
-    /// The innermost coordinate of `tile` along which its input stores
-    /// elements adjacent: for a box of the input's axes, the axis stored
-    /// innermost; reindexed, the last group whose innermost axis steps that
-    /// axis's index by one, and no other index.
-    pub(super) fn input_adjacent_coordinate(&self, tile: &Tile) -> Option<usize> {
-        let innermost = self.stored_innermost(tile.tensor)?;
-        let TileSpace::Iteration { groups, index } = &tile.space else { return Some(innermost) };
+    /// The innermost coordinate of a tile of `contents` along which its input
+    /// stores elements adjacent: for a box of the input's axes, the axis
+    /// stored innermost; reindexed, the last group whose innermost axis steps
+    /// that axis's index by one, and no other index.
+    pub(super) fn input_adjacent_coordinate(&self, contents: &TileContents) -> Option<usize> {
+        let innermost = self.stored_innermost(contents.tensor)?;
+        let TileSpace::Iteration { groups, index } = &contents.space else {
+            return Some(innermost);
+        };
         groups.iter().rposition(|group| self.steps_alone(group, (index, innermost), 1))
     }
 

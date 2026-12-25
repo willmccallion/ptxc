@@ -33,7 +33,9 @@ impl Lowerer<'_, '_> {
     /// `to`, so a cast to it changes nothing.
     fn is_held_as(&self, read: &TensorExpr, to: DType) -> bool {
         let TensorExpr::Load { tensor, .. } = read else { return false };
-        self.tiles.iter().any(|tile| tile.tensor == *tensor && tile.held.get() == to)
+        self.tiles
+            .iter()
+            .any(|tile| tile.contents.tensor == *tensor && tile.contents.held.get() == to)
     }
 
     /// A load of `tensor` at compute-level `index`: from its tile, if it is

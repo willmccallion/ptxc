@@ -6,7 +6,7 @@
 //! elements, unpacked and cast in registers between a load and a store of
 //! them all (D172); and otherwise one element, loaded and stored.
 
-use super::cache::{Tile, tile_size};
+use super::cache::{Tile, TileContents, tile_size};
 use super::context::Lowerer;
 use super::widened_fill::widened_runs;
 use crate::compute::{Scalar, TensorParamId, VarName};
@@ -49,7 +49,7 @@ pub(super) struct RunPlace {
     /// Its first element's position in the tile's buffer.
     pub(super) target: ExprId,
     /// The input's buffer, and its first element's position there.
-    pub(super) source: (BufferId, ExprId),
+    pub(super) from: (BufferId, ExprId),
     /// The tile's coordinates of its first element.
     pub(super) coordinates: Vec<ExprId>,
     /// The conditions for it to lie in the input.
@@ -100,8 +100,8 @@ impl Lowerer<'_, '_> {
                 RunCopy::Async => Stmt::AsyncCopy {
                     target: tile.buffer,
                     target_index: place.target,
-                    source: place.source.0,
-                    source_index: place.source.1,
+                    source: place.from.0,
+                    source_index: place.from.1,
                     run: Dim::new(run.length),
                     bounds: place.in_input,
                 },
@@ -125,7 +125,7 @@ impl Lowerer<'_, '_> {
             let only = self.constant(0);
             return copy(self, (only, rounds));
         }
-        let (var, round) = self.fill_var(tile.tensor, "fill", rounds);
+        let (var, round) = self.fill_var(tile.contents.tensor, "fill", rounds);
         let body = Box::new(copy(self, (round, rounds)));
         Stmt::For { var, extent: rounds, kind, body }
     }
@@ -137,17 +137,19 @@ impl Lowerer<'_, '_> {
     /// which a run does not fill, or where the input is empty, so every
     /// element is padding.
     pub(super) fn run(&self, tile: &Tile) -> Run {
-        let dtype = self.compute.inputs()[tile.tensor].dtype;
-        let nonzero_padding = tile.padding.is_some_and(|padding| padding != Scalar::zero(dtype));
-        let element = tile.held.element_size().get();
+        let dtype = self.compute.inputs()[tile.contents.tensor].dtype;
+        let nonzero_padding =
+            tile.contents.padding.is_some_and(|padding| padding != Scalar::zero(dtype));
+        let element = tile.contents.held.element_size().get();
         let (length, copy) = if nonzero_padding || self.empty_input(tile) {
             (None, RunCopy::Direct)
-        } else if ByteDType::new(dtype) == Some(tile.held) {
+        } else if ByteDType::new(dtype) == Some(tile.contents.held) {
             let mut lengths = RUN_BYTES.iter().map(|bytes| bytes / element);
             let length = lengths.find(|&run| self.holds_runs(tile, run)).unwrap_or(1);
             (Some(length).filter(|run| RUN_BYTES.contains(&(run * element))), RunCopy::Async)
         } else {
-            let length = widened_runs(dtype, tile.held).find(|&run| self.holds_runs(tile, run));
+            let length =
+                widened_runs(dtype, tile.contents.held).find(|&run| self.holds_runs(tile, run));
             (length, RunCopy::Widened)
         };
         let single = Run { length: 1, copy: RunCopy::Direct };
@@ -167,7 +169,7 @@ impl Lowerer<'_, '_> {
         extent.get().is_multiple_of(length)
             && row.get().is_multiple_of(length)
             && self.kernel.exprs.is_multiple_of(origin, length)
-            && self.runs_in_input(tile, length)
+            && self.runs_in_input(&tile.contents, length)
     }
 
     /// Each thread's `copy` of its run of `tile` in `round` of `rounds`, into
@@ -185,20 +187,32 @@ impl Lowerer<'_, '_> {
         let first = self.scaled(index, run.length);
         let along = self.walked_fastest(tile, run);
         let (locals, place) = self.walked(first, tile, along);
-        let coordinates = self.coordinates(locals, tile);
-        let read = self.tile_read(tile, &coordinates);
-        let param = &self.compute.inputs()[tile.tensor];
-        let (dims, layout) = (param.shape.dims().to_vec(), param.layout);
-        let position = self.global_position(&read, &dims, layout);
-        let source = (self.input_buffer(tile.tensor), self.simplify(position));
-        let mut in_input = Vec::new();
-        for (value, bound) in self.read_ranges(tile, &coordinates, &read).into_iter().rev() {
-            in_input.extend(self.open_bounds(value, bound));
-        }
+        let coordinates = self.places_from(&tile.origin, &locals);
         // Unsimplified, so the guard on the run's index bounds the copy.
         let target = start.map_or(place, |start| self.kernel.exprs.add(start, place));
-        let copy = copy(self, RunPlace { target, source, coordinates, in_input });
+        let place = self.input_place(&tile.contents, coordinates, target);
+        let copy = copy(self, place);
         self.within(index, Dim::new(tile_size(&tile.extents) / run.length), copy)
+    }
+
+    /// Where the run of a tile of `contents` whose first element is at
+    /// `coordinates` is copied from, to `target`.
+    pub(super) fn input_place(
+        &mut self,
+        contents: &TileContents,
+        coordinates: Vec<ExprId>,
+        target: ExprId,
+    ) -> RunPlace {
+        let read = self.tile_read(contents, &coordinates);
+        let param = &self.compute.inputs()[contents.tensor];
+        let (dims, layout) = (param.shape.dims().to_vec(), param.layout);
+        let position = self.global_position(&read, &dims, layout);
+        let from = (self.input_buffer(contents.tensor), self.simplify(position));
+        let mut in_input = Vec::new();
+        for (value, bound) in self.read_ranges(contents, &coordinates, &read).into_iter().rev() {
+            in_input.extend(self.open_bounds(value, bound));
+        }
+        RunPlace { target, from, coordinates, in_input }
     }
 
     /// `tile`'s buffer's element `first` stored from `source`'s, where every
@@ -209,14 +223,16 @@ impl Lowerer<'_, '_> {
     /// there. From an empty input only that is stored, as there is nothing
     /// to copy.
     fn element_copy(&mut self, tile: &Tile, place: RunPlace) -> Stmt {
-        let RunPlace { target: first, source: (_, position), coordinates, in_input } = place;
-        let element = self.input_element(tile.tensor, position);
-        let value = self.held_value(tile, &coordinates, &element);
+        let RunPlace { target: first, from: (_, position), coordinates, in_input } = place;
+        let element = self.input_element(tile.contents.tensor, position);
+        let value = self.held_value(&tile.contents, &coordinates, &element);
         let copied = Stmt::Store { buffer: tile.buffer, index: first, value };
         let guarded = guarded_by(in_input, copied);
-        let outside = tile.padding.map_or_else(
-            || ValueExpr::Const(Scalar::zero(tile.held.get())),
-            |padding| self.held_value(tile, &coordinates, &ValueExpr::Const(padding.held())),
+        let outside = tile.contents.padding.map_or_else(
+            || ValueExpr::Const(Scalar::zero(tile.contents.held.get())),
+            |padding| {
+                self.held_value(&tile.contents, &coordinates, &ValueExpr::Const(padding.held()))
+            },
         );
         let set = Stmt::Store { buffer: tile.buffer, index: first, value: outside };
         if self.empty_input(tile) { set } else { Stmt::Seq(vec![set, guarded]) }
@@ -224,7 +240,7 @@ impl Lowerer<'_, '_> {
 
     /// Whether `tile`'s input has an empty axis, so holds no element.
     fn empty_input(&self, tile: &Tile) -> bool {
-        self.compute.inputs()[tile.tensor].shape.dims().iter().any(|dim| dim.get() == 0)
+        self.compute.inputs()[tile.contents.tensor].shape.dims().iter().any(|dim| dim.get() == 0)
     }
 
     /// `id * factor`, left unsimplified for `id`'s guard to bound it.
@@ -291,7 +307,7 @@ impl Lowerer<'_, '_> {
             return None;
         }
         let last = tile.extents.len().checked_sub(1)?;
-        self.input_adjacent_coordinate(tile).filter(|&along| along != last)
+        self.input_adjacent_coordinate(&tile.contents).filter(|&along| along != last)
     }
 
     /// The place in `tile` of the `element`th element its fill walks, row-
@@ -342,16 +358,14 @@ impl Lowerer<'_, '_> {
         placed.into_iter().map(|(_, local)| local).collect()
     }
 
-    /// The coordinates of the tile element at `locals` from its origin.
-    fn coordinates(&mut self, locals: Vec<ExprId>, tile: &Tile) -> Vec<ExprId> {
-        tile.origin
-            .iter()
-            .zip(locals)
-            .map(|(&origin, local)| {
-                let coordinate = self.kernel.exprs.add(origin, local);
-                self.simplify(coordinate)
-            })
-            .collect()
+    /// The coordinates `offsets` from `origin`.
+    pub(super) fn places_from(&mut self, origin: &[ExprId], offsets: &[ExprId]) -> Vec<ExprId> {
+        let mut coordinates = Vec::new();
+        for (&first, &offset) in origin.iter().zip(offsets) {
+            let coordinate = self.kernel.exprs.add(first, offset);
+            coordinates.push(self.simplify(coordinate));
+        }
+        coordinates
     }
 
     /// `body` under `0 <= index < bound`, checking only the sides the
@@ -388,7 +402,7 @@ pub(super) fn rounds(tile: &Tile, run: Run) -> Dim {
 /// The bytes one step of coordinate `along` moves in `tile`'s buffer.
 fn row_bytes(tile: &Tile, along: usize) -> u64 {
     let elements: u64 = tile.stored[along + 1..].iter().map(|dim| dim.get()).product();
-    elements * tile.held.element_size().get()
+    elements * tile.contents.held.element_size().get()
 }
 
 /// The bytes shared memory's banks serve in one wavefront: 32 words.
