@@ -142,13 +142,18 @@ fn a_stage_binds_no_block_axis_and_the_root_s_threads() {
 }
 
 #[test]
-fn a_stage_staging_an_input_is_refused_and_so_is_such_a_root() {
+fn a_stage_staging_or_holding_an_input_is_refused_and_so_is_such_a_root() {
     let x = TensorParamId::new(0);
     let (mut staged, row) = block_per_row();
     let mean = staged.compute_at(mean_stage(), row).unwrap();
     sum_across_lanes(mean);
     let region_row = mean.loops().nest()[0];
     mean.apply(Primitive::CacheRead { tensor: x, at: region_row }).unwrap();
+    let (mut holding, row) = block_per_row();
+    let mean = holding.compute_at(mean_stage(), row).unwrap();
+    sum_across_lanes(mean);
+    let region_row = mean.loops().nest()[0];
+    mean.apply(Primitive::CacheLocal { tensor: x, at: region_row }).unwrap();
     let (mut staging_root, root_row) = rooted(&centering(), |root| {
         let row = root.loops().nest()[0];
         root.apply(Primitive::CacheRead { tensor: x, at: row }).unwrap();
@@ -156,7 +161,10 @@ fn a_stage_staging_an_input_is_refused_and_so_is_such_a_root() {
     });
     let _mean = staging_root.compute_at(mean_stage(), root_row).unwrap();
 
-    assert_eq!(staged.validate(&target()).unwrap_err(), ChainScheduleError::Staged(mean_stage()));
+    for refused in [staged, holding] {
+        let error = refused.validate(&target()).unwrap_err();
+        assert_eq!(error, ChainScheduleError::Staged(mean_stage()));
+    }
     assert_eq!(
         staging_root.validate(&target()).unwrap_err(),
         ChainScheduleError::Staged(ChainStageId::new(1))

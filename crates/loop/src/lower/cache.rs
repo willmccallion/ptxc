@@ -8,6 +8,7 @@
 //! instead.
 
 use super::context::Lowerer;
+use super::local::LocalTile;
 use super::parts::KernelParts;
 use super::reindex::TileSpace;
 use crate::compute::{ComputeDef, IterVarId, Scalar, TensorExpr, TensorName, TensorParamId};
@@ -119,7 +120,7 @@ impl Lowerer<'_, '_> {
         let (compute, tree) = (self.compute, self.tree);
         for (cache, extents) in tree.caches().iter().zip(extents) {
             let spanned = self.spanned(cache.at);
-            let (space, coordinates) = self.tile_space(cache);
+            let (space, coordinates) = self.tile_space(cache.tensor, &cache.index);
             let origin = coordinates
                 .iter()
                 .map(|&coordinate| self.first_point(coordinate, &spanned))
@@ -178,25 +179,26 @@ impl Lowerer<'_, '_> {
             .collect()
     }
 
-    /// The space `cache`'s tile is a box in, and its coordinates over the
-    /// kernel's loops: the input's index, simplified, or the reindexed
-    /// groups' coordinates.
-    pub(super) fn tile_space(&mut self, cache: &CacheRead) -> (TileSpace, Vec<ExprId>) {
+    /// The space a tile of `tensor`, read at the compute-level `index`, is a
+    /// box in, and its coordinates over the kernel's loops: the index,
+    /// simplified, or the reindexed groups' coordinates.
+    pub(super) fn tile_space(
+        &mut self,
+        tensor: TensorParamId,
+        index: &[ExprId],
+    ) -> (TileSpace, Vec<ExprId>) {
         let tree = self.tree;
-        if let Some(found) = tree.reindexed().iter().find(|found| found.tensor == cache.tensor) {
-            let space =
-                TileSpace::Iteration { groups: found.groups.clone(), index: cache.index.clone() };
+        let index = index.to_vec();
+        if let Some(found) = tree.reindexed().iter().find(|found| found.tensor == tensor) {
+            let space = TileSpace::Iteration { groups: found.groups.clone(), index };
             return (space, found.coordinates.clone());
         }
-        let index = cache
-            .index
-            .iter()
-            .map(|&id| {
-                let translated = self.translate(id);
-                self.simplify(translated)
-            })
-            .collect();
-        (TileSpace::Input { index: cache.index.clone() }, index)
+        let mut coordinates = Vec::new();
+        for &part in &index {
+            let translated = self.translate(part);
+            coordinates.push(self.simplify(translated));
+        }
+        (TileSpace::Input { index }, coordinates)
     }
 
     /// The extents of `axes`.
@@ -209,7 +211,7 @@ impl Lowerer<'_, '_> {
         let compute = self.compute;
         let name = &compute.inputs()[cache.tensor].name;
         let spanned = self.spanned(cache.at);
-        let (space, coordinates) = self.tile_space(cache);
+        let (space, coordinates) = self.tile_space(cache.tensor, &cache.index);
         self.check_covered(cache.tensor, &space, &spanned)?;
         coordinates.into_iter().map(|axis| self.tile_extent(axis, &spanned, name)).collect()
     }
@@ -267,11 +269,13 @@ impl Lowerer<'_, '_> {
         Some(ValueExpr::Load { buffer, index: self.tile_position(cache) })
     }
 
-    /// The input whose staged tile holds what `expr` gives for each of its
-    /// elements, if one does.
+    /// The input whose tile, staged or in registers, holds what `expr` gives
+    /// for each of its elements, if one does.
     pub(super) fn widened_as(&self, expr: &TensorExpr) -> Option<TensorParamId> {
-        let holds = |tile: &&Tile| tile.contents.widened.as_ref() == Some(expr);
-        self.tiles.iter().find(holds).map(|tile| tile.contents.tensor)
+        let staged = self.tiles.iter().map(|tile| &tile.contents);
+        let held = self.locals.iter().filter_map(LocalTile::own_contents);
+        let holds = |contents: &&TileContents| contents.widened.as_ref() == Some(expr);
+        staged.chain(held).find(holds).map(|contents| contents.tensor)
     }
 
     /// The position in stage `cache`'s tile of the element a load of its

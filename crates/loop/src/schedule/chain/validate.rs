@@ -105,14 +105,15 @@ impl ChainSchedule<Open> {
     }
 }
 
-/// Fails unless `tree` stages no input in shared memory. Holding inputs in
-/// registers, reindexing tiles, pipelining and tensorizing all need a
-/// staged input, which each stage's own validation checks.
+/// Fails unless `tree` stages no input in shared memory and holds none in
+/// registers. Reindexing tiles, pipelining and tensorizing all need a staged
+/// input, which each stage's own validation checks.
 fn check_unstaged(stage: ChainStageId, tree: &LoopTree) -> Result<(), ChainScheduleError> {
     // NOTE: TVM lets a stage computed at another's loop stage its inputs
     // and use tensor cores; ptxc's chains start with the row-wise stages
     // layer norm needs, so chain lowering builds only plain loops for now.
-    if tree.caches().is_empty() { Ok(()) } else { Err(ChainScheduleError::Staged(stage)) }
+    let is_unstaged = tree.caches().is_empty() && tree.local_caches().is_empty();
+    if is_unstaged { Ok(()) } else { Err(ChainScheduleError::Staged(stage)) }
 }
 
 /// The first loop of `tree`'s nest, up to and including `at`, that threads

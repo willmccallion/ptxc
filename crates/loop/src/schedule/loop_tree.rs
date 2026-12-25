@@ -110,12 +110,11 @@ pub struct CacheRead {
     pub row_padding: Option<RowPadding>,
 }
 
-/// An input whose shared tile's elements each thread reads in one
-/// iteration of loop `at` are held in its registers
-/// (`Primitive::CacheLocal`).
+/// An input whose elements each thread reads in one iteration of loop `at`
+/// are held in its registers (`Primitive::CacheLocal`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct LocalCache {
-    /// The input, staged in shared memory.
+    /// The input.
     pub tensor: TensorParamId,
     /// The loop whose every iteration copies them.
     pub at: LoopId,

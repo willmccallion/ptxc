@@ -49,11 +49,7 @@ impl Lowerer<'_, '_> {
             self.load_run(&tile.contents, (&registers, only), place),
             self.store_run(tile, (&registers, only), place),
         ];
-        registers
-            .buffers()
-            .into_iter()
-            .rev()
-            .fold(Stmt::Seq(copy), |body, buffer| Stmt::Alloc { buffer, body: Box::new(body) })
+        registers.allocated_around(Stmt::Seq(copy))
     }
 
     /// `fill`'s copies of `tile` in runs of `run`, `length` elements each,

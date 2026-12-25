@@ -151,13 +151,15 @@ pub enum Primitive {
         /// The loop whose every iteration fills the tile.
         at: LoopId,
     },
-    /// Holds the elements of an input's shared tile that each thread reads
-    /// in one iteration of a loop in its registers, as TVM's `cache_read`
-    /// to `"local"` with `compute_at`: each iteration first copies them
-    /// from the tile, by vector loads where they lie adjacent and aligned,
-    /// as CUTLASS's SIMT warp iterators load a thread's fragment.
+    /// Holds the elements of an input that each thread reads in one
+    /// iteration of a loop in its registers, as TVM's `cache_read` to
+    /// `"local"` with `compute_at`: each iteration first copies them, by
+    /// vector loads where they lie adjacent and aligned, from the input's
+    /// shared tile, as CUTLASS's SIMT warp iterators load a thread's
+    /// fragment, or from the input itself if it is not staged, held then as
+    /// what they are read as (D179).
     CacheLocal {
-        /// The input, staged in shared memory.
+        /// The input.
         tensor: TensorParamId,
         /// The loop whose every iteration copies them.
         at: LoopId,

@@ -45,6 +45,12 @@ impl RunRegisters {
         let beside = self.beside.iter().map(|beside| beside.buffer);
         std::iter::once(self.bytes).chain(beside).collect()
     }
+
+    /// `body` with them allocated around it.
+    pub(super) fn allocated_around(&self, body: Stmt) -> Stmt {
+        let buffers = self.buffers().into_iter().rev();
+        buffers.fold(body, |body, buffer| Stmt::Alloc { buffer, body: Box::new(body) })
+    }
 }
 
 impl Lowerer<'_, '_> {

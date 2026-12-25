@@ -107,9 +107,9 @@ pub enum ChainScheduleError {
         /// The root's.
         root: Dim,
     },
-    /// A stage whose schedule stages an input in shared memory, which a
-    /// chain's stages do not yet.
-    #[error("stage {0:?} stages an input in shared memory")]
+    /// A stage whose schedule stages an input in shared memory or holds one
+    /// in registers, which a chain's stages do not yet.
+    #[error("stage {0:?} stages an input in shared memory or registers")]
     Staged(ChainStageId),
     /// Regions past the shared memory a block has.
     #[error("the stages' regions take {bytes:?} of shared memory; a block has {limit:?}")]
