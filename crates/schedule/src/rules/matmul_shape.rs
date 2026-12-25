@@ -1,6 +1,6 @@
 //! Recognises a matrix product, as Ansor's multi-level tiling recognises
-//! the data reuse that tiling pays for: a sum over one axis of two loads
-//! multiplied, the left reading a row axis the right does not, the right a
+//! the data reuse that tiling pays for: a sum over one axis of two operands
+//! multiplied, each a load, or what a staged tile may hold of one (D177), the left reading a row axis the right does not, the right a
 //! column axis the left does not. Any other axis only one operand reads is
 //! a batch axis the other broadcasts.
 
@@ -24,8 +24,8 @@ pub(crate) struct Product {
 }
 
 /// `compute` as a matrix product with work to tile: one output holding a
-/// sum over one axis of the product of two loads, every index part a plain
-/// axis or a constant, each operand read by its one load alone, and no
+/// sum over one axis of the product of two operands, every index part of
+/// each a plain axis or a constant, each read by its one load alone, and no
 /// empty axis. An empty product is left to the reduction rule, which keeps
 /// empty loops serial.
 pub(crate) fn product(compute: &ComputeDef) -> Option<Product> {
@@ -35,8 +35,8 @@ pub(crate) fn product(compute: &ComputeDef) -> Option<Product> {
     };
     let &[depth] = axes.as_slice() else { return None };
     let TensorExpr::Binary(BinaryOp::Mul, lhs, rhs) = uncast(body) else { return None };
-    let (lhs, lhs_axes) = load_axes(compute, uncast(lhs))?;
-    let (rhs, rhs_axes) = load_axes(compute, uncast(rhs))?;
+    let (lhs, lhs_axes) = read_axes(compute, lhs)?;
+    let (rhs, rhs_axes) = read_axes(compute, rhs)?;
     let innermost_only_in = |reads: &[IterVarId], other: &[IterVarId]| {
         let spatial = |axis: &IterVarId| compute.iter_vars()[*axis].kind == IterKind::Spatial;
         reads.iter().copied().filter(|axis| spatial(axis) && !other.contains(axis)).max()
@@ -62,7 +62,7 @@ pub(crate) fn operand_axes(compute: &ComputeDef, tensor: TensorParamId) -> Optio
     let TensorExpr::Binary(BinaryOp::Mul, lhs, rhs) = uncast(body) else { return None };
     [lhs, rhs]
         .into_iter()
-        .filter_map(|operand| load_axes(compute, uncast(operand)))
+        .filter_map(|operand| read_axes(compute, operand))
         .find(|(read, _)| *read == tensor)
         .map(|(_, axes)| axes)
 }
@@ -73,6 +73,27 @@ pub(crate) fn uncast(expr: &TensorExpr) -> &TensorExpr {
         TensorExpr::Cast { value, .. } => uncast(value),
         other => other,
     }
+}
+
+/// The tensor `operand` reads and the axes its index reads, if every index
+/// part is a plain axis or a constant: the one it loads, cast at most, or
+/// the one whose staged tile may hold it, as it may a weight times its
+/// block's scale.
+fn read_axes(
+    compute: &ComputeDef,
+    operand: &TensorExpr,
+) -> Option<(TensorParamId, Vec<IterVarId>)> {
+    let widened = |load: &TensorExpr| {
+        let (tensor, axes) = load_axes(compute, load)?;
+        is_cast_of(operand, compute.widened_read(tensor)?).then_some((tensor, axes))
+    };
+    load_axes(compute, uncast(operand)).or_else(|| operand.loads().into_iter().find_map(widened))
+}
+
+/// Whether `expr` is `value`, or casts of it.
+fn is_cast_of(expr: &TensorExpr, value: &TensorExpr) -> bool {
+    expr == value
+        || matches!(expr, TensorExpr::Cast { value: inner, .. } if is_cast_of(inner, value))
 }
 
 /// The tensor `expr` loads and the axes its index reads, if it is a load
