@@ -1,7 +1,7 @@
 //! Which rows of its operands each op needs to compute some rows of its
 //! output.
 
-use ptxc_core::{Axis, Dim, Rank, Shape, ShapeError};
+use ptxc_core::{Axis, Dim, Granularity, QuantParams, Rank, Shape, ShapeError};
 use ptxc_graph::{Op, TensorType};
 
 /// Some of the positions along an axis.
@@ -67,7 +67,16 @@ pub(super) fn reads(
         | Op::Clip
         | Op::PRelu
         | Op::Expand(_) => Some(shapes.into_iter().map(aligned).collect()),
+        Op::Quantize(attrs) if !varies_along(attrs.params(), axis) => only(axis),
+        Op::Dequantize(attrs) if !varies_along(&attrs.params, axis) => only(axis),
         Op::MatMul => product(&shapes, output.rank(), axis),
+        Op::QMatMul(attrs) => {
+            let reads = product(&shapes, output.rank(), axis)?;
+            let has_one_grid = reads.iter().zip([&attrs.a, &attrs.b]).all(
+                |(reads, params)| !matches!(*reads, Reads::Along(own) if varies_along(params, own)),
+            );
+            has_one_grid.then_some(reads)
+        }
         Op::LayerNorm(attrs) => {
             let parameters = shapes.iter().skip(1).map(|_| Reads::Whole);
             let input = Reads::Along(axis);
@@ -83,6 +92,16 @@ pub(super) fn reads(
         }
         Op::Gather(selected) => Some(gather(&shapes, *selected, axis)?.to_vec()),
         _ => None,
+    }
+}
+
+/// Whether elements at different positions along `axis` have maps of their
+/// own in `params`.
+fn varies_along(params: &QuantParams, axis: Axis) -> bool {
+    match params.granularity() {
+        Granularity::PerTensor(_) => false,
+        Granularity::PerAxis { axis: varied, .. } => *varied == axis,
+        Granularity::PerBlock(_) => true,
     }
 }
 
