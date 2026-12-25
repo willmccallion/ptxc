@@ -1,4 +1,4 @@
-use ptxc_core::float::F16;
+use ptxc_core::float::{Bf16, F16};
 use ptxc_core::{DType, Dim, ElementCount, HostTensor, Shape, TensorData, TensorError};
 
 fn shape(extents: &[u64]) -> Shape {
@@ -18,6 +18,19 @@ fn data_dtype_follows_the_element_type() {
     for (data, dtype) in cases {
         assert_eq!(data.dtype(), dtype);
     }
+}
+
+#[test]
+fn floats_round_to_the_nearest_a_type_holds() {
+    let third = 1.0_f32 / 3.0;
+    let rounded = |dtype| format!("{:?}", TensorData::rounded(dtype, vec![third, 2.0]));
+
+    let f16s = TensorData::from(vec![F16::from_f32(third), F16::from_f32(2.0)]);
+    let bf16s = TensorData::from(vec![Bf16::from_f32(third), Bf16::from_f32(2.0)]);
+    assert_eq!(rounded(DType::F32), format!("{:?}", Some(TensorData::from(vec![third, 2.0]))));
+    assert_eq!(rounded(DType::F16), format!("{:?}", Some(f16s)));
+    assert_eq!(rounded(DType::Bf16), format!("{:?}", Some(bf16s)));
+    assert_eq!(rounded(DType::I8), "None");
 }
 
 #[test]

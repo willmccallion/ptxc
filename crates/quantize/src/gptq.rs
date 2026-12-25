@@ -39,7 +39,7 @@ pub(crate) fn rounded(
         rows = transposed(&rows, inputs);
         scales = transposed(&scales, blocks);
     }
-    let rounded = HostTensor::new(weights.shape().clone(), floats_as(weights.dtype(), rows))?;
+    let rounded = HostTensor::new(weights.shape().clone(), floats_as(weights.dtype(), rows)?)?;
     Ok((rounded, block_grids(&scales, matrix.inputs_axis())?))
 }
 
