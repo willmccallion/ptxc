@@ -61,14 +61,23 @@ pub(crate) const IMAGENET_V2: PinnedDownload = PinnedDownload {
     },
 };
 
-/// WikiText-2's raw test split (CC BY-SA 3.0), GPT-2's perplexity data, as
-/// Hugging Face's `Salesforce/wikitext` stores it: one parquet file, whose
-/// digest is its Git LFS object id.
-pub(crate) const WIKITEXT_2: PinnedDownload = PinnedDownload {
+/// WikiText-2's raw test split (CC BY-SA 3.0), the language models'
+/// perplexity data, as Hugging Face's `Salesforce/wikitext` stores it: one
+/// parquet file, whose digest is its Git LFS object id.
+pub(crate) const WIKITEXT_2_TEST: PinnedDownload = PinnedDownload {
     url: "https://huggingface.co/datasets/Salesforce/wikitext/resolve/b08601e04326c79dfdd32d625aee71d232d685c3/wikitext-2-raw-v1/test-00000-of-00001.parquet",
     sha256: "5f1bea067869d04849c0f975a2b29c4ff47d867f484f5010ea5e861eab246d91",
     size: DownloadSize(732_610),
     contents: Contents::File { name: "test.parquet" },
+};
+
+/// WikiText-2's raw training split, from which the text a language model is
+/// calibrated on comes.
+pub(crate) const WIKITEXT_2_TRAIN: PinnedDownload = PinnedDownload {
+    url: "https://huggingface.co/datasets/Salesforce/wikitext/resolve/b08601e04326c79dfdd32d625aee71d232d685c3/wikitext-2-raw-v1/train-00000-of-00001.parquet",
+    sha256: "e83889baabc497075506f91975be5fac0d45c5290b6b20582c8cd1e853d0c9f7",
+    size: DownloadSize(6_357_543),
+    contents: Contents::File { name: "train.parquet" },
 };
 
 /// GLUE's SST-2 validation split, the 872 sentences BERT-base's sentiment

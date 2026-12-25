@@ -30,7 +30,7 @@ cargo test --release -p ptxc-loop --test math -- --ignored every_sin   # one mat
 cargo test --release -p ptxc-runtime --features gpu -- --ignored  # every ResNet-50 conv layer on tensor cores
 PROPTEST_CASES=200000 cargo test --release -p ptxc-loop   # longer property-test runs
 cargo xtask fetch onnx-tests                 # pinned ONNX node tests into data/onnx/
-cargo xtask fetch wikitext2                  # WikiText-2's test split, for the language models' perplexity
+cargo xtask fetch wikitext2                  # WikiText-2's test and training splits, for the language models
 ptxc conformance --backend interp            # M1
 ptxc conformance --backend gpu               # M2 onwards
 ptxc fuzz --backend gpu --seed 1 --cases 10000
@@ -312,6 +312,13 @@ int8 (D176). It takes `--calibration`, input sets as above, and runs them on
 the GPU for the moments of what each matrix multiplies. Its tests check
 every rounded weight against a solution by plain elimination, and run the
 command's own steps on the interpreter; a gpu-feature test runs the command.
+Qwen3 is calibrated on 128 windows spread over WikiText-2's training split,
+none of it the text its perplexity is measured on:
+
+```
+uv run --project baselines ptxc-baselines wikitext --model qwen3 --split train --count 128 --batch 1
+cargo run --release -p ptxc-cli -- quantize data/models/qwen3-bf16/model.onnx --weights-only int4 --calibration data/inputs/wikitext-2-train-qwen3-window1024-128-batch1 --dim batch=1 --dim sequence=1024 -o data/models/qwen3-bf16-int4/model.onnx
+```
 
 `ptxc check-quantized resnet50|bert-sst2 --model A --reference B` runs
 two QDQ files of the same classifier, such as ptxc's and ONNX Runtime's
@@ -365,7 +372,7 @@ cargo run --release -p ptxc-cli -- check-model bert-sst2 --dtype f32
 GPT-2's windows come from the pinned WikiText-2 download:
 
 ```
-cargo xtask fetch wikitext2                                            # data/datasets/wikitext-2/
+cargo xtask fetch wikitext2                                            # data/datasets/wikitext-2/ and wikitext-2-train/
 uv run --project baselines ptxc-baselines wikitext --batch 4
 uv run --project baselines ptxc-baselines reference --tool torch-log-probs --model gpt2-f16 --inputs wikitext-2-test-window1024-batch4
 cargo run --release -p ptxc-cli -- check-model gpt2 --dtype f16

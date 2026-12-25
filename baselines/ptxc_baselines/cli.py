@@ -28,6 +28,9 @@ CALIBRATION_SET_HELP = (
     "which interleaved calibration set of --count each to take (D157); 0, D120's, by default"
 )
 
+#: Each WikiText-2 split's parquet file.
+WIKITEXT_2_SPLITS = {"test": paths.WIKITEXT_2_TEST, "train": paths.WIKITEXT_2_TRAIN}
+
 #: Each image source: its directory, the set name's prefix, and how to get it.
 IMAGE_SOURCES = {
     "imagenetv2": (paths.IMAGENET_V2, "imagenetv2", "run `cargo xtask fetch imagenetv2`"),
@@ -74,9 +77,13 @@ def parse(argv: list[str]) -> argparse.Namespace:
     val.add_argument("--snapshot", default=str(paths.IMAGENET_1K), help="the downloaded shards")
     text = commands.add_parser(
         "wikitext",
-        help="make a language model's perplexity set from WikiText-2's test split, in parts",
+        help="make a language model's perplexity or calibration set from WikiText-2, in parts",
     )
     text.add_argument("--model", default="gpt2", choices=sorted(wikitext.CHECKPOINTS))
+    text.add_argument("--split", default="test", choices=sorted(WIKITEXT_2_SPLITS))
+    text.add_argument(
+        "--count", type=int, help="evenly spaced windows to take; all of them by default"
+    )
     text.add_argument("--batch", type=int, default=4, help="the windows in each part")
     sentiment = commands.add_parser(
         "sst2", help="make an input set of SST-2's sentences for the fine-tuned BERT, in parts"
@@ -253,13 +260,16 @@ def run_sst2(args: argparse.Namespace) -> Path:
 
 
 def run_wikitext(args: argparse.Namespace) -> Path:
-    if not paths.WIKITEXT_2.is_file():
-        sys.exit(f"{paths.WIKITEXT_2} does not exist: run `cargo xtask fetch wikitext2`")
-    ids = wikitext.token_ids(wikitext.joined_text(paths.WIKITEXT_2), args.model)
+    parquet = WIKITEXT_2_SPLITS[args.split]
+    if not parquet.is_file():
+        sys.exit(f"{parquet} does not exist: run `cargo xtask fetch wikitext2`")
+    ids = wikitext.token_ids(wikitext.joined_text(parquet), args.model)
     rows = wikitext.windows(ids, wikitext.WINDOW)
-    out = paths.INPUTS / wikitext.set_name(args.model, args.batch)
+    out = paths.INPUTS / wikitext.set_name(args.model, args.split, args.count, args.batch)
+    count = len(rows) if args.count is None else args.count
     try:
-        wikitext.write_parts(out, rows, args.batch)
+        chosen = inputs.evenly_spaced(count, len(rows))
+        wikitext.write_parts(out, args.split, rows, chosen, args.batch)
     except ValueError as error:
         sys.exit(str(error))
     return out

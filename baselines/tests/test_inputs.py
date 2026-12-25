@@ -96,6 +96,12 @@ def make_classes(root: Path, classes: int, per_class: int):
             (root / str(label) / f"{image}.jpeg").touch()
 
 
+def test_picks_are_spread_evenly():
+    assert inputs.evenly_spaced(4, 10) == [0, 2, 5, 7]
+    with pytest.raises(ValueError, match="10 to pick from are fewer than 11"):
+        inputs.evenly_spaced(11, 10)
+
+
 def test_imagenet_v2_images_are_evenly_spaced_in_numeric_class_order(tmp_path):
     make_classes(tmp_path, classes=12, per_class=2)
 

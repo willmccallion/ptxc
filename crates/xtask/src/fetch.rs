@@ -2,7 +2,8 @@
 //! a pinned file, checks its SHA-256, and places it under `data/`: one
 //! directory of the ONNX release's archive into `data/onnx/<tag>/node/`,
 //! one of ImageNetV2's into `data/datasets/imagenetv2/`, WikiText-2's test
-//! split as `data/datasets/wikitext-2/test.parquet`, and SST-2's validation
+//! split as `data/datasets/wikitext-2/test.parquet` and its training split as
+//! `data/datasets/wikitext-2-train/train.parquet`, and SST-2's validation
 //! and training splits as `data/datasets/sst2-<split>/<split>.parquet`.
 
 mod download;
@@ -12,7 +13,7 @@ mod test_archive;
 
 use crate::pin::{
     Contents, IMAGENET_V2, ONNX_SDIST, ONNX_TAG, PinnedDownload, SST2_TRAIN, SST2_VALIDATION,
-    WIKITEXT_2,
+    WIKITEXT_2_TEST, WIKITEXT_2_TRAIN,
 };
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -49,10 +50,13 @@ pub(crate) fn imagenet_v2(workspace: &Path) -> Result<(), FetchError> {
     fetch(workspace, &IMAGENET_V2, Path::new("data/datasets/imagenetv2"), "ImageNetV2")
 }
 
-/// Fetches WikiText-2's raw test split, unless it is already in place.
+/// Fetches WikiText-2's raw test and training splits, each unless it is
+/// already in place.
 pub(crate) fn wikitext_2(workspace: &Path) -> Result<(), FetchError> {
-    let relative = Path::new("data/datasets/wikitext-2");
-    fetch(workspace, &WIKITEXT_2, relative, "WikiText-2's test split")
+    let test = Path::new("data/datasets/wikitext-2");
+    fetch(workspace, &WIKITEXT_2_TEST, test, "WikiText-2's test split")?;
+    let train = Path::new("data/datasets/wikitext-2-train");
+    fetch(workspace, &WIKITEXT_2_TRAIN, train, "WikiText-2's training split")
 }
 
 /// Fetches GLUE's SST-2 validation and training splits, each unless it is
@@ -204,7 +208,9 @@ mod tests {
 
     #[test]
     fn pinned_digests_are_lowercase_sha256_hex() {
-        for digest in [ONNX_SDIST.sha256, IMAGENET_V2.sha256, WIKITEXT_2.sha256] {
+        for digest in
+            [ONNX_SDIST, IMAGENET_V2, WIKITEXT_2_TEST, WIKITEXT_2_TRAIN].map(|pin| pin.sha256)
+        {
             assert_eq!(digest.len(), 64);
             assert!(digest.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c)));
         }
