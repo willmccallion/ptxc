@@ -1,4 +1,4 @@
-//! The ptxc command: compile, run, tune, conformance, fuzz, check-model and inspect.
+//! The ptxc command: compile, run, chat, tune, conformance, fuzz, check-model and inspect.
 
 mod args;
 mod commands;

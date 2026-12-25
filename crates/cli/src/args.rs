@@ -21,6 +21,8 @@ pub(crate) enum Command {
     Compile(CompileArgs),
     /// Run an ONNX model or program file on the GPU.
     Run(RunArgs),
+    /// Talk with a language model on the GPU.
+    Chat(ChatArgs),
     /// Time each kernel of a model on the GPU, ranked by where the time goes
     Profile(ProfileArgs),
     /// Run the ONNX backend node tests and write report.json and report.md.
@@ -41,6 +43,26 @@ pub(crate) enum Command {
     Rank(RankArgs),
     /// Quantize a float ONNX model, calibrated on the GPU, as a QDQ model.
     Quantize(QuantizeArgs),
+}
+
+/// `ptxc chat`'s arguments.
+#[derive(Debug, clap::Args)]
+pub(crate) struct ChatArgs {
+    /// The ONNX model: Qwen3, or another decoder that chats as it does.
+    pub(crate) model: PathBuf,
+    /// The model's `tokenizer.json`.
+    #[arg(long, value_name = "FILE.json")]
+    pub(crate) tokenizer: PathBuf,
+    /// What the model is told before the conversation.
+    #[arg(long, value_name = "TEXT")]
+    pub(crate) system: Option<String>,
+    /// The tokens the model can hold, its reply included. The oldest messages
+    /// are forgotten to make room.
+    #[arg(long, value_name = "TOKENS", default_value = "4096", value_parser = parse_size)]
+    pub(crate) context: Dim,
+    /// Answers without thinking first.
+    #[arg(long)]
+    pub(crate) no_think: bool,
 }
 
 /// `ptxc quantize`'s arguments.
@@ -362,14 +384,19 @@ pub(crate) enum ExecutorKind {
     Graphed,
 }
 
+/// A dimension's size.
+fn parse_size(text: &str) -> Result<Dim, String> {
+    text.parse().map(Dim::new).map_err(|_| format!("`{text}` is not a size"))
+}
+
 /// `name=size`, as `--dim` takes it.
 pub(crate) fn parse_dim(text: &str) -> Result<(String, Dim), String> {
     let (name, size) = text.split_once('=').ok_or_else(|| format!("`{text}` is not NAME=SIZE"))?;
-    let size: u64 = size.parse().map_err(|_| format!("`{size}` is not a size"))?;
+    let size = parse_size(size)?;
     if name.is_empty() {
         return Err(format!("`{text}` has no name"));
     }
-    Ok((name.to_owned(), Dim::new(size)))
+    Ok((name.to_owned(), size))
 }
 
 /// `ptxc conformance`'s arguments.

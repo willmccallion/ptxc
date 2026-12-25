@@ -1,7 +1,7 @@
 //! Styled terminal output on stderr (banner, sections, stats), as in PARE,
 //! so stdout stays clean for piping.
 
-use yansi::Paint;
+use yansi::{Condition, Paint, Painted};
 
 /// The banner and a rule under it.
 pub(crate) fn banner() {
@@ -32,4 +32,15 @@ pub(crate) fn stat(label: &str, value: &str) {
 /// A warning, flagged so it stands out from the stats.
 pub(crate) fn warning(message: &str) {
     eprintln!("  {} {}", "!".yellow().bold(), message.yellow());
+}
+
+/// The mark before a line the user types.
+pub(crate) fn prompt() -> String {
+    format!("\n  {} ", ">".green().bold())
+}
+
+/// Text a model thinks rather than says, for the standard output: dim where
+/// that is a terminal.
+pub(crate) fn thought(text: &str) -> Painted<&str> {
+    text.dim().whenever(Condition::STDOUT_IS_TTY)
 }

@@ -1067,7 +1067,7 @@ graph-opt     lower ◄── loop         │
                                │
            quantize ◄── graph, interp, onnx, onnx-proto
            tokenizer ◄── core
-           cli ◄── compiler, runtime, autotune, interp, quantize, testkit
+           cli ◄── compiler, runtime, autotune, interp, quantize, tokenizer, testkit
            bench ◄── compiler, runtime, cuda, autotune   (+ cuBLAS via dlopen)
            testkit ◄── graph, graph-opt, interp, onnx, onnx-proto, lower, schedule
            xtask (no ptxc dependencies)

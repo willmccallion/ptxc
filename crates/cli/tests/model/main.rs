@@ -16,6 +16,7 @@ use ptxc_onnx_proto::{
 use std::path::Path;
 use std::process::{Command, Output};
 
+mod chat;
 mod quantize;
 
 fn f32_info(name: &str, dims: &[i64]) -> ValueInfoProto {
