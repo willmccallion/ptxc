@@ -1,19 +1,19 @@
-//! A small deterministic random number generator, so a search is the same
-//! from the same seed.
+//! A small deterministic random number generator, so what it decides is the
+//! same from the same seed.
 
 /// `SplitMix64`, as Java's `SplittableRandom` and xoshiro's seeding use: one
 /// 64-bit state, each step a fixed increment mixed.
 #[derive(Clone, Debug)]
-pub(crate) struct Rng(u64);
+pub struct Rng(u64);
 
 impl Rng {
     /// The generator from `seed`.
-    pub(crate) const fn new(seed: u64) -> Self {
+    pub const fn new(seed: u64) -> Self {
         Self(seed)
     }
 
     /// The next 64 random bits.
-    pub(crate) const fn next_u64(&mut self) -> u64 {
+    pub const fn next_u64(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut mixed = self.0;
         mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -22,7 +22,7 @@ impl Rng {
     }
 
     /// A number in `0..bound`, for a `bound` above 0; 0 for 0.
-    pub(crate) fn below(&mut self, bound: usize) -> usize {
+    pub fn below(&mut self, bound: usize) -> usize {
         let bound = u64::try_from(bound).unwrap_or(u64::MAX);
         if bound == 0 {
             return 0;
@@ -30,8 +30,14 @@ impl Rng {
         usize::try_from(self.next_u64() % bound).unwrap_or(0)
     }
 
+    /// A number from 0 up to but not 1, one of 2^32 evenly spaced.
+    pub fn unit(&mut self) -> f64 {
+        let high = u32::try_from(self.next_u64() >> 32).unwrap_or(u32::MAX);
+        f64::from(high) / 2.0_f64.powi(32)
+    }
+
     /// Whether an event of probability `numerator / denominator` happens.
-    pub(crate) fn chance(&mut self, numerator: usize, denominator: usize) -> bool {
+    pub fn chance(&mut self, numerator: usize, denominator: usize) -> bool {
         self.below(denominator) < numerator
     }
 }
@@ -57,6 +63,21 @@ mod tests {
 
         assert!((0..1000).all(|_| rng.below(5) < 5));
         assert_eq!(rng.below(0), 0);
+    }
+
+    #[test]
+    fn units_spread_evenly_over_zero_to_one() {
+        let mut rng = Rng::new(3);
+
+        let mut quarters = [0; 4];
+        for _ in 0..10_000 {
+            let unit = rng.unit();
+            let quarter = [0.25, 0.5, 0.75, 1.0].iter().position(|&end| unit < end).unwrap();
+            assert!(unit >= 0.0);
+            quarters[quarter] += 1;
+        }
+
+        assert!(quarters.iter().all(|count| (2300..2700).contains(count)), "{quarters:?}");
     }
 
     #[test]

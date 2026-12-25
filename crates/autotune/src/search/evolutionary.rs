@@ -4,9 +4,8 @@
 //! ranked by the model; the best unmeasured are proposed, with some random
 //! points kept to explore what the model misjudges.
 
-use super::rng::Rng;
 use super::strategy::{Measured, SearchStrategy, fresh_random, measured_points, random_point};
-use ptxc_core::Microseconds;
+use ptxc_core::{Microseconds, Rng};
 use ptxc_schedule::{Point, SearchSpace};
 use std::collections::{HashMap, HashSet};
 use std::fmt;
