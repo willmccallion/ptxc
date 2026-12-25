@@ -7,7 +7,7 @@
 use crate::builder::Operand;
 use crate::compose::{mul, sub};
 use crate::precision::convert;
-use ptxc_core::{DType, Granularity, QuantParams};
+use ptxc_core::{DType, QuantParams};
 use ptxc_loop::{Scalar, TensorExpr};
 
 /// The longest sum `i32` holds exactly: 2^31 over the largest product of
@@ -28,7 +28,7 @@ impl IntegerSum {
     /// The sum for operands on grids `a` and `b`, summed over `depth`
     /// terms.
     pub(super) fn of(a: &QuantParams, b: &QuantParams, depth: u64) -> Self {
-        if is_symmetric(a) && is_symmetric(b) && depth <= I32_EXACT_DEPTH {
+        if a.is_symmetric() && b.is_symmetric() && depth <= I32_EXACT_DEPTH {
             Self::Plain
         } else {
             Self::Centered
@@ -62,14 +62,6 @@ impl IntegerSum {
             Self::Plain => convert(TensorExpr::Const(Scalar::i64(0)), DType::I64, DType::I32),
             Self::Centered => TensorExpr::Const(Scalar::i64(0)),
         }
-    }
-}
-
-/// Whether every zero point of `params` is 0.
-fn is_symmetric(params: &QuantParams) -> bool {
-    match params.granularity() {
-        Granularity::PerTensor(map) => map.zero_point.get() == 0,
-        Granularity::PerAxis { maps, .. } => maps.iter().all(|map| map.zero_point.get() == 0),
     }
 }
 

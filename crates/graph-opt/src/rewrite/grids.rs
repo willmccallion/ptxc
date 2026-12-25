@@ -111,10 +111,7 @@ fn round_trips(graph: &Graph, dequantized: ValueId, quantized: ValueId) -> bool 
 /// dividing back is exact.
 fn has_exact_scales(params: &QuantParams) -> bool {
     let exact = |scale: f32| (SMALLEST_EXACT_SCALE..=LARGEST_EXACT_SCALE).contains(&scale);
-    match params.granularity() {
-        Granularity::PerTensor(map) => exact(map.scale.get()),
-        Granularity::PerAxis { maps, .. } => maps.iter().all(|map| exact(map.scale.get())),
-    }
+    params.granularity().maps().iter().all(|map| exact(map.scale.get()))
 }
 
 /// Whether `bias` has zero point 0 and, for each output channel, the scale
