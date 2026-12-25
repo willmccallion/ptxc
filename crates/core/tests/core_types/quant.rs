@@ -1,6 +1,6 @@
 use ptxc_core::{
-    Affine, Axis, BlockMaps, BlockSize, Dim, Granularity, QuantDType, QuantError, QuantParams,
-    Rank, Scale, Shape, ZeroPoint,
+    Affine, Axis, BlockMaps, BlockSize, DType, Dim, Granularity, QuantDType, QuantError,
+    QuantParams, Rank, Scale, Shape, ZeroPoint,
 };
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -87,6 +87,19 @@ fn scales_compare_by_bits() {
 #[test]
 fn scale_get_returns_the_wrapped_scale() {
     assert_eq!(Scale::new(0.375).get(), 0.375);
+}
+
+#[test]
+fn a_scale_is_exact_in_the_floats_that_hold_it() {
+    let exact_in = |scale: f32| {
+        [DType::F32, DType::F16, DType::Bf16, DType::I8]
+            .map(|dtype| Scale::new(scale).is_exact_in(dtype))
+    };
+
+    assert_eq!(exact_in(0.5), [true, true, true, false]);
+    assert_eq!(exact_in(1.0 + 2.0_f32.powi(-10)), [true, true, false, false]);
+    assert_eq!(exact_in(2.0_f32.powi(100)), [true, false, true, false]);
+    assert_eq!(exact_in(0.1), [true, false, false, false]);
 }
 
 #[test]

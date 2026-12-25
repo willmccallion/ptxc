@@ -1,5 +1,11 @@
-compute dequantize_0(%in0: i4[3, 40], %in1: f32[3, 2], %in2: i32[3, 2]) {
+compute dequantize_0(%in0: i4[3, 40], %in1: bf16[3, 2], %in2: i32[3, 2]) {
   %i0 = spatial 3
   %i1 = spatial 40
-  %out0: bf16[3, 40] = cast<bf16>(mul(cast<f32>(sub(cast<i32>(%in0[%i0, %i1]), %in2[%i0, floordiv(%i1, 32)])), %in1[%i0, floordiv(%i1, 32)]))
+  %out0: bf16[3, 40] = cast<bf16>(mul(cast<f32>(sub(cast<i32>(%in0[%i0, %i1]), %in2[%i0, floordiv(%i1, 32)])), cast<f32>(%in1[%i0, floordiv(%i1, 32)])))
+}
+
+compute dequantize_0(%in0: i4[3, 40], %in1: bf16[3, 2]) {
+  %i0 = spatial 3
+  %i1 = spatial 40
+  %out0: bf16[3, 40] = cast<bf16>(mul(cast<f32>(%in0[%i0, %i1]), cast<f32>(%in1[%i0, floordiv(%i1, 32)])))
 }

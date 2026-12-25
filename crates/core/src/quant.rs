@@ -2,6 +2,7 @@
 //! per-block `QuantParams`, as ONNX's `QuantizeLinear` and `DequantizeLinear` take them.
 
 use crate::dtype::DType;
+use crate::float::{Bf16, F16};
 use crate::int4::I4;
 use crate::layout::transposed_elements;
 use crate::shape::{Axis, Dim, Shape};
@@ -38,6 +39,16 @@ impl Scale {
     /// The scale.
     pub const fn get(self) -> f32 {
         self.0
+    }
+
+    /// Whether the float type `dtype` holds the scale exactly.
+    pub fn is_exact_in(self, dtype: DType) -> bool {
+        let held = match dtype {
+            DType::F16 => F16::from_f32(self.0).to_f32(),
+            DType::Bf16 => Bf16::from_f32(self.0).to_f32(),
+            _ => return dtype == DType::F32,
+        };
+        held.to_bits() == self.0.to_bits()
     }
 }
 
