@@ -1,7 +1,7 @@
 //! Text for convolution and pooling: each spatial axis is a list,
 //! `[stride, dilation, pad_begin, pad_end]`, with the kernel first for pools.
 
-use super::OpText;
+use super::{AttrText, OpText};
 use crate::ops::{
     ConvAttrs, Dilation, GlobalPoolKind, Groups, Op, PadCounting, Padding, PoolAttrs, PoolAxis,
     PoolKind, Rounding, Stride, WindowAxis,
@@ -30,7 +30,7 @@ fn window_items(axis: WindowAxis) -> [AttrValue; 4] {
 }
 
 /// `conv<groups=1, axes=[[1, 1, 0, 0], ...]>`, shared with `qconv`.
-pub(super) fn conv_attrs(attrs: &ConvAttrs) -> Vec<(&'static str, AttrValue)> {
+pub(super) fn conv_attrs(attrs: &ConvAttrs) -> Vec<AttrText> {
     vec![
         ("groups", AttrValue::int(attrs.groups.get())),
         (
@@ -42,11 +42,19 @@ pub(super) fn conv_attrs(attrs: &ConvAttrs) -> Vec<(&'static str, AttrValue)> {
     ]
 }
 
-pub(super) fn encode_conv(attrs: &ConvAttrs) -> OpText {
-    OpText::new("conv", conv_attrs(attrs))
+pub(super) fn encode_conv(attrs: &ConvAttrs) -> OpText<'_> {
+    OpText::new("conv", || conv_attrs(attrs))
 }
 
-pub(super) fn encode_pool(attrs: &PoolAttrs) -> OpText {
+pub(super) fn encode_pool(attrs: &PoolAttrs) -> OpText<'_> {
+    let name = match attrs.kind {
+        PoolKind::Max => "max_pool",
+        PoolKind::Average(_) => "average_pool",
+    };
+    OpText::new(name, || pool_attrs(attrs))
+}
+
+fn pool_attrs(attrs: &PoolAttrs) -> Vec<AttrText> {
     let axes = AttrValue::list(attrs.axes.iter(), |axis| {
         let mut items = vec![AttrValue::int(axis.kernel.get())];
         items.extend(window_items(axis.window));
@@ -54,15 +62,14 @@ pub(super) fn encode_pool(attrs: &PoolAttrs) -> OpText {
     });
     let rounding = ("rounding", AttrValue::word(attrs.rounding.word()));
     match attrs.kind {
-        PoolKind::Max => OpText::new("max_pool", vec![rounding, ("axes", axes)]),
-        PoolKind::Average(counting) => OpText::new(
-            "average_pool",
-            vec![("pads", AttrValue::word(counting.word())), rounding, ("axes", axes)],
-        ),
+        PoolKind::Max => vec![rounding, ("axes", axes)],
+        PoolKind::Average(counting) => {
+            vec![("pads", AttrValue::word(counting.word())), rounding, ("axes", axes)]
+        }
     }
 }
 
-pub(super) const fn encode_global_pool(kind: GlobalPoolKind) -> OpText {
+pub(super) const fn encode_global_pool(kind: GlobalPoolKind) -> OpText<'static> {
     match kind {
         GlobalPoolKind::Max => OpText::plain("global_max_pool"),
         GlobalPoolKind::Average => OpText::plain("global_average_pool"),

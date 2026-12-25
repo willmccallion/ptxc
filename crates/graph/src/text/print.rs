@@ -88,7 +88,7 @@ fn print_node(graph: &Graph, id: NodeId, names: &IndexVec<ValueId, String>, out:
     out.push_str(&join(node.outputs.iter().map(|&value| names[value].as_str())));
     out.push_str(" = ");
     out.push_str(text.name);
-    write_attrs(out, &text.attrs);
+    write_attrs(out, &text.attrs());
     if !node.operands.is_empty() {
         out.push(' ');
         out.push_str(&join(node.operands.iter().map(|&value| names[value].as_str())));

@@ -33,85 +33,84 @@ fn axes_value(axes: &[Axis]) -> AttrValue {
     AttrValue::list(axes.iter(), |axis| AttrValue::int(axis.index()))
 }
 
-pub(super) fn encode_target(name: &'static str, target: &Shape) -> OpText {
-    OpText::new(
-        name,
-        vec![("shape", AttrValue::list(target.dims().iter(), |dim| AttrValue::int(dim.get())))],
-    )
+pub(super) fn encode_target<'op>(name: &'static str, target: &'op Shape) -> OpText<'op> {
+    OpText::new(name, || {
+        vec![("shape", AttrValue::list(target.dims().iter(), |dim| AttrValue::int(dim.get())))]
+    })
 }
 
-pub(super) fn encode_axis(name: &'static str, axis: Axis) -> OpText {
-    OpText::new(name, vec![("axis", AttrValue::int(axis.index()))])
+pub(super) fn encode_axis(name: &'static str, axis: Axis) -> OpText<'static> {
+    OpText::new(name, move || vec![("axis", AttrValue::int(axis.index()))])
 }
 
-pub(super) fn encode_gather_nd(batch_dims: Rank) -> OpText {
-    OpText::new("gather_nd", vec![("batch_dims", AttrValue::int(batch_dims.get()))])
+pub(super) fn encode_gather_nd(batch_dims: Rank) -> OpText<'static> {
+    OpText::new("gather_nd", move || vec![("batch_dims", AttrValue::int(batch_dims.get()))])
 }
 
-pub(super) fn encode_tensor_scatter(attrs: TensorScatterAttrs) -> OpText {
-    OpText::new(
-        "tensor_scatter",
+pub(super) fn encode_tensor_scatter(attrs: TensorScatterAttrs) -> OpText<'static> {
+    OpText::new("tensor_scatter", move || {
         vec![
             ("axis", AttrValue::int(attrs.axis.index())),
             ("mode", AttrValue::word(attrs.mode.word())),
-        ],
-    )
+        ]
+    })
 }
 
-pub(super) fn encode_transpose(attrs: &TransposeAttrs) -> OpText {
-    OpText::new("transpose", vec![("permutation", axes_value(&attrs.permutation))])
+pub(super) fn encode_transpose(attrs: &TransposeAttrs) -> OpText<'_> {
+    OpText::new("transpose", || vec![("permutation", axes_value(&attrs.permutation))])
 }
 
-pub(super) fn encode_tile(attrs: &TileAttrs) -> OpText {
-    OpText::new(
-        "tile",
+pub(super) fn encode_tile(attrs: &TileAttrs) -> OpText<'_> {
+    OpText::new("tile", || {
         vec![(
             "repeats",
             AttrValue::list(attrs.repeats.iter(), |repeat| AttrValue::int(repeat.get())),
-        )],
-    )
+        )]
+    })
 }
 
-pub(super) fn encode_slice(attrs: &SliceAttrs) -> OpText {
-    let axes = AttrValue::list(attrs.axes.iter(), |slice| {
-        AttrValue::List(vec![
-            AttrValue::int(slice.axis.index()),
-            AttrValue::int(slice.start),
-            AttrValue::int(slice.step.get()),
-            AttrValue::int(slice.length.get()),
-        ])
-    });
-    OpText::new("slice", vec![("axes", axes)])
+pub(super) fn encode_slice(attrs: &SliceAttrs) -> OpText<'_> {
+    let axes = || {
+        AttrValue::list(attrs.axes.iter(), |slice| {
+            AttrValue::List(vec![
+                AttrValue::int(slice.axis.index()),
+                AttrValue::int(slice.start),
+                AttrValue::int(slice.step.get()),
+                AttrValue::int(slice.length.get()),
+            ])
+        })
+    };
+    OpText::new("slice", move || vec![("axes", axes())])
 }
 
-pub(super) fn encode_split(attrs: &SplitAttrs) -> OpText {
-    OpText::new(
-        "split",
+pub(super) fn encode_split(attrs: &SplitAttrs) -> OpText<'_> {
+    OpText::new("split", || {
         vec![
             ("axis", AttrValue::int(attrs.axis.index())),
             ("sizes", AttrValue::list(attrs.sizes.iter(), |size| AttrValue::int(size.get()))),
-        ],
-    )
+        ]
+    })
 }
 
-pub(super) fn encode_pad(attrs: &PadAttrs) -> OpText {
-    let pads = AttrValue::list(attrs.axes.iter(), |padding| {
-        AttrValue::List(vec![
-            AttrValue::int(padding.begin.get()),
-            AttrValue::int(padding.end.get()),
-        ])
-    });
-    OpText::new("pad", vec![("mode", AttrValue::word(attrs.mode.word())), ("pads", pads)])
+pub(super) fn encode_pad(attrs: &PadAttrs) -> OpText<'_> {
+    let pads = || {
+        AttrValue::list(attrs.axes.iter(), |padding| {
+            AttrValue::List(vec![
+                AttrValue::int(padding.begin.get()),
+                AttrValue::int(padding.end.get()),
+            ])
+        })
+    };
+    OpText::new("pad", move || vec![("mode", AttrValue::word(attrs.mode.word())), ("pads", pads())])
 }
 
-pub(super) fn encode_trilu(attrs: TriluAttrs) -> OpText {
-    OpText::new(
-        "trilu",
+pub(super) fn encode_trilu(attrs: TriluAttrs) -> OpText<'static> {
+    OpText::new("trilu", move || {
         vec![
             ("part", AttrValue::word(attrs.part.word())),
             ("diagonal", AttrValue::int(attrs.diagonal.get())),
-        ],
-    )
+        ]
+    })
 }
 
 pub(super) fn decode(name: &str, attrs: &mut Attrs) -> Option<Result<Op, ParseError>> {

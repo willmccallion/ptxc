@@ -11,24 +11,34 @@ mod resize;
 mod shape;
 mod window;
 
-use super::attr::{AttrValue, Attrs};
+use super::attr::{AttrText, Attrs};
 use super::error::{ParseError, ParseErrorKind, Position};
 use crate::ops::Op;
 
 /// An op as text: `name<key=value, ...>`.
-pub(super) struct OpText {
+///
+/// The attributes are written only when they are asked for. A pass asks for
+/// an op's name at every node it visits, and a grid can hold a scale for
+/// each few elements of a weight.
+pub(super) struct OpText<'op> {
     pub(super) name: &'static str,
-    pub(super) attrs: Vec<(&'static str, AttrValue)>,
+    write_attrs: Option<Box<dyn FnOnce() -> Vec<AttrText> + 'op>>,
 }
 
-impl OpText {
+impl<'op> OpText<'op> {
     /// An op with no attributes.
     const fn plain(name: &'static str) -> Self {
-        Self { name, attrs: Vec::new() }
+        Self { name, write_attrs: None }
     }
 
-    const fn new(name: &'static str, attrs: Vec<(&'static str, AttrValue)>) -> Self {
-        Self { name, attrs }
+    /// An op whose attributes `write_attrs` gives.
+    fn new(name: &'static str, write_attrs: impl FnOnce() -> Vec<AttrText> + 'op) -> Self {
+        Self { name, write_attrs: Some(Box::new(write_attrs)) }
+    }
+
+    /// The op's attributes, in the order they are written.
+    pub(super) fn attrs(self) -> Vec<AttrText> {
+        self.write_attrs.map_or_else(Vec::new, |write_attrs| write_attrs())
     }
 }
 
@@ -40,7 +50,7 @@ impl Op {
 }
 
 /// The text of `op`. The match is exhaustive, so every op has a text form.
-pub(super) fn encode(op: &Op) -> OpText {
+pub(super) fn encode(op: &Op) -> OpText<'_> {
     match op {
         Op::Unary(op) => elementwise::encode_unary(*op),
         Op::Binary(op) => elementwise::encode_binary(*op),
@@ -107,4 +117,25 @@ pub(super) fn decode(name: &str, mut attrs: Attrs, position: Position) -> Result
     })?;
     attrs.finish()?;
     Ok(op)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::OpText;
+    use crate::text::attr::AttrValue;
+    use std::cell::Cell;
+
+    #[test]
+    fn naming_an_op_writes_none_of_its_attributes() {
+        let written = Cell::new(false);
+        let text = OpText::new("dequantize", || {
+            written.set(true);
+            vec![("axis", AttrValue::int(1_u64))]
+        });
+
+        assert_eq!(text.name, "dequantize");
+        assert!(!written.get());
+        assert_eq!(text.attrs(), [("axis", AttrValue::int(1_u64))]);
+        assert!(written.get());
+    }
 }

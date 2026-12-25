@@ -2,7 +2,7 @@
 //! `nearest` with nearest, `cubic_a` and `exclude_outside` with cubic,
 //! `roi` and `extrapolation` with `tf_crop_and_resize`.
 
-use super::OpText;
+use super::{AttrText, OpText};
 use crate::ops::{
     Antialias, CoordinateTransform, NearestRounding, Op, OutsideWeights, ResizeAttrs, ResizeAxis,
     ResizeMode,
@@ -27,7 +27,11 @@ text_words! {
     }
 }
 
-pub(super) fn encode(attrs: &ResizeAttrs) -> OpText {
+pub(super) fn encode(attrs: &ResizeAttrs) -> OpText<'_> {
+    OpText::new("resize", || resize_attrs(attrs))
+}
+
+fn resize_attrs(attrs: &ResizeAttrs) -> Vec<AttrText> {
     let mut fields = Vec::new();
     match attrs.mode {
         ResizeMode::Nearest(rounding) => {
@@ -47,13 +51,10 @@ pub(super) fn encode(attrs: &ResizeAttrs) -> OpText {
         AttrValue::List(vec![AttrValue::int(axis.size.get()), AttrValue::float(axis.scale.get())])
     });
     fields.push(("axes", axes));
-    OpText::new("resize", fields)
+    fields
 }
 
-fn encode_coordinates(
-    coordinates: &CoordinateTransform,
-    fields: &mut Vec<(&'static str, AttrValue)>,
-) {
+fn encode_coordinates(coordinates: &CoordinateTransform, fields: &mut Vec<AttrText>) {
     let word = match coordinates {
         CoordinateTransform::HalfPixel => "half_pixel",
         CoordinateTransform::HalfPixelSymmetric => "half_pixel_symmetric",

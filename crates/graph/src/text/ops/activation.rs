@@ -1,6 +1,6 @@
 //! Text for activations: `relu`, `leaky_relu<alpha=0.01>`, `clip`, `prelu`.
 
-use super::OpText;
+use super::{AttrText, OpText};
 use crate::ops::{Activation, F32Attr, GeluApproximation, Op};
 use crate::text::attr::{AttrValue, Attrs, TextWord, text_words};
 use crate::text::error::ParseError;
@@ -46,8 +46,12 @@ fn float(value: F32Attr) -> AttrValue {
     AttrValue::float(value.get())
 }
 
-pub(super) fn encode(activation: Activation) -> OpText {
-    let attrs = match activation {
+pub(super) fn encode(activation: Activation) -> OpText<'static> {
+    OpText::new(name(activation), move || activation_attrs(activation))
+}
+
+fn activation_attrs(activation: Activation) -> Vec<AttrText> {
+    match activation {
         Activation::Gelu(approximation) => {
             vec![("approximate", AttrValue::word(approximation.word()))]
         }
@@ -60,8 +64,7 @@ pub(super) fn encode(activation: Activation) -> OpText {
             vec![("alpha", float(alpha)), ("beta", float(beta))]
         }
         _ => Vec::new(),
-    };
-    OpText::new(name(activation), attrs)
+    }
 }
 
 pub(super) fn decode(op_name: &str, attrs: &mut Attrs) -> Option<Result<Op, ParseError>> {

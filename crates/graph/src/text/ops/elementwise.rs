@@ -106,32 +106,36 @@ const fn binary_name(op: BinaryOp) -> &'static str {
     }
 }
 
-pub(super) fn encode_unary(op: UnaryOp) -> OpText {
+pub(super) fn encode_unary(op: UnaryOp) -> OpText<'static> {
     match op {
         UnaryOp::IsInf(detect) => {
-            OpText::new("is_inf", vec![("detect", AttrValue::word(detect.word()))])
+            OpText::new("is_inf", move || vec![("detect", AttrValue::word(detect.word()))])
         }
         _ => OpText::plain(unary_name(op)),
     }
 }
 
-pub(super) fn encode_binary(op: BinaryOp) -> OpText {
+pub(super) fn encode_binary(op: BinaryOp) -> OpText<'static> {
     match op {
-        BinaryOp::Mod(kind) => OpText::new("mod", vec![("kind", AttrValue::word(kind.word()))]),
+        BinaryOp::Mod(kind) => {
+            OpText::new("mod", move || vec![("kind", AttrValue::word(kind.word()))])
+        }
         _ => OpText::plain(binary_name(op)),
     }
 }
 
-pub(super) fn encode_variadic(op: VariadicOp) -> OpText {
+pub(super) fn encode_variadic(op: VariadicOp) -> OpText<'static> {
     OpText::plain(op.word())
 }
 
-pub(super) fn encode_cast(attrs: CastAttrs) -> OpText {
-    let mut fields = vec![("to", AttrValue::word(attrs.to().word()))];
-    if matches!(attrs.to(), DType::F8E4M3Fn | DType::F8E5M2) {
-        fields.push(("overflow", AttrValue::word(attrs.overflow().word())));
-    }
-    OpText::new("cast", fields)
+pub(super) fn encode_cast(attrs: CastAttrs) -> OpText<'static> {
+    OpText::new("cast", move || {
+        let mut fields = vec![("to", AttrValue::word(attrs.to().word()))];
+        if matches!(attrs.to(), DType::F8E4M3Fn | DType::F8E5M2) {
+            fields.push(("overflow", AttrValue::word(attrs.overflow().word())));
+        }
+        fields
+    })
 }
 
 pub(super) fn decode(name: &str, attrs: &mut Attrs) -> Option<Result<Op, ParseError>> {
