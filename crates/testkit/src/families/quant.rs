@@ -18,6 +18,7 @@ use ptxc_graph::{
     QuantizeAttrs, QuantizedOutput, Stride, WindowAxis,
 };
 
+/// The grids a kernel can quantize onto: 4-bit ones it only reads (D174).
 const GRIDS: [QuantDType; 4] =
     [QuantDType::I8, QuantDType::U8, QuantDType::F8E4M3Fn, QuantDType::F8E5M2];
 const FLOATS: [DType; 3] = [DType::F32, DType::F16, DType::Bf16];
@@ -26,6 +27,7 @@ const FLOATS: [DType; 3] = [DType::F32, DType::F16, DType::Bf16];
 /// point anywhere in the grid (0 for FP8 and `i32`, as ONNX requires).
 fn affine(dtype: QuantDType) -> impl Strategy<Value = Affine> {
     let zero_point = match dtype {
+        QuantDType::I4 => (-8_i32..=7).boxed(),
         QuantDType::I8 => (-128_i32..=127).boxed(),
         QuantDType::U8 => (0_i32..=255).boxed(),
         _ => Just(0).boxed(),
@@ -67,7 +69,7 @@ fn overflow() -> impl Strategy<Value = Overflow> {
     prop_oneof![Just(Overflow::Saturate), Just(Overflow::NonFinite)]
 }
 
-/// `QuantizeLinear` to every quantized type, per tensor and per axis.
+/// `QuantizeLinear` to every quantized type a kernel writes, per tensor and per axis.
 pub fn quantize_cases() -> impl Strategy<Value = (Op, Vec<HostTensor>)> {
     (select(GRIDS.to_vec()), select(FLOATS.to_vec()), axis_dims(), overflow())
         .prop_flat_map(|(grid, dtype, dims, overflow)| {
@@ -81,7 +83,7 @@ pub fn quantize_cases() -> impl Strategy<Value = (Op, Vec<HostTensor>)> {
 
 /// `DequantizeLinear` from every quantized type, per tensor and per axis.
 pub fn dequantize_cases() -> impl Strategy<Value = (Op, Vec<HostTensor>)> {
-    let grids = [GRIDS.to_vec(), vec![QuantDType::I32]].concat();
+    let grids = [GRIDS.to_vec(), vec![QuantDType::I4, QuantDType::I32]].concat();
     (select(grids), select(FLOATS.to_vec()), axis_dims())
         .prop_flat_map(|(grid, output, dims)| {
             let input = tensor(grid.dtype(), dims.clone(), Domain::Any);

@@ -18,6 +18,7 @@ const fn out_of_range(dtype: QuantDType, zero_point: i32) -> QuantError {
 #[test]
 fn zero_points_at_the_ends_of_each_integer_range_are_accepted() {
     let bounds = [
+        (QuantDType::I4, -8, 7),
         (QuantDType::I8, -128, 127),
         (QuantDType::U8, 0, 255),
         (QuantDType::I32, i32::MIN, i32::MAX),
@@ -32,6 +33,8 @@ fn zero_points_at_the_ends_of_each_integer_range_are_accepted() {
 #[test]
 fn zero_points_just_outside_each_integer_range_are_rejected() {
     let outside = [
+        (QuantDType::I4, -9),
+        (QuantDType::I4, 8),
         (QuantDType::I8, -129),
         (QuantDType::I8, 128),
         (QuantDType::U8, -1),

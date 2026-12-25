@@ -12,7 +12,7 @@ use ptxc_testkit::families::attention::attention_cases;
 use ptxc_testkit::families::elementwise::binary_cases;
 use ptxc_testkit::families::gather::gather_cases;
 use ptxc_testkit::families::matmul::matmul_cases;
-use ptxc_testkit::families::quant::quantize_cases;
+use ptxc_testkit::families::quant::{dequantize_cases, quantize_cases};
 use ptxc_testkit::families::resize::resize_cases;
 use ptxc_testkit::families::shape::{graph_of, slice_cases, trilu_cases};
 use ptxc_testkit::families::values::Domain;
@@ -80,11 +80,12 @@ fn products_draw_matrices_as_well_as_vectors() {
 
 #[test]
 fn integer_quantization_draws_zero_points_away_from_zero() {
-    let cases = drawn(&quantize_cases(), 300);
+    let cases = [drawn(&quantize_cases(), 300), drawn(&dequantize_cases(), 300)].concat();
 
     let zero_points = |grid: QuantDType| -> Vec<i32> {
         let params = cases.iter().filter_map(|(op, _)| match op {
             Op::Quantize(attrs) if attrs.params().dtype() == grid => Some(attrs.params()),
+            Op::Dequantize(attrs) if attrs.params.dtype() == grid => Some(&attrs.params),
             _ => None,
         });
         params
@@ -92,6 +93,7 @@ fn integer_quantization_draws_zero_points_away_from_zero() {
             .map(|map| map.zero_point.get())
             .collect()
     };
+    assert!(zero_points(QuantDType::I4).iter().any(|&point| point < 0));
     assert!(zero_points(QuantDType::I8).iter().any(|&point| point < 0));
     assert!(zero_points(QuantDType::U8).iter().any(|&point| point > 0));
 }
