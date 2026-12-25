@@ -1,16 +1,21 @@
 //! `ptxc quantize`: a float model's activations observed on GPU 0 over the
 //! calibration batches, and the QDQ model their thresholds give (D153), or
-//! the model with only its weights quantized, which takes neither (D170).
+//! the model with only its weights quantized, to int8, which takes neither
+//! (D170), or to int4, rounded for what they multiply in the batches (D176).
 
 mod calibrate;
+mod moments;
 mod observe;
 
 use crate::args::{QuantizeArgs, WeightType};
 use crate::ui;
-use anyhow::Context;
+use anyhow::{Context, bail, ensure};
 use calibrate::calibrate;
-use observe::Observer;
+use moments::moments_graph;
+use observe::{Observer, load_on_gpu};
 use prost::Message;
+use ptxc_core::Evaluate;
+use ptxc_graph::Graph;
 use ptxc_onnx::ImportOptions;
 use ptxc_onnx_proto::ModelProto;
 use ptxc_quantize::{Sites, WeightGrids, quantized_model, weights_only_model};
@@ -24,9 +29,15 @@ pub(crate) fn run(args: &QuantizeArgs) -> anyhow::Result<ExitCode> {
     ui::header("Model", &args.model.display().to_string());
     let model = read_model(&args.model)?;
     let quantized = match (args.weights_only, &args.calibration) {
-        (Some(weight_type), _) => weights_only(args, &model, weight_type),
+        (Some(WeightType::Int8), None) => int8_weights(args, &model),
+        (Some(WeightType::Int4), Some(calibration)) => {
+            int4_weights(args, &model, calibration, load_on_gpu)
+        }
         (None, Some(calibration)) => calibrated(args, &model, calibration),
-        (None, None) => anyhow::bail!("give --calibration or --weights-only"),
+        (Some(WeightType::Int8), Some(_)) => {
+            bail!("--calibration cannot be used with --weights-only int8")
+        }
+        (Some(WeightType::Int4) | None, None) => bail!("--calibration is required"),
     }
     .with_context(|| format!("quantizing {}", args.model.display()))?;
     std::fs::write(&args.out, quantized.encode_to_vec())
@@ -35,15 +46,30 @@ pub(crate) fn run(args: &QuantizeArgs) -> anyhow::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn weights_only(
+fn int8_weights(args: &QuantizeArgs, model: &ModelProto) -> anyhow::Result<ModelProto> {
+    ensure!(args.dims.is_empty(), "--dim cannot be used with --weights-only int8");
+    let quantized = weights_only_model(model, WeightGrids::Int8, args.model.parent())?;
+    ui::stat("Weights only", WeightType::Int8.name());
+    Ok(quantized)
+}
+
+/// `model` with its weights in int4, rounded for the values they multiply in
+/// the input sets in `calibration`, which an executor from `load` computes.
+fn int4_weights<E>(
     args: &QuantizeArgs,
     model: &ModelProto,
-    weight_type: WeightType,
-) -> anyhow::Result<ModelProto> {
-    let quantized = match weight_type {
-        WeightType::Int8 => weights_only_model(model, WeightGrids::Int8, args.model.parent())?,
-    };
-    ui::stat("Weights only", weight_type.name());
+    calibration: &Path,
+    load: impl FnOnce(Graph) -> anyhow::Result<E>,
+) -> anyhow::Result<ModelProto>
+where
+    E: Evaluate<Error: Send + Sync + 'static>,
+{
+    let batches = calibration_batches(calibration)?;
+    let (graph, outputs) = moments_graph(model, &import_options(args))?;
+    let moments = outputs.gather(&mut load(graph)?, &batches)?;
+    let quantized = weights_only_model(model, WeightGrids::Int4(&moments), args.model.parent())?;
+    ui::stat("Weights only", WeightType::Int4.name());
+    ui::stat("Calibration batches", &batches.len().to_string());
     Ok(quantized)
 }
 
@@ -100,16 +126,123 @@ fn calibration_batches(directory: &Path) -> anyhow::Result<Vec<PathBuf>> {
         }
     }
     parts.sort();
-    anyhow::ensure!(!parts.is_empty(), "{} holds no input set", directory.display());
+    ensure!(!parts.is_empty(), "{} holds no input set", directory.display());
     Ok(parts)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::import_options;
-    use crate::args::{Method, QuantizeArgs};
-    use ptxc_core::Dim;
+    use super::observe::compile;
+    use super::{import_options, int4_weights};
+    use crate::args::{Method, QuantizeArgs, WeightType};
+    use prost::Message;
+    use ptxc_core::{Dim, Evaluate, HostTensor, Shape, TensorData};
+    use ptxc_graph::{Graph, ValueName};
+    use ptxc_interp::{InterpError, Interpreter};
+    use ptxc_onnx::{tensor_to_bytes, tensor_to_proto};
+    use ptxc_onnx_proto::tensor_shape_proto::{Dimension, dimension::Value as Extent};
+    use ptxc_onnx_proto::type_proto::{Tensor, Value};
+    use ptxc_onnx_proto::{
+        GraphProto, ModelProto, NodeProto, OperatorSetIdProto, TensorShapeProto, TypeProto,
+        ValueInfoProto,
+    };
+    use ptxc_quantize::{InputMoments, WeightGrids, weights_only_model};
+    use std::collections::HashMap;
     use std::path::{Path, PathBuf};
+
+    /// A graph the interpreter runs in place of the GPU.
+    struct Interpreted(Graph);
+
+    impl Interpreted {
+        /// `graph`, which must compile for the GPU too.
+        fn load(graph: Graph) -> anyhow::Result<Self> {
+            let _program = compile(graph.clone())?;
+            Ok(Self(graph))
+        }
+    }
+
+    impl Evaluate for Interpreted {
+        type Error = InterpError;
+
+        fn evaluate(&mut self, inputs: &[HostTensor]) -> Result<Vec<HostTensor>, InterpError> {
+            Interpreter::new(&self.0).evaluate(inputs)
+        }
+    }
+
+    fn matrix(rows: u64, columns: u64, values: Vec<f32>) -> HostTensor {
+        let shape = Shape::new(vec![Dim::new(rows), Dim::new(columns)]).unwrap();
+        HostTensor::new(shape, TensorData::F32(values)).unwrap()
+    }
+
+    fn info(name: &str, columns: i64) -> ValueInfoProto {
+        let extents = [Extent::DimParam("batch".to_owned()), Extent::DimValue(columns)];
+        let dim = extents.map(|value| Dimension { value: Some(value), ..Dimension::default() });
+        let shape = Some(TensorShapeProto { dim: dim.to_vec() });
+        let tensor = Value::TensorType(Tensor { elem_type: Some(1), shape });
+        ValueInfoProto {
+            name: Some(name.to_owned()),
+            r#type: Some(TypeProto { value: Some(tensor), ..TypeProto::default() }),
+            ..ValueInfoProto::default()
+        }
+    }
+
+    /// `y = x w` for `x` of `[batch, 4]`.
+    fn product() -> ModelProto {
+        let weights = matrix(4, 1, vec![7.0, 0.4, 0.4, 0.4]);
+        let node = NodeProto {
+            op_type: Some("MatMul".to_owned()),
+            input: vec!["x".to_owned(), "w".to_owned()],
+            output: vec!["y".to_owned()],
+            ..NodeProto::default()
+        };
+        let graph = GraphProto {
+            node: vec![node],
+            input: vec![info("x", 4)],
+            initializer: vec![tensor_to_proto(&weights, "w").unwrap()],
+            output: vec![info("y", 1)],
+            ..GraphProto::default()
+        };
+        ModelProto {
+            ir_version: Some(10),
+            opset_import: vec![OperatorSetIdProto { domain: None, version: Some(21) }],
+            graph: Some(graph),
+            ..ModelProto::default()
+        }
+    }
+
+    fn int4_args(batch: u64) -> QuantizeArgs {
+        QuantizeArgs {
+            model: PathBuf::from("product.onnx"),
+            calibration: Some(PathBuf::from("calibration")),
+            weights_only: Some(WeightType::Int4),
+            out: PathBuf::from("out.onnx"),
+            dims: vec![("batch".to_owned(), Dim::new(batch))],
+            method: Method::Mse,
+        }
+    }
+
+    #[test]
+    fn int4_weights_are_rounded_for_what_they_multiply_in_every_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        for (part, x) in [[2.0, 2.0, 0.0, 0.0], [0.0, 0.0, 3.0, 3.0]].into_iter().enumerate() {
+            let part = dir.path().join(format!("part-{part}"));
+            std::fs::create_dir(&part).unwrap();
+            let x = matrix(1, 4, x.to_vec());
+            std::fs::write(part.join("input_0.pb"), tensor_to_bytes(&x, "x").unwrap()).unwrap();
+        }
+
+        let quantized =
+            int4_weights(&int4_args(1), &product(), dir.path(), Interpreted::load).unwrap();
+
+        // Each row over its own length has two elements of the root of a half.
+        let half = f32::sqrt(0.5) * f32::sqrt(0.5);
+        let sums = [[half, half, 0.0, 0.0], [0.0, 0.0, half, half]];
+        let sums = matrix(4, 4, [sums[0], sums[0], sums[1], sums[1]].concat());
+        let moments =
+            HashMap::from([(ValueName::new("x".to_owned()), InputMoments::new(sums).unwrap())]);
+        let expected = weights_only_model(&product(), WeightGrids::Int4(&moments), None).unwrap();
+        assert_eq!(quantized.encode_to_vec(), expected.encode_to_vec());
+    }
 
     #[test]
     fn the_model_is_imported_with_its_dims_and_its_directory() {

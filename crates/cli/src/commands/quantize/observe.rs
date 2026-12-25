@@ -12,6 +12,7 @@ use ptxc_program::Program;
 use ptxc_quantize::{Calibrator, Sites};
 use ptxc_runtime::{Eager, Executor, load};
 use ptxc_target::{SmVersion, preset};
+use std::path::Path;
 
 /// Where a run holds an activation's values.
 #[derive(Clone, Copy, Debug)]
@@ -43,9 +44,7 @@ impl Observer {
             .iter()
             .map(|name| place(&mut graph, name))
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let program = compile(graph)?;
-        let device = Driver::load()?.device(DeviceOrdinal::new(0))?;
-        Ok(Self { executor: Executor::eager(load(program, &device)?), activations, places })
+        Ok(Self { executor: load_on_gpu(graph)?, activations, places })
     }
 
     /// The activations observed, in the order calibrators are passed.
@@ -100,7 +99,7 @@ fn place(graph: &mut Graph, name: &ValueName) -> anyhow::Result<Place> {
 }
 
 /// The live value import named `name`.
-fn named_value(graph: &Graph, name: &ValueName) -> anyhow::Result<ValueId> {
+pub(super) fn named_value(graph: &Graph, name: &ValueName) -> anyhow::Result<ValueId> {
     graph
         .values()
         .find(|(id, value)| value.name() == Some(name) && graph.is_live(*id))
@@ -108,7 +107,20 @@ fn named_value(graph: &Graph, name: &ValueName) -> anyhow::Result<ValueId> {
         .with_context(|| format!("the imported model has no value {}", name.as_str()))
 }
 
-fn compile(graph: Graph) -> anyhow::Result<Program> {
+/// The input tensors of the calibration batch in the directory `batch`.
+pub(super) fn read_batch(batch: &Path) -> anyhow::Result<Vec<HostTensor>> {
+    ptxc_testkit::reference::inputs(batch).with_context(|| format!("reading {}", batch.display()))
+}
+
+/// `graph` compiled and loaded onto GPU 0.
+pub(super) fn load_on_gpu(graph: Graph) -> anyhow::Result<Executor<Eager>> {
+    let program = compile(graph)?;
+    let device = Driver::load()?.device(DeviceOrdinal::new(0))?;
+    Ok(Executor::eager(load(program, &device)?))
+}
+
+/// `graph` compiled for the GPU it is loaded onto.
+pub(super) fn compile(graph: Graph) -> anyhow::Result<Program> {
     let target = preset(SmVersion::SM_89)?;
     Compilation::from_graph(graph, target)
         .optimize()
