@@ -126,6 +126,10 @@ fn value_roots(value: &ValueExpr, roots: &mut Vec<ExprId>) {
             roots.push(tile.tile);
             return;
         }
+        ValueExpr::Int4 { pair, half } => {
+            roots.push(*half);
+            vec![pair]
+        }
         ValueExpr::Unary(_, operand) | ValueExpr::Cast { value: operand, .. } => vec![operand],
         ValueExpr::Binary(_, lhs, rhs) => vec![lhs, rhs],
         ValueExpr::Select { condition, then, otherwise } => vec![condition, then, otherwise],

@@ -372,6 +372,16 @@ mod tests {
         assert_eq!(loads, expected.map(|(buffer, index)| (BufferId::new(buffer), index)));
     }
 
+    #[test]
+    fn a_4_bit_integer_loads_and_reads_what_its_pair_does() {
+        let index = ExprId::new(1);
+        let pair = Box::new(ValueExpr::Load { buffer: BufferId::new(2), index });
+        let int4 = ValueExpr::Int4 { pair, half: ExprId::new(0) };
+
+        assert_eq!(int4.loads(), [(BufferId::new(2), index)]);
+        assert_eq!([2, 0].map(|buffer| int4.reads(BufferId::new(buffer))), [true, false]);
+    }
+
     fn store_loading(buffer: usize) -> Stmt {
         let index = ExprId::new(0);
         let value = ValueExpr::Load { buffer: BufferId::new(buffer), index };

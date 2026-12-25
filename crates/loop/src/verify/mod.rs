@@ -296,12 +296,27 @@ impl Scope<'_> {
         }
         let last =
             found.size.get().checked_sub(run.get()).and_then(|last| i64::try_from(last).ok());
-        let bounds = self.facts.bounds(self.kernel.exprs(), index);
-        match bounds.zip(last) {
-            Some((bounds, last)) if bounds.min() >= 0 && bounds.max() <= last => Ok(()),
-            _ if self.facts.unreachable(self.kernel.exprs(), index) => Ok(()),
-            _ => Err(VerifyError::OutOfBounds(found.name.clone())),
+        if self.stays_within(index, last) {
+            Ok(())
+        } else {
+            Err(VerifyError::OutOfBounds(found.name.clone()))
         }
+    }
+
+    /// Whether `index` is provably from 0 to `last`, or where it is read is
+    /// never reached; with no `last`, only the latter.
+    fn stays_within(&self, index: ExprId, last: Option<i64>) -> bool {
+        let bounds = self.facts.bounds(self.kernel.exprs(), index);
+        bounds.zip(last).is_some_and(|(bounds, last)| bounds.min() >= 0 && bounds.max() <= last)
+            || self.facts.unreachable(self.kernel.exprs(), index)
+    }
+
+    /// The type of the 4-bit integer in `half` of `pair`, after checking
+    /// that `pair` is an `i8` and `half` is 0 or 1.
+    fn int4(&self, pair: &ValueExpr, half: ExprId) -> Result<DType, VerifyError> {
+        same_type("a pair of 4-bit integers", DType::I8, self.value(pair)?)?;
+        self.index(half)?;
+        if self.stays_within(half, Some(1)) { Ok(DType::I8) } else { Err(VerifyError::Int4Half) }
     }
 
     /// Checks that every variable `index` reads is bound.
@@ -352,6 +367,7 @@ impl Scope<'_> {
                 self.load(*buffer, *index)?;
                 Ok(self.kernel.buffers()[*buffer].dtype.get())
             }
+            ValueExpr::Int4 { pair, half } => self.int4(pair, *half),
             ValueExpr::Const(scalar) => Ok(scalar.dtype()),
             ValueExpr::Element(fragment) => self.element(*fragment),
             ValueExpr::Aligned(tile) => self.aligned(*tile),

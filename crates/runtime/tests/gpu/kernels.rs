@@ -8,7 +8,7 @@ use crate::device::{
 };
 use ptxc_core::convert::{f64_to_f32, int_to_f32};
 use ptxc_core::float::{F16, Overflow};
-use ptxc_core::{DType, Dim, HostTensor, Shape, TensorData};
+use ptxc_core::{DType, Dim, HostTensor, I4, Shape, TensorData};
 use ptxc_loop::{
     ArgKind, BinaryOp, ComputeBuilder, ComputeDef, ComputeName, Primitive, ReduceOp, RowPadding,
     Schedule, SplitFactor, StageCount, TensorExpr, TensorName, ThreadAxis, TieBreak, UnaryOp,
@@ -231,6 +231,18 @@ fn every_8_bit_integer_casts_to_each_narrow_float_as_the_interpreter_casts_it() 
                 check_against_interpreter(widened, std::slice::from_ref(&values));
             }
         }
+    }
+}
+
+/// Every `i4` in each half of a byte: the 16 values from an even position,
+/// one more, then the 16 from an odd one, so the last byte holds one alone.
+#[test]
+fn every_4_bit_integer_reads_from_either_half_as_the_interpreter_reads_it() {
+    let every: Vec<I4> = (0..33_i8).map(|n| I4::new(n % 17 % 16 - 8).unwrap()).collect();
+    for to in [DType::I8, DType::I32, DType::I64, DType::F32, DType::Bf16] {
+        let compute = elementwise(&[DType::I4], 33, |x| cast(to, Overflow::Saturate, &x[0]));
+
+        check_against_interpreter(compute, &[vector(every.clone())]);
     }
 }
 

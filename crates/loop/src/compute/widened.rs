@@ -4,12 +4,12 @@ use super::{ComputeDef, TensorExpr, TensorParamId};
 use ptxc_core::DType;
 
 impl ComputeDef {
-    /// The float type every load of `tensor`, of 8-bit integers, is cast to
+    /// The float type every load of `tensor`, of 4- or 8-bit integers, is cast to
     /// as it is read, which holds each of them exactly; `None` if `tensor`
     /// is of another type, is not read, or is read otherwise.
     pub fn widened_dtype(&self, tensor: TensorParamId) -> Option<DType> {
         let input = self.inputs().get(tensor)?;
-        if !matches!(input.dtype, DType::I8 | DType::U8) {
+        if !matches!(input.dtype, DType::I4 | DType::I8 | DType::U8) {
             return None;
         }
         let mut casts = Vec::new();

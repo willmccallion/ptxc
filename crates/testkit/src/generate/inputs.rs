@@ -20,7 +20,8 @@ pub struct Input {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Source {
     /// Drawn for a connector: eighths in `[-2, 2]` for floats, whole
-    /// numbers in `[-8, 8]` for integers (`[0, 8]` unsigned), any bools.
+    /// numbers in `[-8, 8]` for integers (`[0, 8]` unsigned, `[-8, 7]` of 4
+    /// bits), any bools.
     Moderate,
     /// Drawn by the named op family, reaching that op's edge cases.
     Family(&'static str),
@@ -33,6 +34,7 @@ pub(crate) fn moderate(rng: &mut Rng, dtype: DType, dims: &[u64]) -> Input {
     let data = match dtype {
         DType::Bool => integers(dtype, &draw(0, 1)),
         DType::U8 => integers(dtype, &draw(0, 8)),
+        DType::I4 => integers(dtype, &draw(-8, 7)),
         float if float.is_float() => {
             let eighths: Vec<f64> =
                 draw(-16, 16).into_iter().map(|d| int_to_f64(d) / 8.0).collect();
@@ -42,4 +44,21 @@ pub(crate) fn moderate(rng: &mut Rng, dtype: DType, dims: &[u64]) -> Input {
     };
     let tensor = HostTensor::new(shape(dims), data).unwrap();
     Input { tensor, source: Source::Moderate }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::moderate;
+    use crate::generate::shapes::Rng;
+    use ptxc_core::DType;
+
+    #[test]
+    fn a_moderate_input_draws_only_values_its_type_holds() {
+        // Enough draws to reach both ends of every range.
+        for dtype in DType::ALL {
+            let input = moderate(&mut Rng::new(0), dtype, &[1000]);
+
+            assert_eq!(input.tensor.dtype(), dtype);
+        }
+    }
 }

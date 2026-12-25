@@ -2,7 +2,7 @@
 
 use ptxc_core::convert::f64_to_f32;
 use ptxc_core::float::{Bf16, F8E4M3Fn, F8E5M2, F16, Overflow};
-use ptxc_core::{DType, I4};
+use ptxc_core::{ByteDType, DType, I4};
 use std::fmt;
 
 /// A constant of one element type. Floats are kept as `f64` bits, so
@@ -110,6 +110,12 @@ impl Scalar {
     /// The constant's element type.
     pub const fn dtype(self) -> DType {
         self.dtype
+    }
+
+    /// The constant as a register holds it, in whole bytes: a 4-bit integer
+    /// as an `i8`, and any other as it is.
+    pub(crate) const fn held(self) -> Self {
+        Self { dtype: ByteDType::holding(self.dtype).get(), value: self.value }
     }
 
     /// The value, whichever kind it is.

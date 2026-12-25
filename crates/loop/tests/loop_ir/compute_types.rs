@@ -162,7 +162,7 @@ fn a_cast_gives_its_target_from_any_type() {
 }
 
 #[test]
-fn a_kernel_neither_computes_nor_writes_elements_that_share_bytes() {
+fn a_kernel_reads_elements_that_share_bytes_only_through_a_cast() {
     let rejected = |op| Err(ComputeError::UnsupportedDType { op, dtype: DType::I4 });
     let to_i4 = |value| TensorExpr::Cast {
         to: DType::I4,
@@ -173,7 +173,7 @@ fn a_kernel_neither_computes_nor_writes_elements_that_share_bytes() {
     let output = TensorName::new("out");
     constant.output(output.clone(), TensorExpr::Const(Scalar::int(DType::I4, 3).unwrap()));
 
-    assert_eq!(type_of(DType::I4, summed(|value| value)), rejected("load"));
+    assert_eq!(type_of(DType::I4, summed(|value| value)), rejected("reduce_max"));
     assert_eq!(type_of(DType::F32, summed(to_i4)), rejected("cast"));
     assert_eq!(
         constant.finish().unwrap_err(),

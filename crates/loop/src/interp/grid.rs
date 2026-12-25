@@ -347,6 +347,10 @@ impl Block<'_, '_> {
                 let position = self.index(*index, thread)?;
                 self.load(*buffer, position, thread)?
             }
+            ValueExpr::Int4 { pair, half } => {
+                let half = self.index(*half, thread)?;
+                ops::int4(self.value(pair, thread)?, half)
+            }
             ValueExpr::Const(scalar) => Value::of_scalar(*scalar),
             ValueExpr::Element(fragment) => self.element(*fragment, thread)?,
             ValueExpr::Aligned(tile) => self.aligned(*tile, thread)?,

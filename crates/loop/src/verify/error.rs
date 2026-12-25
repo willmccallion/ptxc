@@ -36,6 +36,10 @@ pub enum VerifyError {
     /// A shared or local access not provably within the buffer.
     #[error("an access to {0} may leave the buffer")]
     OutOfBounds(TensorName),
+    /// A 4-bit integer read from neither half of its byte, or not provably
+    /// from one.
+    #[error("a 4-bit integer may be read from neither half of its byte")]
+    Int4Half,
     /// A barrier some threads of a block may not reach.
     #[error("a barrier is under a condition that depends on the thread")]
     DivergentBarrier,

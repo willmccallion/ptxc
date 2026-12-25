@@ -15,6 +15,12 @@ const fn is_float(dtype: DType) -> bool {
     matches!(dtype, DType::F32 | DType::F16 | DType::Bf16 | DType::F8E4M3Fn | DType::F8E5M2)
 }
 
+/// The 4-bit integer in `half` of `pair`: the low half at 0, the high at 1.
+pub(super) fn int4(pair: Value, half: i64) -> Value {
+    let bits = if half == 0 { pair.int() } else { pair.int() >> 4 };
+    wrap(i128::from(bits), DType::I4)
+}
+
 /// `op` on `value`, of type `dtype`.
 pub(super) fn unary(op: UnaryOp, value: Value, dtype: DType) -> Value {
     if op == UnaryOp::Not {

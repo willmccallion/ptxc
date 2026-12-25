@@ -503,9 +503,9 @@ fn unselected_loads(value: &ValueExpr) -> Vec<(BufferId, ExprId)> {
         | ValueExpr::Element(_)
         | ValueExpr::Index { .. }
         | ValueExpr::Aligned(_) => Vec::new(),
-        ValueExpr::Unary(_, operand) | ValueExpr::Cast { value: operand, .. } => {
-            unselected_loads(operand)
-        }
+        ValueExpr::Unary(_, operand)
+        | ValueExpr::Cast { value: operand, .. }
+        | ValueExpr::Int4 { pair: operand, .. } => unselected_loads(operand),
         ValueExpr::Binary(_, lhs, rhs) => [unselected_loads(lhs), unselected_loads(rhs)].concat(),
         ValueExpr::Select { condition, .. } => unselected_loads(condition),
         ValueExpr::MulAdd { lhs, rhs, addend } => {
@@ -531,6 +531,7 @@ fn redirected(
         | ValueExpr::Element(_)
         | ValueExpr::Index { .. }
         | ValueExpr::Aligned(_) => value.clone(),
+        ValueExpr::Int4 { pair, half } => ValueExpr::Int4 { pair: sub(pair), half: *half },
         ValueExpr::Unary(op, operand) => ValueExpr::Unary(*op, sub(operand)),
         ValueExpr::Binary(op, lhs, rhs) => ValueExpr::Binary(*op, sub(lhs), sub(rhs)),
         ValueExpr::Cast { to: dtype, overflow, value } => {

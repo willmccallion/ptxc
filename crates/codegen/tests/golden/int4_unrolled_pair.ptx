@@ -1,0 +1,43 @@
+.version 8.4
+.target sm_89
+.address_size 64
+
+.visible .entry pair_sums(
+	.param .u64 pair_sums_param_0,
+	.param .u64 pair_sums_param_1
+)
+{
+	.reg .pred %p<1>;
+	.reg .b32 %r<11>;
+	.reg .b64 %rd<9>;
+	ld.param.u64 %rd0, [pair_sums_param_0];
+	cvta.to.global.u64 %rd1, %rd0;
+	ld.param.u64 %rd2, [pair_sums_param_1];
+	cvta.to.global.u64 %rd3, %rd2;
+	mov.s64 %rd4, 0;
+$L__1:
+	setp.ge.s64 %p0, %rd4, 8;
+	@%p0 bra $L__2;
+	mov.s32 %r1, 0;
+	mov.b32 %r0, %r1;
+	mov.b32 %r2, %r0;
+	mul.lo.s64 %rd5, %rd4, 1;
+	add.s64 %rd6, %rd1, %rd5;
+	ld.global.s8 %r3, [%rd6];
+	shl.b32 %r4, %r3, 28;
+	shr.s32 %r5, %r4, 28;
+	add.s32 %r6, %r2, %r5;
+	mov.b32 %r0, %r6;
+	mov.b32 %r7, %r0;
+	shr.s32 %r8, %r3, 4;
+	add.s32 %r9, %r7, %r8;
+	mov.b32 %r0, %r9;
+	mov.b32 %r10, %r0;
+	mul.lo.s64 %rd7, %rd4, 4;
+	add.s64 %rd8, %rd3, %rd7;
+	st.global.s32 [%rd8], %r10;
+	add.s64 %rd4, %rd4, 1;
+	bra.uni $L__1;
+$L__2:
+	ret;
+}

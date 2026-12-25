@@ -108,7 +108,9 @@ fn value_accesses(value: &ValueExpr, found: &mut Vec<Access>) {
         | ValueExpr::Element(_)
         | ValueExpr::Aligned(_)
         | ValueExpr::Index { .. } => return,
-        ValueExpr::Unary(_, operand) | ValueExpr::Cast { value: operand, .. } => vec![operand],
+        ValueExpr::Unary(_, operand)
+        | ValueExpr::Cast { value: operand, .. }
+        | ValueExpr::Int4 { pair: operand, .. } => vec![operand],
         ValueExpr::Binary(_, lhs, rhs) => vec![lhs, rhs],
         ValueExpr::Select { condition, then, otherwise } => vec![condition, then, otherwise],
         ValueExpr::MulAdd { lhs, rhs, addend } => vec![lhs, rhs, addend],

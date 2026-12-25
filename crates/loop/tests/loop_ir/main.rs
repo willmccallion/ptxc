@@ -20,6 +20,7 @@ mod inline;
 mod interp;
 mod local;
 mod lower;
+mod packed;
 mod padded_rows;
 mod padding;
 mod pipeline;

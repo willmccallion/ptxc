@@ -13,7 +13,7 @@ use crate::compute::{Scalar, TensorParamId, VarName};
 use crate::expr::{ExprId, Interval, VarId};
 use crate::schedule::{LoopAnnotation, LoopId, ThreadAxis};
 use crate::stmt::{BufferId, Condition, ForKind, KernelVar, Stmt, ValueExpr};
-use ptxc_core::{Dim, Idx};
+use ptxc_core::{ByteDType, Dim, Idx};
 
 /// The runs a thread copies at once where a tile allows, longest first:
 /// the sizes of `cp.async`, whose 16-byte copies CUTLASS's tile iterators
@@ -132,13 +132,14 @@ impl Lowerer<'_, '_> {
     /// `widened_runs` where the tile is widened, as an asynchronous copy
     /// moves bytes as they are, that its rows hold whole (`holds_runs`); and
     /// one element where none is, where the tile's padding is not zero,
-    /// which a run does not fill, or where the input is empty, so every
-    /// element is padding.
+    /// which a run does not fill, where the input's elements share bytes, or
+    /// where it is empty, so every element is padding.
     pub(super) fn run(&self, tile: &Tile) -> Run {
         let dtype = self.compute.inputs()[tile.tensor].dtype;
         let nonzero_padding = tile.padding.is_some_and(|padding| padding != Scalar::zero(dtype));
+        let is_packed = ByteDType::new(dtype).is_none();
         let element = tile.held.element_size().get();
-        let (length, copy) = if nonzero_padding || self.empty_input(tile) {
+        let (length, copy) = if nonzero_padding || is_packed || self.empty_input(tile) {
             (None, RunCopy::Direct)
         } else if tile.held.get() == dtype {
             let mut lengths = RUN_BYTES.iter().map(|bytes| bytes / element);
@@ -206,14 +207,15 @@ impl Lowerer<'_, '_> {
     /// left unguarded (D76), over a tile overhanging its input reads zeros
     /// there. From an empty input only that is stored, as there is nothing
     /// to copy.
-    fn element_copy(&self, tile: &Tile, place: RunPlace) -> Stmt {
-        let RunPlace { target: first, source: (buffer, position), in_input } = place;
-        let value = self.widened(tile, ValueExpr::Load { buffer, index: position });
+    fn element_copy(&mut self, tile: &Tile, place: RunPlace) -> Stmt {
+        let RunPlace { target: first, source: (_, position), in_input } = place;
+        let element = self.input_element(tile.tensor, position);
+        let value = self.widened(tile, element);
         let copied = Stmt::Store { buffer: tile.buffer, index: first, value };
         let guarded = guarded_by(in_input, copied);
         let outside = tile.padding.map_or_else(
             || ValueExpr::Const(Scalar::zero(tile.held.get())),
-            |padding| self.widened(tile, ValueExpr::Const(padding)),
+            |padding| self.widened(tile, ValueExpr::Const(padding.held())),
         );
         let set = Stmt::Store { buffer: tile.buffer, index: first, value: outside };
         if self.empty_input(tile) { set } else { Stmt::Seq(vec![set, guarded]) }

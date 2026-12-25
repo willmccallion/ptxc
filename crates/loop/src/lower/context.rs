@@ -364,10 +364,10 @@ impl<'s, 'k> Lowerer<'s, 'k> {
                 if let Some(padding) = padding {
                     return self.padded_load(*tensor, index, *padding);
                 }
-                let index = self.input_position(*tensor, index);
-                ValueExpr::Load { buffer: self.inputs[*tensor].buffer(), index }
+                let position = self.input_position(*tensor, index);
+                self.input_element(*tensor, position)
             }
-            TensorExpr::Const(scalar) => ValueExpr::Const(*scalar),
+            TensorExpr::Const(scalar) => ValueExpr::Const(scalar.held()),
             TensorExpr::Index { index, dtype } => {
                 ValueExpr::Index { index: self.translate(*index), dtype: *dtype }
             }

@@ -1,6 +1,7 @@
 //! The parts of a kernel every stage of it adds to: its index arena,
 //! variables and their ranges, buffers and parameters.
 
+use super::packed::in_memory;
 use crate::compute::TensorName;
 use crate::expr::{ExprArena, Interval, VarId, VarRanges};
 use crate::schedule::{LoopAnnotation, LoopTree};
@@ -67,7 +68,8 @@ impl KernelParts {
         })
     }
 
-    /// A new global buffer, a kernel parameter `access` reads or writes.
+    /// A new global buffer, a kernel parameter `access` reads or writes: of
+    /// `dtype`'s elements, or of the bytes they are packed in.
     pub(super) fn global(
         &mut self,
         name: TensorName,
@@ -75,13 +77,8 @@ impl KernelParts {
         shape: &Shape,
         access: Access,
     ) -> BufferId {
-        let size = shape.element_count();
-        let buffer = self.buffers.push(Buffer {
-            name,
-            dtype: ByteDType::holding(dtype),
-            scope: MemScope::Global,
-            size,
-        });
+        let (dtype, size) = in_memory(dtype, shape.element_count());
+        let buffer = self.buffers.push(Buffer { name, dtype, scope: MemScope::Global, size });
         self.params.push(KernelParam { buffer, access });
         buffer
     }

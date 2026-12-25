@@ -1,4 +1,4 @@
-//! Staged tiles widened to the float type their 8-bit integers are read
+//! Staged tiles widened to the float type their 4- or 8-bit integers are read
 //! in: which inputs widen, the schedules `widen` rejects, and that it never
 //! changes a result.
 
@@ -100,11 +100,12 @@ fn pipelined_byte_weights(
 }
 
 #[test]
-fn bytes_every_read_casts_to_one_float_type_widen_to_it() {
+fn small_integers_every_read_casts_to_one_float_type_widen_to_it() {
+    let read_twice = |stored, to| cast_reads(stored, [to, to]).widened_dtype(a());
     let widened = [DType::F16, DType::Bf16, DType::F32]
-        .map(|to| [DType::I8, DType::U8].map(|x| cast_reads(x, [to, to]).widened_dtype(a())));
+        .map(|to| [DType::I4, DType::I8, DType::U8].map(|x| read_twice(x, to)));
 
-    let expected = [DType::F16, DType::Bf16, DType::F32].map(|to| [Some(to), Some(to)]);
+    let expected = [DType::F16, DType::Bf16, DType::F32].map(|to| [Some(to); 3]);
     assert_eq!(widened, expected);
 }
 

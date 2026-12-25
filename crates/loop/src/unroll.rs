@@ -192,6 +192,9 @@ impl Unroller {
     fn value(&mut self, value: &ValueExpr) -> ValueExpr {
         let mut sub = |operand: &ValueExpr| Box::new(self.value(operand));
         match value {
+            ValueExpr::Int4 { pair, half } => {
+                ValueExpr::Int4 { pair: sub(pair), half: self.index(*half) }
+            }
             ValueExpr::Load { buffer, index } => {
                 ValueExpr::Load { buffer: *buffer, index: self.index(*index) }
             }

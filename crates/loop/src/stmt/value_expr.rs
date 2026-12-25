@@ -19,6 +19,14 @@ pub enum ValueExpr {
         /// The element's flat position.
         index: ExprId,
     },
+    /// One of the two 4-bit integers an `i8` holds, sign-extended to an
+    /// `i8`.
+    Int4 {
+        /// The `i8`, two integers as `I4::pack` lays them out.
+        pair: Box<Self>,
+        /// Which of them: 0 for the low half, 1 for the high.
+        half: ExprId,
+    },
     /// A constant.
     Const(Scalar),
     /// The element of the fragment that the innermost `FragmentEach` over
@@ -78,6 +86,7 @@ impl ValueExpr {
             Self::Load { buffer, .. }
             | Self::Element(buffer)
             | Self::Aligned(FragmentTile { buffer, .. }) => buffers[*buffer].dtype.get(),
+            Self::Int4 { .. } => DType::I8,
             Self::Const(scalar) => scalar.dtype(),
             Self::Index { dtype, .. } | Self::Cast { to: dtype, .. } => *dtype,
             Self::Unary(UnaryOp::Not | UnaryOp::IsNaN | UnaryOp::IsInf(_), _) => DType::Bool,
@@ -99,7 +108,9 @@ impl ValueExpr {
         match self {
             Self::Load { buffer, index } => vec![(*buffer, *index)],
             Self::Const(_) | Self::Index { .. } | Self::Element(_) | Self::Aligned(_) => Vec::new(),
-            Self::Unary(_, value) | Self::Cast { value, .. } => value.loads(),
+            Self::Unary(_, value) | Self::Cast { value, .. } | Self::Int4 { pair: value, .. } => {
+                value.loads()
+            }
             Self::Binary(_, lhs, rhs) => {
                 [lhs, rhs].iter().flat_map(|operand| operand.loads()).collect()
             }
@@ -117,7 +128,9 @@ impl ValueExpr {
             | Self::Element(read)
             | Self::Aligned(FragmentTile { buffer: read, .. }) => *read == buffer,
             Self::Const(_) | Self::Index { .. } => false,
-            Self::Unary(_, value) | Self::Cast { value, .. } => value.reads(buffer),
+            Self::Unary(_, value) | Self::Cast { value, .. } | Self::Int4 { pair: value, .. } => {
+                value.reads(buffer)
+            }
             Self::Binary(_, lhs, rhs) => lhs.reads(buffer) || rhs.reads(buffer),
             Self::Select { condition: first, then: second, otherwise: third }
             | Self::MulAdd { lhs: first, rhs: second, addend: third } => {

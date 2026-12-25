@@ -133,7 +133,7 @@ fn an_elementwise_add_emits_one_thread_per_element() {
 #[test]
 fn casts_select_per_type_pair() {
     let mut table = String::new();
-    for from in written_types() {
+    for from in DType::ALL {
         for to in written_types() {
             let modes: &[Overflow] = if matches!(to, DType::F8E4M3Fn | DType::F8E5M2) {
                 &[Overflow::Saturate, Overflow::NonFinite]

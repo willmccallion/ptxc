@@ -14,7 +14,7 @@
 )]
 
 use ptxc_core::float::{Bf16, F8E4M3Fn, F8E5M2, F16, Overflow};
-use ptxc_core::{DType, Dim, HostTensor, Idx, Shape, TensorData};
+use ptxc_core::{DType, Dim, HostTensor, I4, Idx, Shape, TensorData};
 use ptxc_loop::{
     BinaryOp, ComputeBuilder, ComputeDef, ComputeName, ExprId, LoopId, Open, Primitive, ReduceOp,
     Schedule, SplitFactor, TensorExpr, TensorName, TensorParamId, ThreadAxis, TileOrder, VarName,
@@ -293,6 +293,10 @@ fn small_integers(dtype: DType, values: impl Iterator<Item = i64>) -> TensorData
             .into(),
         DType::F8E5M2 => centred
             .map(|value| F8E5M2::from_i64(value, Overflow::Saturate))
+            .collect::<Vec<_>>()
+            .into(),
+        DType::I4 => centred
+            .map(|value| I4::new(i8::try_from(value).unwrap()).unwrap())
             .collect::<Vec<_>>()
             .into(),
         DType::I8 => centred.map(|value| i8::try_from(value).unwrap()).collect::<Vec<_>>().into(),

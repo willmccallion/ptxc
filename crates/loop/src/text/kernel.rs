@@ -245,6 +245,13 @@ impl KernelPrinter<'_> {
     pub(super) fn value(&self, out: &mut String, value: &ValueExpr) {
         match value {
             ValueExpr::Load { buffer, index } => self.access(out, *buffer, *index),
+            ValueExpr::Int4 { pair, half } => {
+                out.push_str("int4(");
+                self.value(out, pair);
+                out.push_str(", ");
+                self.index(out, *half);
+                out.push(')');
+            }
             ValueExpr::Element(fragment) => {
                 let _infallible =
                     write!(out, "element(%{})", self.kernel.buffers()[*fragment].name);
