@@ -275,6 +275,11 @@ a model of sequences has its length in its id, as
   averages 256 tokens, so the methodology's 100 samples are not taken.
 - vLLM and TensorRT-LLM are timed around their `generate` call, llama.cpp
   by `llama-bench`. Caches of earlier prompts are off.
+- **ptxc,** by `ptxc-bench generation`, answers the same requests, timed
+  on the host from a prompt's ids to the last token's, each token the
+  likeliest. No prompt starts as the one before it does, so its cache is
+  read anew. A prompt must give the same first token in both kinds of
+  request. The int8 and int4 models are timed beside bf16's.
 
 ## Layout and commands
 
@@ -293,6 +298,7 @@ ptxc-bench models --out bench/results/scratch/            # --only resnet50 or -
 ptxc-bench tune --trials 1000 --tuning-db bench/results/scratch/tuning.jsonl --out bench/results/scratch/
 ptxc-bench models --tuning-db bench/results/scratch/tuning.jsonl --out bench/results/scratch/
 CUDA_CACHE_DISABLE=1 ptxc-bench build --out bench/results/scratch/
+ptxc-bench generation --out bench/results/scratch/        # --only bf16/p128 for a subset
 uv run --project baselines ptxc-baselines bench-build --out bench/results/scratch/
 uv run --project baselines ptxc-baselines bench-models --out bench/results/scratch/
 nix develop .#generation -c uv run --project baselines ptxc-baselines bench-generation --out bench/results/scratch/
