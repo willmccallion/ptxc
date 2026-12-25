@@ -1,5 +1,6 @@
 //! One module per subcommand.
 
+mod chat;
 mod check_model;
 mod compile;
 mod conformance;
@@ -18,6 +19,7 @@ use std::process::ExitCode;
 /// Runs the subcommand `args` names.
 pub(crate) fn run(args: &Args) -> anyhow::Result<ExitCode> {
     match &args.command {
+        Command::Chat(chat) => chat::run(chat),
         Command::Compile(compile) => compile::run(compile),
         Command::Run(run) => run::run(run),
         Command::Profile(profile) => profile::run(profile),

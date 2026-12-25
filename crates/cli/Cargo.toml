@@ -1,6 +1,6 @@
 [package]
 name = "ptxc-cli"
-description = "The ptxc command: compile, run, tune, conformance, fuzz, check-model and inspect."
+description = "The ptxc command: compile, run, chat, tune, conformance, fuzz, check-model and inspect."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -38,6 +38,7 @@ ptxc-runtime.workspace = true
 ptxc-autotune.workspace = true
 ptxc-quantize.workspace = true
 ptxc-testkit.workspace = true
+ptxc-tokenizer.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 yansi.workspace = true

@@ -4847,3 +4847,21 @@ the old one.
   one, and the text decoded from them is the split's. A small tokenizer cut
   from Qwen3's covers each way the pattern gives way to the next in the
   tests that need no download.
+
+## D185. `ptxc chat` lays out Qwen3's conversations itself and reads each whole
+
+- **Context:** a model's chat format comes as a Jinja template beside its
+  tokenizer. Before each reply the conversation has to be in the cache as
+  that template writes it, and Qwen3's leaves the thoughts out of past
+  replies, so what the cache holds after a reply is not how the next prompt
+  goes on.
+- **Choice:**
+  - **The layout is code,** Qwen3's turns between `<|im_start|>` and
+    `<|im_end|>`, not a Jinja interpreter for one template. A model whose
+    tokenizer lacks those marks is refused.
+  - **Every prompt is the whole conversation.** `Decoder::read_whole` keeps
+    the tokens it shares with what the cache holds and reads the rest, as
+    llama.cpp's prompt cache does. Dropping thoughts and forgetting old
+    messages need no code of their own in the cache.
+  - **The oldest exchanges are forgotten** when a prompt would leave a reply
+    fewer than 512 positions. The system message never is.

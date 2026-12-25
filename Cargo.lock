@@ -879,6 +879,7 @@ dependencies = [
  "ptxc-runtime",
  "ptxc-target",
  "ptxc-testkit",
+ "ptxc-tokenizer",
  "serde",
  "serde_json",
  "tempfile",

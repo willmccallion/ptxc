@@ -259,6 +259,13 @@ uv run --project baselines ptxc-baselines tokenizer-golden
 cargo test --release -p ptxc-tokenizer -- --ignored
 ```
 
+With both, `ptxc chat` is checked to answer, remember and forget:
+
+```
+cargo test --release -p ptxc-cli --features gpu --test model -- --ignored qwen3
+cargo run --release -p ptxc-cli -- chat data/models/qwen3-bf16/model.onnx --tokenizer data/tokenizers/qwen3/tokenizer.json
+```
+
 Its int8-weights form that computes in f32 (D170, D171) is held to ONNX
 Runtime's logits on the same file. ONNX Runtime's CPU has no bf16
 `DequantizeLinear`, so the forms that compute in bf16, on int8 and int4
