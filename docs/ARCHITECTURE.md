@@ -1066,6 +1066,7 @@ graph-opt     lower ◄── loop         │
                        └──► autotune ◄── cost-model, runtime
                                │
            quantize ◄── graph, interp, onnx, onnx-proto
+           tokenizer ◄── core
            cli ◄── compiler, runtime, autotune, interp, quantize, testkit
            bench ◄── compiler, runtime, cuda, autotune   (+ cuBLAS via dlopen)
            testkit ◄── graph, graph-opt, interp, onnx, onnx-proto, lower, schedule
@@ -1077,9 +1078,9 @@ Rules, checked by `cargo xtask check-deps` from `cargo metadata`:
 1. The graph is acyclic (Cargo already enforces this).
 2. **GPU-free core:** no crate among `core`, `target`, `onnx-proto`, `onnx`,
    `graph`, `interp`, `graph-opt`, `loop`, `lower`, `schedule`, `codegen`,
-   `cost-model`, `program`, `compiler`, `quantize` or `testkit` depends,
-   transitively, on `cuda`, `runtime`, `autotune` or `bench`, from its
-   tests either.
+   `cost-model`, `program`, `compiler`, `quantize`, `tokenizer` or
+   `testkit` depends, transitively, on `cuda`, `runtime`, `autotune` or
+   `bench`, from its tests either.
 3. Only `bench` mentions cuBLAS. Nothing depends on `bench`.
 4. Only `cuda`, and `bench`'s cuBLAS bindings in
    `crates/bench/src/cublas/sys/`, allow `unsafe_code` (D55).
@@ -1103,6 +1104,7 @@ Rules, checked by `cargo xtask check-deps` from `cargo metadata`:
 | `ptxc-program` | The IR-free compiled model and its versioned on-disk format. |
 | `ptxc-compiler` | `Compilation<S>` pipeline driver, memory planning, tuning-database lookup, `Program` emission. |
 | `ptxc-quantize` | Post-training quantization: the `Calibrator`s, per-channel int8 and GPTQ int4 weight quantization, and the QDQ model written from the source `ModelProto`, as ONNX Runtime's `quantize_static`. |
+| `ptxc-tokenizer` | A language model's byte-level BPE tokenizer, read from its `tokenizer.json`: text to tokens, and tokens to text as they stream in. |
 | `ptxc-cuda` | dlopen-based driver API bindings with a small RAII API, CUDA graph capture as a typestate. |
 | `ptxc-runtime` | Loads and executes a `Program`, eagerly or as a CUDA graph. Builds `Target` from the device. |
 | `ptxc-autotune` | Tasks, sketches, `SearchStrategy`, `Measurer`, task scheduling, records database. |

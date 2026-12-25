@@ -4,7 +4,7 @@ use super::sources::{Manifests, SourceFile, files_under};
 use serde_json::json;
 
 /// Every crate the rules name, so none is reported unknown.
-const NAMED: [&str; 19] = [
+const NAMED: [&str; 20] = [
     "core",
     "target",
     "onnx-proto",
@@ -20,6 +20,7 @@ const NAMED: [&str; 19] = [
     "program",
     "compiler",
     "quantize",
+    "tokenizer",
     "testkit",
     "cuda",
     "runtime",
