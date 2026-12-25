@@ -4,6 +4,8 @@
 use ptxc_core::float::{Bf16, F16};
 use ptxc_core::{DType, HostTensor, TensorData};
 use std::fmt;
+use std::num::NonZeroUsize;
+use std::thread;
 
 /// The natural log of the probability a model gives a token.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -175,26 +177,54 @@ fn window_extents(
         .ok_or(LikelihoodError::Shapes { logits, ids })
 }
 
+/// A token's logits and the token that follows it.
+struct Prediction<'l, T> {
+    logits: &'l [T],
+    next: usize,
+}
+
 /// Each next token's log-probability from `logits`, rows of `vocabulary`
 /// scores for each of a window's `length` tokens, widened by `widen`.
-fn scored<T: Copy>(
+fn scored<T: Copy + Sync>(
     logits: &[T],
     tokens: &[i64],
     (length, vocabulary): (usize, usize),
-    widen: impl Fn(T) -> f64,
+    widen: impl Fn(T) -> f64 + Sync,
 ) -> Result<Vec<LogProb>, LikelihoodError> {
     let rows = logits.chunks_exact(vocabulary).enumerate();
     let predicting = rows.filter(|(position, _)| (position + 1) % length != 0);
-    predicting
-        .map(|(position, row)| {
+    let predictions = predicting
+        .map(|(position, logits)| {
             let id = tokens[position + 1];
-            let target = usize::try_from(id)
+            let next = usize::try_from(id)
                 .ok()
-                .filter(|&target| target < vocabulary)
+                .filter(|&next| next < vocabulary)
                 .ok_or(LikelihoodError::NotAToken { id, vocabulary })?;
-            Ok(log_softmax_at(row, target, &widen))
+            Ok(Prediction { logits, next })
         })
-        .collect()
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(log_probs(&predictions, &widen))
+}
+
+/// Each of `predictions`' log-probability, in their order, on as many
+/// threads as the machine runs at once.
+fn log_probs<T: Copy + Sync>(
+    predictions: &[Prediction<'_, T>],
+    widen: &(impl Fn(T) -> f64 + Sync),
+) -> Vec<LogProb> {
+    let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let share = predictions.len().div_ceil(threads).max(1);
+    let mut log_probs = vec![LogProb(0.0); predictions.len()];
+    thread::scope(|scope| {
+        for (predictions, log_probs) in predictions.chunks(share).zip(log_probs.chunks_mut(share)) {
+            let _ = scope.spawn(move || {
+                for (prediction, log_prob) in predictions.iter().zip(log_probs) {
+                    *log_prob = log_softmax_at(prediction.logits, prediction.next, widen);
+                }
+            });
+        }
+    });
+    log_probs
 }
 
 /// `row`'s log-softmax at `target`, in f64, its maximum subtracted first so
@@ -272,6 +302,29 @@ mod tests {
         let log_probs = next_token_log_probs(&logits, &ids).unwrap();
 
         assert_close(&values(&log_probs), &[0.5_f64.ln()], 1e-12);
+    }
+
+    /// Position `n` favours token 1, the one that follows, by `ln(n + 1)`.
+    #[test]
+    fn a_long_window_is_scored_in_the_order_of_its_tokens() {
+        let favour = |position: u16| f32::from(position + 1).ln();
+        let logits = (0..1000).flat_map(|position| [0.0, favour(position)]).collect();
+        let logits = tensor(&[1, 1000, 2], TensorData::F32(logits));
+        let ids = tensor(&[1, 1000], TensorData::I64(vec![1; 1000]));
+
+        let log_probs = next_token_log_probs(&logits, &ids).unwrap();
+
+        let odds = (1..1000_u16).map(f64::from);
+        let expected: Vec<f64> = odds.map(|odds| (odds / (odds + 1.0)).ln()).collect();
+        assert_close(&values(&log_probs), &expected, 1e-6);
+    }
+
+    #[test]
+    fn a_window_of_one_token_predicts_none() {
+        let logits = tensor(&[1, 1, 2], TensorData::F32(vec![0.0; 2]));
+        let ids = tensor(&[1, 1], TensorData::I64(vec![0]));
+
+        assert_eq!(next_token_log_probs(&logits, &ids), Ok(Vec::new()));
     }
 
     #[test]
