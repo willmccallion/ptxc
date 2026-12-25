@@ -6,6 +6,7 @@ use crate::ops::Op;
 use crate::tensor_type::TensorType;
 use crate::value::{GraphOutputIndex, Use, ValueId, ValueName};
 use ptxc_core::HostTensor;
+use std::sync::Arc;
 use thiserror::Error;
 
 /// A rewrite that would break the graph's invariants.
@@ -68,8 +69,8 @@ impl Rewriter<'_> {
     }
 
     /// Adds a constant tensor; its value has the tensor's type, row-major.
-    pub fn add_constant(&mut self, tensor: HostTensor) -> ValueId {
-        self.graph.push_constant(tensor)
+    pub fn add_constant(&mut self, tensor: impl Into<Arc<HostTensor>>) -> ValueId {
+        self.graph.push_constant(tensor.into())
     }
 
     /// Makes `value` the graph's next output, named as the value is, so a

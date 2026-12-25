@@ -1,11 +1,12 @@
 //! The cached graphs themselves, as text.
 
-use ptxc_core::Dim;
+use ptxc_core::{Dim, HostTensor};
 use ptxc_graph::text::{parse, print};
-use ptxc_graph::{State, ValueName};
+use ptxc_graph::{Graph, State, Value, ValueDef, ValueName};
 use ptxc_graph_opt::cached;
 use ptxc_testkit::decoder::decoder;
 use ptxc_testkit::golden;
+use std::sync::Arc;
 
 /// One layer of attention over positions a cosine places, of two sequences.
 const DECODER: &str = "\
@@ -45,6 +46,23 @@ fn the_output_keeps_the_name_the_model_gave_it() {
 
     let output = cached.outputs().ids().next().unwrap();
     assert_eq!(cached.output_name(output).map(ValueName::as_str), Some("logits"));
+}
+
+/// The constant of `graph` called `name`.
+fn constant(graph: &Graph, name: &str) -> Arc<HostTensor> {
+    let named = |value: &&Value| value.name().map(ValueName::as_str) == Some(name);
+    let (_, value) = graph.values().find(|(_, value)| named(value)).unwrap();
+    let ValueDef::Constant(constant) = value.def() else { panic!("{name} is no constant") };
+    graph.shared_constant(constant)
+}
+
+#[test]
+fn weights_are_shared_with_the_whole_model_and_not_copied() {
+    let whole = parse(DECODER, &[]).unwrap();
+
+    let cached = cached(&whole, Dim::new(1)).unwrap();
+
+    assert!(Arc::ptr_eq(&constant(&whole, "w"), &constant(&cached, "w")));
 }
 
 #[test]

@@ -8,6 +8,7 @@ use crate::value::{
     ConstantId, GraphInputIndex, GraphOutputIndex, Use, Value, ValueDef, ValueId, ValueName,
 };
 use ptxc_core::{HostTensor, IndexVec};
+use std::sync::Arc;
 use thiserror::Error;
 
 /// A node that cannot be added.
@@ -33,7 +34,8 @@ pub enum NodeError {
 pub struct Graph {
     pub(crate) nodes: IndexVec<NodeId, NodeSlot>,
     pub(crate) values: IndexVec<ValueId, Value>,
-    pub(crate) constants: IndexVec<ConstantId, HostTensor>,
+    /// Shared with the graphs made from this one.
+    pub(crate) constants: IndexVec<ConstantId, Arc<HostTensor>>,
     pub(crate) uses: IndexVec<ValueId, Vec<Use>>,
     pub(crate) inputs: IndexVec<GraphInputIndex, ValueId>,
     pub(crate) outputs: IndexVec<GraphOutputIndex, ValueId>,
@@ -66,6 +68,12 @@ impl Graph {
     /// The constant tensor `id`, which must come from this graph.
     pub fn constant(&self, id: ConstantId) -> &HostTensor {
         &self.constants[id]
+    }
+
+    /// The constant tensor `id`, which must come from this graph, for another
+    /// graph to hold without a copy of its elements.
+    pub fn shared_constant(&self, id: ConstantId) -> Arc<HostTensor> {
+        Arc::clone(&self.constants[id])
     }
 
     /// Every place `value`, a value of this graph, is read.
@@ -119,7 +127,7 @@ impl Graph {
         value
     }
 
-    pub(crate) fn push_constant(&mut self, tensor: HostTensor) -> ValueId {
+    pub(crate) fn push_constant(&mut self, tensor: Arc<HostTensor>) -> ValueId {
         let ty = TensorType::new(tensor.dtype(), tensor.shape().clone(), Layout::RowMajor);
         let constant = self.constants.push(tensor);
         self.push_value(ty, ValueDef::Constant(constant))

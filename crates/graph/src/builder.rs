@@ -5,6 +5,7 @@ use crate::ops::Op;
 use crate::tensor_type::{Layout, TensorType};
 use crate::value::{GraphInputIndex, GraphOutputIndex, ValueDef, ValueId, ValueName};
 use ptxc_core::HostTensor;
+use std::sync::Arc;
 
 /// Builds a graph in definition order, applying each op's type rule as its
 /// node is added (D12), so a finished graph is well typed by construction.
@@ -25,8 +26,8 @@ impl GraphBuilder {
     }
 
     /// Adds a constant tensor; its value has the tensor's type, row-major.
-    pub fn add_constant(&mut self, tensor: HostTensor) -> ValueId {
-        self.graph.push_constant(tensor)
+    pub fn add_constant(&mut self, tensor: impl Into<Arc<HostTensor>>) -> ValueId {
+        self.graph.push_constant(tensor.into())
     }
 
     /// Adds a node reading `operands` and returns the values it defines.

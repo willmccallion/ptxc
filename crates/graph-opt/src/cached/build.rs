@@ -136,7 +136,7 @@ impl<'g> Derivation<'g> {
         }
         let made = match (part, self.source.value(value).def()) {
             (Part::Whole, ValueDef::Constant(constant)) => {
-                let whole = self.builder.add_constant(self.source.constant(constant).clone());
+                let whole = self.builder.add_constant(self.source.shared_constant(constant));
                 if let Some(name) = self.source.value(value).name() {
                     self.builder.set_name(whole, name.clone());
                 }
