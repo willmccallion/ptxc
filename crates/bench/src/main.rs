@@ -13,6 +13,7 @@ use clap::{Parser, Subcommand};
 use std::process::ExitCode;
 use suites::conv::{self, ConvArgs};
 use suites::gemm::{self, GemmArgs};
+use suites::generation::{self, GenerationArgs};
 use suites::models::build::{self, BuildArgs};
 use suites::models::tune::{self, TuneArgs};
 use suites::models::{self, ModelsArgs};
@@ -37,6 +38,8 @@ enum Command {
     Tune(TuneArgs),
     /// How long each target model's case takes to compile and load.
     Build(BuildArgs),
+    /// Qwen3-0.6B reading prompts and writing tokens.
+    Generation(GenerationArgs),
 }
 
 fn main() -> ExitCode {
@@ -51,6 +54,9 @@ fn main() -> ExitCode {
             Command::Tune(args) => tune::run(&args, &repository).map_err(|error| error.to_string()),
             Command::Build(args) => {
                 build::run(&args, &repository).map_err(|error| error.to_string())
+            }
+            Command::Generation(args) => {
+                generation::run(&args, &repository).map_err(|error| error.to_string())
             }
         });
     match outcome {
