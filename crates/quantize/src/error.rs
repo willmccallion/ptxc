@@ -1,6 +1,6 @@
 //! Why a model cannot be quantized.
 
-use ptxc_core::{Axis, DType, QuantError, TensorError};
+use ptxc_core::{Axis, DType, Dim, QuantError, TensorError};
 use ptxc_graph::{TypeError, ValueName};
 use ptxc_interp::InterpError;
 use ptxc_onnx::{ExportError, ImportError};
@@ -37,15 +37,35 @@ pub enum QuantizeError {
     #[error("the weights of a model with a {0} node cannot be quantized")]
     NestedGraph(String),
     /// A model of an opset whose `DequantizeLinear` cannot give its weights'
-    /// type.
-    #[error("weights of {dtype:?} quantize from opset {needed}, but the model is of opset {opset}")]
+    /// type from the quantized one.
+    #[error(
+        "weights of {weights:?} quantize to {grid:?} from opset {needed}, but the model is of \
+         opset {opset}"
+    )]
     Opset {
         /// The model's opset.
         opset: i64,
         /// The first opset that can.
         needed: i64,
         /// The weights' type.
-        dtype: DType,
+        weights: DType,
+        /// The quantized type.
+        grid: DType,
+    },
+    /// A weight matrix whose inputs calibration did not see.
+    #[error("{} has no moments, which int4 weights that multiply it are rounded for", .0.as_str())]
+    UnseenInputs(ValueName),
+    /// Moments that are not a sum of `xᵀx`, or are of inputs that were all
+    /// zero.
+    #[error("input moments must be f32 sums of xᵀx, for inputs that were not all zero")]
+    Moments,
+    /// Moments of more or fewer inputs than a weight matrix has.
+    #[error("moments of {} inputs are for no weights of {}", .moments.get(), .inputs.get())]
+    InputCount {
+        /// How many inputs the moments are of.
+        moments: Dim,
+        /// How many the weights have.
+        inputs: Dim,
     },
     /// Weights that are not floats, or a bias that is not f32.
     #[error("weights of {0:?} cannot be quantized")]
