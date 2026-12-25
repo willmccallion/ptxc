@@ -52,7 +52,7 @@ mod gpu {
     fn qwen3_answers_and_remembers_what_it_was_told() {
         let messages = "My name is Ada. What is the capital of France?\n\nWhat is my name?\n";
 
-        let (replies, shown) = said(messages, &["--no-think"]);
+        let (replies, shown) = said(messages, &["--no-think", "--top-k", "1"]);
 
         assert!(replies.contains("Paris") && replies.contains("Ada"), "{replies}\n{shown}");
         assert!(!replies.contains("think>"), "{replies}");
@@ -65,7 +65,7 @@ mod gpu {
         let story = "Remember this: the sky is blue and the grass is green. ".repeat(12);
         let messages = format!("My name is Ada. {story}\n{story}\nWhat is my name?\n");
 
-        let (replies, shown) = said(&messages, &["--no-think", "--context", "900"]);
+        let (replies, shown) = said(&messages, &["--no-think", "--top-k", "1", "--context", "900"]);
 
         assert_eq!(shown.matches("tokens/s").count(), 3, "{shown}");
         assert!(!replies.lines().last().unwrap().contains("Ada"), "{replies}\n{shown}");

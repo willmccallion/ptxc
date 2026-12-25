@@ -1,6 +1,6 @@
 //! One module per subcommand.
 
-mod chat;
+pub(crate) mod chat;
 mod check_model;
 mod compile;
 mod conformance;

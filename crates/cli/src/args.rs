@@ -1,5 +1,6 @@
 //! Command-line arguments: clap derive, one subcommand per command.
 
+use crate::commands::chat::sampler::{Temperature, TopP};
 use clap::{Parser, Subcommand, ValueEnum};
 use ptxc_core::Dim;
 use std::num::NonZeroUsize;
@@ -63,6 +64,21 @@ pub(crate) struct ChatArgs {
     /// Answers without thinking first.
     #[arg(long)]
     pub(crate) no_think: bool,
+    /// How evenly tokens are drawn: near 0, almost always the likeliest.
+    /// This and the two below default to what Qwen3 comes with.
+    #[arg(long, default_value = "0.6")]
+    pub(crate) temperature: Temperature,
+    /// Draws only from this many of the likeliest tokens; 1 takes the
+    /// likeliest each time.
+    #[arg(long, value_name = "TOKENS", default_value = "20")]
+    pub(crate) top_k: NonZeroUsize,
+    /// Draws only from the likeliest tokens that make up this share of the
+    /// probability.
+    #[arg(long, value_name = "SHARE", default_value = "0.95")]
+    pub(crate) top_p: TopP,
+    /// Draws the same tokens each time; without it they differ.
+    #[arg(long)]
+    pub(crate) seed: Option<u64>,
 }
 
 /// `ptxc quantize`'s arguments.
