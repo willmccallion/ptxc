@@ -17,6 +17,7 @@ use ptxc_schedule::{default_schedule, default_sketch};
 use ptxc_target::MmaShape;
 use ptxc_testkit::families::cases::single_node;
 use ptxc_testkit::lowered::run_lowered;
+use ptxc_testkit::scaled_weights::{ScaledProduct, Scales};
 use ptxc_testkit::tensorized::{Operands, exact_inputs, product, stored_product};
 use std::sync::Arc;
 
@@ -85,6 +86,27 @@ fn a_bf16_product_by_integer_weights_matches_the_interpreter_exactly() {
             assert_eq!(kernel.multiplies_on_tensor_cores(), !few_rows, "{case}");
             let _outputs =
                 match_interpreter_exactly(&kernel, &exact_inputs(&compute), &case).unwrap();
+        }
+    }
+}
+
+/// Bf16 products by integer weights, each times the scale of its block, on
+/// tensor cores and, for few rows, on warps whose lanes read int4 weights a
+/// word at a time (D177, D180).
+#[test]
+fn a_bf16_product_by_scaled_weights_matches_the_interpreter_exactly() {
+    for extents in [[1, 96, 1024], [3, 50, 264], [4, 30, 100], [100, 100, 100]] {
+        for weights in [DType::I4, DType::I8] {
+            for order in [TileOrder::RowMajor, TileOrder::Transposed] {
+                let scales = Scales::Blocks(32);
+                let compute =
+                    ScaledProduct { float: DType::Bf16, weights, extents, order, scales }.compute();
+                let kernel = default_schedule(Arc::clone(&compute), &target()).unwrap().lower();
+                let case = format!("{extents:?}, {weights:?} b {order:?}");
+
+                let _outputs =
+                    match_interpreter_exactly(&kernel, &exact_inputs(&compute), &case).unwrap();
+            }
         }
     }
 }

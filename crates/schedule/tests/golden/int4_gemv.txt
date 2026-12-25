@@ -1,0 +1,57 @@
+kernel product(%a: bf16[1024] read, %b: i8[49152] read, %s: bf16[3072] read, %out: f32[96] write)
+  grid(24, 1, 1) block(32, 4, 1) smem 0
+  %j.0 = blockIdx.x
+  %j.1 = threadIdx.y
+  %k.1 = threadIdx.x
+  alloc %acc: f32[1] local {
+    alloc %theirs: f32[1] local {
+      for %i in 1 unroll {
+        %acc[%i] = 0.0:f32
+      }
+      alloc %a_local: bf16[8] local {
+        alloc %b_local: bf16[8] local {
+          for %k.0 in 4 {
+            alloc %a_bytes: bf16[8] local {
+              for %a_run in 8 vectorize {
+                %a_bytes[0 * 8 + %a_run] = %a[%k.1 * 8 + %k.0 * 256 + %a_run]
+              }
+              for %a_run in 8 unroll {
+                %a_local[0 + %a_run] = %a_bytes[0 * 8 + %a_run]
+              }
+            }
+            alloc %b_bytes: i8[4] local {
+              alloc %s_run: bf16[1] local {
+                for %b_run in 4 vectorize {
+                  %b_bytes[0 * 4 + %b_run] = %b[%j.1 * 512 + %j.0 * 2048 + %k.1 * 4 + %k.0 * 128 + %b_run]
+                }
+                %s_run[0 + 0] = %s[%j.1 * 32 + %j.0 * 128 + %k.0 * 8 + floordiv(%k.1 * 8, 32)]
+                for %b_run in 8 unroll {
+                  %b_local[0 + %b_run] = cast<bf16>(mul(cast<f32>(int4(%b_bytes[floordiv(%b_run, 2)], floormod(%b_run, 2))), cast<f32>(%s_run[0])))
+                }
+              }
+            }
+            for %k.2 in 8 unroll {
+              for %i in 1 unroll {
+                %acc[%i] = fma(cast<f32>(%a_local[%i * 8 + %k.2]), cast<f32>(%b_local[%k.2]), %acc[%i])
+              }
+            }
+          }
+        }
+      }
+      for %i in 1 unroll {
+        %theirs[0] <- shuffle_down %acc[%i] by 16
+        %acc[%i] = add(%acc[%i], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[%i] by 8
+        %acc[%i] = add(%acc[%i], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[%i] by 4
+        %acc[%i] = add(%acc[%i], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[%i] by 2
+        %acc[%i] = add(%acc[%i], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[%i] by 1
+        %acc[%i] = add(%acc[%i], %theirs[0])
+        if %k.1 < 1 {
+          %out[%i * 96 + %j.1 + %j.0 * 4] = %acc[%i]
+        }
+      }
+    }
+  }

@@ -13,6 +13,7 @@ use ptxc_loop::{
 };
 use ptxc_schedule::{default_schedule, default_sketch};
 use ptxc_target::{SmVersion, Target, preset};
+use ptxc_testkit::golden;
 use ptxc_testkit::scaled_weights::{ScaledProduct, Scales};
 use ptxc_testkit::tensorized::exact_inputs;
 use std::sync::Arc;
@@ -74,6 +75,44 @@ fn a_row_by_scaled_weights_stored_depth_innermost_takes_a_warp_for_each_column()
     let compute = ScaledProduct { extents: [1, 96, 64], ..INT4 }.compute();
 
     assert_eq!(default_sketch(&compute, &target()).rule(), "warp_gemv");
+}
+
+#[test]
+fn a_lane_reads_a_word_of_the_int4_weights_of_a_row_and_their_one_scale() {
+    let compute = ScaledProduct { extents: [1, 96, 1024], ..INT4 }.compute();
+
+    let kernel = default_schedule(Arc::clone(&compute), &target()).unwrap().lower();
+
+    let text = print_kernel(&kernel);
+    golden::check("int4_gemv.txt", &text).unwrap();
+    let [tiled, serial] = tiled_and_serial(&compute, &exact_inputs(&compute));
+    assert_eq!(tiled, serial);
+}
+
+#[test]
+fn rows_by_words_of_int4_weights_that_leave_lanes_idle_match_the_serial_schedule() {
+    let compute = ScaledProduct { extents: [3, 5, 32 * 8 + 8], ..INT4 }.compute();
+
+    assert_eq!(default_sketch(&compute, &target()).rule(), "warp_gemv");
+    let [tiled, serial] = tiled_and_serial(&compute, &exact_inputs(&compute));
+    assert_eq!(tiled, serial);
+}
+
+/// Whether the default schedule of a row by `weights` and `depth` holds what
+/// a lane reads in registers.
+fn holds_words(weights: DType, depth: u64) -> bool {
+    let compute = ScaledProduct { weights, extents: [1, 96, depth], ..INT4 }.compute();
+    let schedule = default_schedule(compute, &target()).unwrap();
+    !schedule.loops().local_caches().is_empty()
+}
+
+#[test]
+fn a_lane_reads_words_only_of_weights_that_share_bytes_and_fill_them_for_every_lane() {
+    assert!(holds_words(DType::I4, 32 * 8));
+    assert!(holds_words(DType::I4, 32 * 8 + 8));
+    assert!(!holds_words(DType::I4, 32 * 8 - 8), "a lane would have none");
+    assert!(!holds_words(DType::I4, 32 * 8 + 4), "the last word is half full");
+    assert!(!holds_words(DType::I8, 1024), "no two share a byte");
 }
 
 #[test]
