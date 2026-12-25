@@ -1,6 +1,7 @@
 //! Constant folding by running the reference interpreter on constant
 //! subgraphs.
 
+use super::weights::reads_stored_weights;
 use crate::pass::{Pass, PassError, PassReport};
 use ptxc_core::{ByteSize, DType, Shape, SizeError};
 use ptxc_graph::{Graph, Node, NodeId, TensorType, Use, ValueDef, ValueId};
@@ -26,6 +27,11 @@ const SMALL_RESULT: ByteSize = ByteSize::new(4096);
 /// than the constants only it reads, which folding frees, or than
 /// `SMALL_RESULT`. A cone that does not fit is folded node by node under
 /// the same rule.
+///
+/// The transposes [`StoreWeightsDepthInnermost`](super::StoreWeightsDepthInnermost)
+/// reads products' weights through are left. They run inside the products, and
+/// folding them would undo that pass where the pipeline runs again, as it does
+/// on each program of a decoder.
 #[derive(Clone, Copy, Debug)]
 pub struct ConstFold;
 
@@ -39,6 +45,9 @@ impl Pass for ConstFold {
         for cone in cones(graph, &graph.topological_order()?) {
             let whole = fits(graph, &cone, &cone_results(graph, &cone))?;
             for &node in &cone {
+                if reads_stored_weights(graph, node) {
+                    continue;
+                }
                 let outputs = graph.node(node).map(|n| n.outputs().iter().copied().collect());
                 let outputs: Vec<ValueId> = outputs.unwrap_or_default();
                 if whole || fits(graph, &[node], &outputs)? {

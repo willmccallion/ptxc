@@ -4,7 +4,7 @@
 use crate::{graph, run};
 use ptxc_core::{Dim, Evaluate, HostTensor, Shape};
 use ptxc_graph_opt::{
-    GreedyPartitioner, Partitioner, Pass, PassReport, StoreWeightsDepthInnermost,
+    ConstFold, GreedyPartitioner, Partitioner, Pass, PassReport, StoreWeightsDepthInnermost,
 };
 use ptxc_interp::Interpreter;
 
@@ -252,4 +252,31 @@ fn weights_one_product_dequantizes_and_another_casts_are_stored_once() {
     assert_eq!(after.matches("const ").count(), 1, "{after}");
     let cast = "  %5 = transpose<permutation=[1, 0]> %0 : i4[4, 2]\n  %6 = cast<to=bf16> %5 : bf16[4, 2]\n";
     assert!(after.contains(cast), "{after}");
+}
+
+#[test]
+fn a_second_run_of_the_pipeline_leaves_stored_weights_as_they_are() {
+    let (stored, _) = run(&StoreWeightsDepthInnermost, &product(""));
+
+    let (after, report) = run(&ConstFold, &stored);
+
+    assert_eq!(after, stored);
+    assert_eq!(report, PassReport { changed: false });
+}
+
+#[test]
+fn a_transpose_that_other_ops_read_too_is_folded() {
+    let text = "\
+graph(%a: i8[2, 4], %b: i8[4, 3]) {
+  %0 = const i8[3, 4] [12, -50, 91, 7, -7, 18, -2, 25, 33, 4, -64, -11]
+  %1 = transpose<permutation=[1, 0]> %0 : i8[4, 3]
+  %2 = matmul_integer<a=[0], b=[0]> %a, %1 : i32[2, 3]
+  %3 = add %b, %1 : i8[4, 3]
+  return %2, %3
+}
+";
+
+    let (after, _) = run(&ConstFold, text);
+
+    assert!(!after.contains("transpose"), "{after}");
 }
