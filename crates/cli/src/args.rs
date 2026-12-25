@@ -106,6 +106,19 @@ pub(crate) enum Method {
     Entropy,
     /// The clip whose int8 grid is nearest the values in squared error.
     Mse,
+    /// `SmoothQuant`, for language models: weight matrices in int8, and what
+    /// they multiply too, each input's scale balanced against its weights'.
+    /// Values that int8 holds too coarsely stay in float.
+    SmoothQuant,
+}
+
+/// A way to pick an activation's threshold from its values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ThresholdMethod {
+    MinMax,
+    Percentile,
+    Entropy,
+    Mse,
 }
 
 impl Method {
@@ -116,6 +129,19 @@ impl Method {
             Self::Percentile => "percentile",
             Self::Entropy => "entropy",
             Self::Mse => "mse",
+            Self::SmoothQuant => "smooth-quant",
+        }
+    }
+
+    /// How the method picks thresholds, unless it quantizes each input on a
+    /// scale of its own.
+    pub(crate) const fn threshold(self) -> Option<ThresholdMethod> {
+        match self {
+            Self::MinMax => Some(ThresholdMethod::MinMax),
+            Self::Percentile => Some(ThresholdMethod::Percentile),
+            Self::Entropy => Some(ThresholdMethod::Entropy),
+            Self::Mse => Some(ThresholdMethod::Mse),
+            Self::SmoothQuant => None,
         }
     }
 }
@@ -379,7 +405,7 @@ impl Backend {
 
 #[cfg(test)]
 mod tests {
-    use super::Method;
+    use super::{Method, ThresholdMethod};
     use clap::ValueEnum;
 
     #[test]
@@ -388,5 +414,18 @@ mod tests {
             let spelled = method.to_possible_value().unwrap();
             assert_eq!(method.name(), spelled.get_name());
         }
+    }
+    #[test]
+    fn every_method_but_smooth_quant_picks_thresholds() {
+        let picked = Method::value_variants().iter().map(|method| method.threshold());
+
+        let expected = [
+            Some(ThresholdMethod::MinMax),
+            Some(ThresholdMethod::Percentile),
+            Some(ThresholdMethod::Entropy),
+            Some(ThresholdMethod::Mse),
+            None,
+        ];
+        assert!(picked.eq(expected));
     }
 }
