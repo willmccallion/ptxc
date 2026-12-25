@@ -10,7 +10,7 @@ use ptxc_onnx_proto::{GraphProto, NodeProto, TensorProto};
 use std::collections::{HashMap, HashSet};
 
 pub(crate) const ROWS: Axis = Axis::new(0);
-const COLUMNS: Axis = Axis::new(1);
+pub(crate) const COLUMNS: Axis = Axis::new(1);
 
 /// The axis order that swaps a matrix's rows and columns.
 const SWAPPED: [i64; 2] = [1, 0];
