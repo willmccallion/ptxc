@@ -11,10 +11,12 @@ use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
+mod conversations;
 mod parts;
 mod sentences;
 mod windows;
 
+pub use conversations::Conversations;
 pub use parts::ImageParts;
 pub use sentences::{SENTENCE, SentenceParts};
 pub use windows::{LanguageModel, TextWindows, WINDOW};
@@ -226,6 +228,10 @@ pub enum Tool {
     /// PyTorch on the GPU, running the module a language model was exported
     /// from, as the log-probability it gives each next token (D123).
     PyTorchLogProbs(Export),
+    /// PyTorch on the GPU, running the module a language model was exported
+    /// from, as the reply it writes greedily and the logits it takes each
+    /// token by.
+    PyTorchGreedy(Export),
 }
 
 impl Tool {
@@ -235,26 +241,20 @@ impl Tool {
             Self::OnnxRuntime => "ort-",
             Self::PyTorch(_) => "torch-",
             Self::PyTorchLogProbs(_) => "log-probs-torch-",
+            Self::PyTorchGreedy(_) => "greedy-torch-",
         }
     }
 
     /// The command that caches the tool's outputs for `model` on `inputs`.
     fn command(self, model: &Path, inputs: &Path) -> String {
+        let (tool, model) = match self {
+            Self::OnnxRuntime => ("", model.display().to_string()),
+            Self::PyTorch(export) => ("--tool torch ", export.name()),
+            Self::PyTorchLogProbs(export) => ("--tool torch-log-probs ", export.name()),
+            Self::PyTorchGreedy(export) => ("--tool torch-greedy ", export.name()),
+        };
         let inputs = inputs.display();
-        match self {
-            Self::OnnxRuntime => baselines_command(&format!(
-                "reference --model {} --inputs {inputs}",
-                model.display()
-            )),
-            Self::PyTorch(export) => baselines_command(&format!(
-                "reference --tool torch --model {} --inputs {inputs}",
-                export.name()
-            )),
-            Self::PyTorchLogProbs(export) => baselines_command(&format!(
-                "reference --tool torch-log-probs --model {} --inputs {inputs}",
-                export.name()
-            )),
-        }
+        baselines_command(&format!("reference {tool}--model {model} --inputs {inputs}"))
     }
 }
 

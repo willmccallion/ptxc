@@ -1,10 +1,14 @@
-"""The conversations `ptxc chat` is checked on, laid out by the chat template
-that comes with Qwen3, whose tokens ptxc's own layout must equal (D185)."""
+"""The conversations `ptxc chat` is checked on: laid out by the chat template
+that comes with Qwen3, whose tokens ptxc's own layout must equal (D185), and
+replied to greedily by PyTorch, whose tokens ptxc's model must pick."""
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
-from . import tokenizer, wikitext
+import numpy as np
+
+from . import inputs, tokenizer, wikitext
 
 #: A passage longer than the shortest prompt program reads at once.
 PASSAGE = (
@@ -84,6 +88,16 @@ def rendered(model: str) -> list[str]:
         )
         for conversation in CONVERSATIONS
     ]
+
+
+def write_parts(out: Path, model: str) -> None:
+    """`model`'s tokens for each conversation, as input sets of one sequence
+    each, `out/part-<k>`."""
+    reader = tokenizer.loaded(tokenizer.read(model))
+    for part, text in enumerate(rendered(model)):
+        ids = np.array([reader.encode(text).ids], dtype=np.int64)
+        description = {"kind": "conversation", "model": model, "text": text}
+        inputs.write_set(out / f"part-{part:03}", [ids], description)
 
 
 def cases(small: tokenizer.Description, texts: list[str]) -> list[dict[str, Any]]:

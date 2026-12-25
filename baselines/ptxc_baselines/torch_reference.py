@@ -2,7 +2,8 @@
 run on the GPU on an input set, cached beside ONNX Runtime's as
 `torch-<version>/` under the exported file's key (TESTING.md). For GPT-2's
 perplexity, each next token's log-probability is cached instead, as
-`log-probs-torch-<version>/` (D123)."""
+`log-probs-torch-<version>/` (D123), and for Qwen3's conversations, the reply
+it writes greedily, as `greedy-torch-<version>/`."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -15,6 +16,9 @@ from . import models
 from .inputs import read_set
 from .paths import model_path
 from .reference import provenance, tool_dir, write_manifest, write_outputs
+
+#: The most tokens of a greedy reply.
+REPLY = 64
 
 
 def accumulate_in_f32() -> None:
@@ -77,6 +81,24 @@ def log_probs(module: torch.nn.Module, windows: np.ndarray, device: str) -> np.n
     return np.stack(rows)
 
 
+def greedy(
+    module: torch.nn.Module, prompt: np.ndarray, ends: list[int], device: str
+) -> list[np.ndarray]:
+    """The reply `module`, a language model's logits, writes after `prompt`,
+    `[1, tokens]`, taking the likeliest token each time, up to one of `ends`
+    or `REPLY` tokens; and the logits each was taken by, `[reply, vocabulary]`.
+    Everything is read again for each token, so no cache is trusted."""
+    module = module.to(device)
+    tokens = torch.from_numpy(np.array(prompt)).to(device)
+    taken_by = []
+    with torch.no_grad():
+        while len(taken_by) < REPLY and not (taken_by and int(tokens[0, -1]) in ends):
+            logits = module(tokens)[0, -1]
+            taken_by.append(logits)
+            tokens = torch.cat([tokens, logits.argmax().reshape(1, 1)], dim=1)
+    return [host_array(tokens[0, prompt.shape[1] :]), host_array(torch.stack(taken_by))]
+
+
 #: What a reference computes from the exported module and the set's
 #: tensors: its outputs, and their names.
 Compute = Callable[[models.Export, list[np.ndarray]], tuple[list[np.ndarray], list[str]]]
@@ -101,6 +123,17 @@ def cache_log_probs(name: str, inputs: Path) -> Path:
         return [log_probs(spec.module, tensors[0], "cuda")], ["log_probs"]
 
     return cache_computed(name, inputs, "log-probs-torch-", outputs)
+
+
+def cache_greedy(name: str, inputs: Path) -> Path:
+    """Computes and caches the greedy reply of the exported language model
+    `name`, such as `qwen3-bf16`, to the conversation in `inputs`, on GPU 0."""
+
+    def outputs(spec: models.Export, tensors: list[np.ndarray]):
+        ends = spec.module.model.generation_config.eos_token_id
+        return greedy(spec.module, tensors[0], ends, "cuda"), ["tokens", "logits"]
+
+    return cache_computed(name, inputs, "greedy-torch-", outputs)
 
 
 def cache_computed(name: str, inputs: Path, prefix: str, compute: Compute) -> Path:

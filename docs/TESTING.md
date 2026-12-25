@@ -261,7 +261,20 @@ uv run --project baselines ptxc-baselines tokenizer-golden
 cargo test --release -p ptxc-tokenizer -- --ignored
 ```
 
-With both, `ptxc chat` is checked to answer, remember and forget:
+Its greedy replies to eight fixed conversations are checked against PyTorch's.
+PyTorch reads everything again for each token, so its replies rest on no cache
+of its own; ptxc reads them through its cache, and each token it finds
+likeliest is PyTorch's, or one whose logit PyTorch puts at most two steps of
+bf16 below (D186):
+
+```
+uv run --project baselines ptxc-baselines conversations --model qwen3
+uv run --project baselines ptxc-baselines reference --tool torch-greedy --model qwen3-bf16 --inputs conversations-qwen3
+cargo test --release -p ptxc-runtime --features gpu --test gpu -- --ignored greedy
+```
+
+With the export and the tokenizer, `ptxc chat` is checked to answer, remember
+and forget:
 
 ```
 cargo test --release -p ptxc-cli --features gpu --test model -- --ignored qwen3

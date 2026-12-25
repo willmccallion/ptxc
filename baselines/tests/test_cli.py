@@ -151,7 +151,7 @@ def test_references_are_cached_for_each_part_of_a_set(monkeypatch, tmp_path):
     for part in ["part-001", "part-000"]:
         (tmp_path / "set" / part).mkdir(parents=True)
     cached = []
-    monkeypatch.setattr(cli.torch_reference, "cache", lambda _, part: cached.append(part) or part)
+    monkeypatch.setitem(cli.TORCH_REFERENCES, "torch", lambda _, part: cached.append(part) or part)
     args = cli.parse(["reference", "--model", "resnet50-f16", "--inputs", str(tmp_path / "set")])
     args.tool = "torch"
 
