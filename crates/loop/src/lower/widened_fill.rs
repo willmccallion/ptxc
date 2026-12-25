@@ -1,28 +1,34 @@
 //! A thread's copy of a run of a widened tile (D172): the run's bytes
-//! loaded into registers as one vector access, each cast there, and the
-//! run stored as another, as `cp.async` copies a run of a tile that holds
-//! its input's own type.
+//! loaded into registers as one vector access, each element unpacked and
+//! cast there, and the run stored as another, as `cp.async` copies a run of
+//! a tile that holds its input's own type.
 
 use super::cache::Tile;
 use super::context::Lowerer;
 use super::fill::{Run, RunPlace, guarded_by, rounds};
+use super::packed::in_memory;
 use crate::compute::Scalar;
 use crate::expr::ExprId;
 use crate::stmt::{BufferId, ForKind, MemScope, Stmt, ValueExpr};
 use ptxc_core::float::Overflow;
-use ptxc_core::{ByteDType, Dim};
+use ptxc_core::{ByteDType, DType, Dim, ElementCount};
 
-/// The elements a thread widens at once where a tile allows, longest first:
-/// 8 or 4 bytes of its input.
+/// The elements a thread widens at once where a tile allows, longest first.
 const RUNS: [u64; 2] = [8, 4];
 
 /// The bytes the widest vector store moves.
 const VECTOR_BYTES: u64 = 16;
 
-/// The elements a thread may widen at once into a tile that holds `held`,
-/// longest first.
-pub(super) fn widened_runs(held: ByteDType) -> impl Iterator<Item = u64> {
-    RUNS.into_iter().filter(move |run| run * held.element_size().get() <= VECTOR_BYTES)
+/// The bits the narrowest vector load moves: one register's.
+const WORD_BITS: u64 = 32;
+
+/// The elements, `stored` in its input, that a thread may widen at once into
+/// a tile that holds `held`, longest first: a run is at least a word there,
+/// and at most a vector in the tile.
+pub(super) fn widened_runs(stored: DType, held: ByteDType) -> impl Iterator<Item = u64> {
+    RUNS.into_iter().filter(move |run| {
+        run * stored.bits().get() >= WORD_BITS && run * held.element_size().get() <= VECTOR_BYTES
+    })
 }
 
 /// The fill of a widened tile in two parts, so other work can run between
@@ -78,27 +84,31 @@ impl Lowerer<'_, '_> {
         SplitFill { bytes, load, store }
     }
 
-    /// Registers for `size` elements of `tile`'s input.
+    /// Registers for `size` elements of `tile`'s input, packed as there.
     fn run_bytes(&mut self, tile: &Tile, size: u64) -> BufferId {
         let input = &self.compute.inputs()[tile.tensor];
-        let (name, stored) = (format!("{}_bytes", input.name), input.dtype);
-        self.scratch(&name, stored, MemScope::Local, size)
+        let name = format!("{}_bytes", input.name);
+        let (dtype, size) = in_memory(input.dtype, ElementCount::new(size));
+        self.scratch(&name, dtype.get(), MemScope::Local, size.get())
     }
 
     /// `held` loaded from `place`'s source, or zeros where it lies outside
     /// the input.
     fn load_run(&mut self, tile: &Tile, held: HeldRun, place: RunPlace) -> Stmt {
         let RunPlace { source: (source, position), in_input, .. } = place;
+        let stored = self.compute.inputs()[tile.tensor].dtype;
+        let (dtype, length) = in_memory(stored, ElementCount::new(held.length));
+        let [first, position] = [held.first, position].map(|at| self.packed_index(stored, at));
         let mut steps = Vec::new();
         if !in_input.is_empty() {
-            let zero = ValueExpr::Const(Scalar::zero(self.compute.inputs()[tile.tensor].dtype));
-            steps.push(self.each_of_run(tile, held.length, ForKind::Vectorized, |this, at| {
-                let index = this.kernel.exprs.add(held.first, at);
+            let zero = ValueExpr::Const(Scalar::zero(dtype.get()));
+            steps.push(self.each_of_run(tile, length.get(), ForKind::Vectorized, |this, at| {
+                let index = this.kernel.exprs.add(first, at);
                 Stmt::Store { buffer: held.bytes, index, value: zero }
             }));
         }
-        let load = self.each_of_run(tile, held.length, ForKind::Vectorized, |this, at| {
-            let index = this.kernel.exprs.add(held.first, at);
+        let load = self.each_of_run(tile, length.get(), ForKind::Vectorized, |this, at| {
+            let index = this.kernel.exprs.add(first, at);
             let from = this.kernel.exprs.add(position, at);
             let value = ValueExpr::Load { buffer: source, index: from };
             Stmt::Store { buffer: held.bytes, index, value }
@@ -111,9 +121,11 @@ impl Lowerer<'_, '_> {
     fn store_run(&mut self, tile: &Tile, held: HeldRun, target: ExprId) -> Stmt {
         let name = format!("{}_wide", self.compute.inputs()[tile.tensor].name);
         let wide = self.scratch(&name, tile.held.get(), MemScope::Local, held.length);
+        let stored = self.compute.inputs()[tile.tensor].dtype;
         let widen = self.each_of_run(tile, held.length, ForKind::Unrolled, |this, at| {
             let index = this.kernel.exprs.add(held.first, at);
-            let value = this.widened(tile, ValueExpr::Load { buffer: held.bytes, index });
+            let element = this.packed_element((held.bytes, stored), index);
+            let value = this.widened(tile, element);
             Stmt::Store { buffer: wide, index: at, value }
         });
         let store = self.each_of_run(tile, held.length, ForKind::Vectorized, |this, at| {

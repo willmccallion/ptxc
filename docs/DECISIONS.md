@@ -4585,7 +4585,9 @@ the old one.
     half, as ONNX orders them.
   - A kernel's buffer of them holds the pairs as `i8`s, and lowering turns a
     load into `ValueExpr::Int4`, one half of a loaded pair. Schedules work on
-    elements, and the PTX writer on bytes; only lowering knows both.
+    elements, and the PTX writer on bytes; only lowering knows both. A
+    widened tile (D172) takes eight at once: one word loaded, its elements
+    unpacked and cast in registers, and one vector stored.
   - 4-bit integers are storage only, as FP8 is: they reach arithmetic through
     `Cast`, and ONNX's arithmetic ops take none either.
 - **Limit:** kernels never write 4-bit elements, since two threads would

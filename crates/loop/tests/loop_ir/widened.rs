@@ -75,23 +75,28 @@ fn bf16_instruction() -> MmaInstruction {
 }
 
 /// The bf16 product over `extents` of `a`, stored in bf16, and `b`, stored
-/// in `i8`, tensorized as `layout` with `b`'s tile not yet widened.
-fn byte_weights(extents: [u64; 3], layout: Layout) -> (Arc<ComputeDef>, Schedule<Open>) {
+/// in `weights`, tensorized as `layout` with `b`'s tile not yet widened.
+fn integer_weights(
+    weights: DType,
+    extents: [u64; 3],
+    layout: Layout,
+) -> (Arc<ComputeDef>, Schedule<Open>) {
     let operands = Operands::matmul(extents, TileOrder::Transposed);
-    let stored = [DType::Bf16, DType::I8];
+    let stored = [DType::Bf16, weights];
     let compute = stored_product(bf16_instruction(), stored, extents, operands);
     let schedule = tensorized(&compute, layout, bf16_instruction());
     (compute, schedule)
 }
 
-/// `byte_weights` with `b`'s tile widened and its steps pipelined over
+/// `integer_weights` with `b`'s tile widened and its steps pipelined over
 /// `stages`.
-fn pipelined_byte_weights(
+fn pipelined_weights(
+    weights: DType,
     extents: [u64; 3],
     layout: Layout,
     stages: u32,
 ) -> (Arc<ComputeDef>, Schedule<Open>) {
-    let (compute, mut schedule) = byte_weights(extents, layout);
+    let (compute, mut schedule) = integer_weights(weights, extents, layout);
     schedule.apply(Primitive::Widen { tensor: b() }).unwrap();
     let steps = schedule.loops().caches()[0].at;
     let stages = StageCount::new(stages).unwrap();
@@ -196,7 +201,7 @@ fn widened_tiles_held_in_registers_keep_an_overhanging_product() {
 fn bf16_rows_by_widened_byte_columns_multiply_on_tensor_cores() {
     for extents in [[32, 16, 32], [40, 21, 35]] {
         let layout = Layout { tiles: [2, 2], warps: 2, ..ONE_TILE };
-        let (compute, mut schedule) = byte_weights(extents, layout);
+        let (compute, mut schedule) = integer_weights(DType::I8, extents, layout);
         schedule.apply(Primitive::Widen { tensor: b() }).unwrap();
 
         let kernel = schedule.clone().validate(&target()).unwrap().lower();
@@ -211,7 +216,7 @@ fn a_thread_widens_a_run_of_eight_bytes_where_the_rows_of_weights_hold_whole_one
     // `b`'s rows run along the depth: 40 holds runs of 8, and overhangs the
     // third 16-deep step; 36 holds none of 8 but of 4, and 35 neither.
     let runs = [40, 36, 35].map(|depth| {
-        let (compute, mut schedule) = byte_weights([32, 16, depth], ONE_TILE);
+        let (compute, mut schedule) = integer_weights(DType::I8, [32, 16, depth], ONE_TILE);
         schedule.apply(Primitive::Widen { tensor: b() }).unwrap();
         let kernel = print_kernel(&lower(schedule.clone()));
         agrees_with_default(&compute, schedule);
@@ -222,8 +227,23 @@ fn a_thread_widens_a_run_of_eight_bytes_where_the_rows_of_weights_hold_whole_one
 }
 
 #[test]
+fn a_thread_unpacks_eight_4_bit_weights_from_the_four_bytes_it_loads() {
+    // Four weights would load as two bytes, less than a register.
+    let runs = [40, 36, 35].map(|depth| {
+        let (compute, mut schedule) = integer_weights(DType::I4, [32, 16, depth], ONE_TILE);
+        schedule.apply(Primitive::Widen { tensor: b() }).unwrap();
+        let kernel = print_kernel(&lower(schedule.clone()));
+        agrees_with_default(&compute, schedule);
+        assert!(kernel.contains("%b_tile: bf16"), "{kernel}");
+        vectorized_loop(&kernel, "b_run")
+    });
+
+    assert_eq!(runs, [Some(4), None, None]);
+}
+
+#[test]
 fn a_pipelined_step_multiplies_between_loading_a_later_steps_bytes_and_storing_them() {
-    let (compute, schedule) = pipelined_byte_weights([32, 16, 96], ONE_TILE, 3);
+    let (compute, schedule) = pipelined_weights(DType::I8, [32, 16, 96], ONE_TILE, 3);
 
     let kernel = print_kernel(&lower(schedule.clone()));
 
@@ -236,13 +256,15 @@ fn a_pipelined_step_multiplies_between_loading_a_later_steps_bytes_and_storing_t
 
 #[test]
 fn pipelined_widened_tiles_filled_in_several_rounds_keep_an_overhanging_product() {
-    for stages in 2..=4 {
-        // 4 tiles of columns are 64 runs of 8 bytes, 2 a thread of one warp.
-        let layout = Layout { tiles: [1, 4], ..ONE_TILE };
-        let (compute, schedule) = pipelined_byte_weights([20, 45, 104], layout, stages);
+    for weights in [DType::I4, DType::I8] {
+        for stages in 2..=4 {
+            // 4 tiles of columns are 64 runs of 8, 2 a thread of one warp.
+            let layout = Layout { tiles: [1, 4], ..ONE_TILE };
+            let (compute, schedule) = pipelined_weights(weights, [20, 45, 104], layout, stages);
 
-        assert!(print_kernel(&lower(schedule.clone())).contains("for %b_fill in 2"));
-        agrees_with_default(&compute, schedule);
+            assert!(print_kernel(&lower(schedule.clone())).contains("for %b_fill in 2"));
+            agrees_with_default(&compute, schedule);
+        }
     }
 }
 
@@ -268,7 +290,7 @@ fn vectorized_loop(kernel: &str, var: &str) -> Option<u64> {
 
 #[test]
 fn a_tile_left_in_bytes_is_not_an_operand_of_a_bf16_instruction() {
-    let (_, schedule) = byte_weights([32, 16, 32], ONE_TILE);
+    let (_, schedule) = integer_weights(DType::I8, [32, 16, 32], ONE_TILE);
 
     let rejected = schedule.validate(&target()).unwrap_err();
 
