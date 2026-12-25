@@ -249,6 +249,9 @@ pub(crate) enum ModelPrecision {
     Bf16Int8,
     /// In bf16 with its matrices in int4 and its embeddings in int8.
     Bf16Int4,
+    /// In bf16 with its weights, and most of what they multiply, in int8, as
+    /// `ptxc quantize --method smooth-quant` makes it.
+    Bf16SmoothInt8,
 }
 
 /// `ptxc fuzz-export`'s arguments.

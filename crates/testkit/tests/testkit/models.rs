@@ -5,8 +5,9 @@ use ptxc_testkit::compare::OutputsMismatch;
 use ptxc_testkit::data::{DataError, Export, Precision};
 use ptxc_testkit::models::{
     BERT_BASE, BERT_BASE_F16, BERT_BASE_FP8, BERT_BASE_INT8, GPT2, GPT2_F16, MLP, ModelCheck,
-    QWEN3, QWEN3_BF16, QWEN3_BF16_INT4, QWEN3_BF16_INT8, QWEN3_F32_INT8, RESNET50, RESNET50_F16,
-    RESNET50_FP8, RESNET50_INT8, RESNET50_UNFOLDED, bert_base_against_pytorch, quantized,
+    QWEN3, QWEN3_BF16, QWEN3_BF16_INT4, QWEN3_BF16_INT8, QWEN3_BF16_SMOOTH_INT8, QWEN3_F32_INT8,
+    RESNET50, RESNET50_F16, RESNET50_FP8, RESNET50_INT8, RESNET50_UNFOLDED,
+    bert_base_against_pytorch, quantized,
 };
 use ptxc_testkit::reference::{ReferenceError, Tool};
 
@@ -53,6 +54,7 @@ fn qwen3_s_quantized_weights_are_named_after_the_type_it_computes_in() {
     assert_eq!(QWEN3_F32_INT8.export.name(), "qwen3-f32-int8");
     assert_eq!(QWEN3_BF16_INT8.name(), "qwen3-bf16-int8");
     assert_eq!(QWEN3_BF16_INT4.name(), "qwen3-bf16-int4");
+    assert_eq!(QWEN3_BF16_SMOOTH_INT8.name(), "qwen3-bf16-smooth-int8");
 }
 
 #[test]

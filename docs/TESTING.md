@@ -178,7 +178,7 @@ A tolerance is never loosened to make a single test pass.
 | ResNet-50 | ImageNet validation subset (fixed list of 5,000 images) | top-1 | PyTorch, same weights and preprocessing | within 0.1 points (f16); quantized: see below |
 | BERT-base | fixed set of 256 sequences | final hidden states and pooled output | PyTorch | per-dtype tolerance |
 | GPT-2 124M | WikiText-2 test split | perplexity | PyTorch | within 0.5% |
-| Qwen3-0.6B | WikiText-2 test split | perplexity | PyTorch (bf16) | bf16 within 0.5%, int8 weights within 1%, int4 within 5% |
+| Qwen3-0.6B | WikiText-2 test split | perplexity | PyTorch (bf16) | bf16 within 0.5%, int8 weights or products within 1%, int4 within 5% |
 | Qwen3-0.6B | one random sequence of 128 tokens | every position's logits | ORT (f32), PyTorch (bf16) | per-dtype tolerance |
 | MLP | random inputs | outputs | interpreter and PyTorch | per-dtype tolerance |
 
@@ -352,9 +352,9 @@ D123):
   Each next token's log-probability is taken in f64 from ptxc's logits as
   each part runs, and PyTorch's are cached.
 - **Qwen3-0.6B:** the same in 292 windows of its own tokens (D173): in bf16
-  within 0.5% of PyTorch's, and with int8 weights within 1%, or int4 ones
-  within 5% (D181), of PyTorch's bf16 model, which is what quantizing them
-  costs.
+  within 0.5% of PyTorch's; with int8 weights, or int8 products (D182),
+  within 1%; and with int4 weights within 5% (D181). All are against PyTorch's
+  bf16 model, so the difference is what quantizing costs.
 
 The validation images come from Hugging Face's `ILSVRC/imagenet-1k`
 (accept ImageNet's terms there first), downloaded into

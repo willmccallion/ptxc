@@ -54,13 +54,20 @@ fn a_missing_model_names_the_command_that_makes_it_in_its_precision() {
 }
 
 #[test]
-fn a_missing_weights_only_model_is_quantized_by_ptxc_from_its_float_export() {
-    let int4 = "int4 --calibration data/inputs/wikitext-2-train-qwen3-window1024-128-batch1 \
-                --dim batch=1 --dim sequence=1024";
-    for (precision, float, weights) in [
-        (Precision::F32Int8, "no-such-model", "int8"),
-        (Precision::Bf16Int8, "no-such-model-bf16", "int8"),
-        (Precision::Bf16Int4, "no-such-model-bf16", int4),
+fn a_model_ptxc_quantizes_names_the_command_and_its_float_export() {
+    let int8 = "--weights-only int8";
+    let calibrated = |how: &str| {
+        format!(
+            "{how} --calibration data/inputs/wikitext-2-train-qwen3-window1024-128-batch1 \
+             --dim batch=1 --dim sequence=1024"
+        )
+    };
+    let (int4, smooth) = (calibrated("--weights-only int4"), calibrated("--method smooth-quant"));
+    for (precision, float, options) in [
+        (Precision::F32Int8, "no-such-model", int8),
+        (Precision::Bf16Int8, "no-such-model-bf16", int8),
+        (Precision::Bf16Int4, "no-such-model-bf16", &int4),
+        (Precision::Bf16SmoothInt8, "no-such-model-bf16", &smooth),
     ] {
         let export = Export { model: "no-such-model", precision };
 
@@ -70,7 +77,7 @@ fn a_missing_weights_only_model_is_quantized_by_ptxc_from_its_float_export() {
 
         let expected = format!(
             "cargo run --release -p ptxc-cli -- quantize data/models/{float}/model.onnx \
-             --weights-only {weights} -o data/models/{}/model.onnx",
+             {options} -o data/models/{}/model.onnx",
             export.name()
         );
         assert_eq!(fetch, expected);
@@ -85,4 +92,5 @@ fn a_quantized_model_s_float_export_is_the_one_its_weights_come_from() {
     assert_eq!([Precision::Int8, Precision::Fp8].map(float), ["qwen3", "qwen3"]);
     assert_eq!([Precision::F32Int8, Precision::Bf16Int8].map(float), ["qwen3", "qwen3-bf16"]);
     assert_eq!(float(Precision::Bf16Int4), "qwen3-bf16");
+    assert_eq!(float(Precision::Bf16SmoothInt8), "qwen3-bf16");
 }

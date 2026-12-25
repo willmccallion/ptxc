@@ -179,6 +179,11 @@ pub const QWEN3_BF16_INT8: Export = Export { model: "qwen3", precision: Precisio
 /// Qwen3-0.6B computing in bf16 on int4 weights, which has none either.
 pub const QWEN3_BF16_INT4: Export = Export { model: "qwen3", precision: Precision::Bf16Int4 };
 
+/// Qwen3-0.6B computing in bf16, but for the products of int8 weights by
+/// int8 values. It has no reference either.
+pub const QWEN3_BF16_SMOOTH_INT8: Export =
+    Export { model: "qwen3", precision: Precision::Bf16SmoothInt8 };
+
 /// ResNet-50 in int8 QDQ on 16 ImageNetV2 images.
 pub const RESNET50_INT8: ModelCheck = quantized(RESNET50, Precision::Int8);
 

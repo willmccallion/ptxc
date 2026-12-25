@@ -36,6 +36,7 @@ pub(crate) fn run(args: &CheckModelArgs) -> anyhow::Result<ExitCode> {
         ModelPrecision::Bf16 => Precision::Bf16,
         ModelPrecision::Bf16Int8 => Precision::Bf16Int8,
         ModelPrecision::Bf16Int4 => Precision::Bf16Int4,
+        ModelPrecision::Bf16SmoothInt8 => Precision::Bf16SmoothInt8,
     };
     let passed = match args.model {
         TargetModel::Resnet50 => imagenet::check(precision)?,
