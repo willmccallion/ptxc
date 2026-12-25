@@ -2,7 +2,6 @@
 
 mod evolutionary;
 mod random;
-mod rng;
 mod strategy;
 
 pub use evolutionary::{Evolution, EvolutionarySearch};

@@ -1,8 +1,8 @@
 //! Random search: uniform over each knob's domain, skipping points already
 //! measured.
 
-use super::rng::Rng;
 use super::strategy::{Measured, SearchStrategy, fresh_random, measured_points};
+use ptxc_core::Rng;
 use ptxc_schedule::{Point, SearchSpace};
 
 /// The draws a proposal makes for each point it asks for, so a space

@@ -1,7 +1,6 @@
 //! The `SearchStrategy` trait: what to measure next.
 
-use super::rng::Rng;
-use ptxc_core::Microseconds;
+use ptxc_core::{Microseconds, Rng};
 use ptxc_schedule::{Point, SearchSpace};
 use std::collections::HashSet;
 

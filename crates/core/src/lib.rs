@@ -10,6 +10,7 @@ mod int4;
 mod kernel_name;
 mod layout;
 mod quant;
+mod rng;
 mod shape;
 mod size;
 mod tensor;
@@ -27,6 +28,7 @@ pub use quant::{
     Affine, BlockMaps, BlockSize, Granularity, QuantDType, QuantError, QuantParams, Scale,
     ZeroPoint,
 };
+pub use rng::Rng;
 pub use shape::{Axis, Dim, Rank, Shape, ShapeError};
 pub use size::{Alignment, BitSize, ByteOffset, ByteSize, ElementCount, SizeError};
 pub use tensor::{HostTensor, TensorData, TensorError};
