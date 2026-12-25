@@ -141,26 +141,62 @@ fn reordered<T: Copy>(values: &[T], extents: &[usize], order: &[Axis]) -> Vec<T>
     for axis in (0..extents.len().saturating_sub(1)).rev() {
         strides[axis] = strides[axis + 1] * extents[axis + 1];
     }
-    let read: Vec<(usize, usize)> =
-        order.iter().map(|axis| (extents[axis.index()], strides[axis.index()])).collect();
-    let mut found = Vec::with_capacity(values.len());
+    let read: Vec<Loop> = order
+        .iter()
+        .map(|axis| Loop { extent: extents[axis.index()], stride: strides[axis.index()] })
+        .collect();
+    let mut found = values.to_vec();
     if !values.is_empty() {
-        read_from(values, 0, &read, &mut found);
+        read_into(&mut found, values, &read);
     }
     found
 }
 
-/// Appends to `found` the elements of `values` from `base` on that the loops
-/// `axes` reach, outermost first, each an extent and a stride.
-fn read_from<T: Copy>(values: &[T], base: usize, axes: &[(usize, usize)], found: &mut Vec<T>) {
-    match *axes {
-        [] => found.push(values[base]),
-        [(extent, stride)] => {
-            found.extend(values[base..].iter().step_by(stride).take(extent).copied());
+/// One loop of a read: how many steps it takes, and how many elements each
+/// moves on by.
+#[derive(Clone, Copy)]
+struct Loop {
+    extent: usize,
+    stride: usize,
+}
+
+/// Fills `found`, of an element for each iteration of `loops`, outermost
+/// first, with those they reach in `values`. No loop is empty.
+fn read_into<T: Copy>(found: &mut [T], values: &[T], loops: &[Loop]) {
+    match *loops {
+        [] => found[0] = values[0],
+        [along] => read_run(found, values, along.stride),
+        [rows, columns] => read_plane(found, values, [rows, columns]),
+        [outer, ref inner @ ..] => {
+            let length = found.len() / outer.extent;
+            for (at, part) in found.chunks_exact_mut(length).enumerate() {
+                read_into(part, &values[at * outer.stride..], inner);
+            }
         }
-        [(extent, stride), ref inner @ ..] => {
-            for at in 0..extent {
-                read_from(values, base + at * stride, inner, found);
+    }
+}
+
+/// Fills `found` with every `stride`th of `values`.
+fn read_run<T: Copy>(found: &mut [T], values: &[T], stride: usize) {
+    for (to, &from) in found.iter_mut().zip(values.iter().step_by(stride)) {
+        *to = from;
+    }
+}
+
+/// The rows and columns of a plane read at a time. Rows of a matrix read
+/// along its columns share cache lines, which are still there for the next
+/// row of so small a block.
+const BLOCK: usize = 16;
+
+/// [`read_into`] of two loops, block by block.
+fn read_plane<T: Copy>(found: &mut [T], values: &[T], [rows, columns]: [Loop; 2]) {
+    for band in (0..rows.extent).step_by(BLOCK) {
+        for start in (0..columns.extent).step_by(BLOCK) {
+            let end = columns.extent.min(start + BLOCK);
+            for row in band..rows.extent.min(band + BLOCK) {
+                let to = row * columns.extent;
+                let from = row * rows.stride + start * columns.stride;
+                read_run(&mut found[to + start..to + end], &values[from..], columns.stride);
             }
         }
     }
@@ -263,6 +299,23 @@ mod tests {
         assert_eq!(transposed.shape().dims(), [2, 3, 2].map(Dim::new));
         let TensorData::I32(values) = transposed.data() else { panic!() };
         assert_eq!(values, &[0, 3, 1, 4, 2, 5, 6, 9, 7, 10, 8, 11]);
+    }
+
+    #[test]
+    fn a_matrix_of_many_blocks_and_a_part_of_one_is_transposed_whole() {
+        let (rows, columns) = (37, 50);
+        let matrix = tensor(&[2, 37, 50], (0..2 * rows * columns).collect());
+
+        let transposed = matrix.matrices_transposed().unwrap();
+
+        let of = |matrix: i32| {
+            (0..columns).flat_map(move |column| {
+                (0..rows).map(move |row| (matrix * rows + row) * columns + column)
+            })
+        };
+        let expected: Vec<i32> = (0..2).flat_map(of).collect();
+        let TensorData::I32(values) = transposed.data() else { panic!() };
+        assert_eq!(values, &expected);
     }
 
     #[test]
