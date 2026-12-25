@@ -240,7 +240,7 @@ impl<'a> Checker<'a> {
             }
             Some(_) => {}
         }
-        types::whole("load", param.dtype)
+        Ok(param.dtype)
     }
 
     /// The element type of `reduction` if it repeats the definition's one

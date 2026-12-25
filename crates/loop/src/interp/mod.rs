@@ -149,7 +149,8 @@ fn execute(kernel: &LoweredKernel, inputs: &[HostTensor]) -> Result<Vec<HostTens
     execute_on(kernel, globals)
 }
 
-/// `kernel`'s parameters of `access`, holding `given` in order.
+/// `kernel`'s parameters of `access`, holding `given` in order, 4-bit
+/// integers packed two to a byte.
 fn filled(
     kernel: &LoweredKernel,
     access: Access,
@@ -162,6 +163,7 @@ fn filled(
     let mut globals = HashMap::new();
     for (index, (param, tensor)) in params.iter().zip(given).enumerate() {
         let buffer = &kernel.buffers()[param.buffer];
+        let tensor = tensors::in_memory(tensor);
         if tensor.dtype() != buffer.dtype.get() || tensor.shape().element_count() != buffer.size {
             return Err(RunError::Input {
                 index,

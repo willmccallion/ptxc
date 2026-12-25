@@ -224,6 +224,7 @@ impl Selector<'_> {
         let buffers = self.kernel.buffers();
         match expr {
             ValueExpr::Load { buffer, index } => self.load(*buffer, *index),
+            ValueExpr::Int4 { pair, half } => self.int4(pair, *half),
             ValueExpr::Const(scalar) => self.constant(*scalar),
             ValueExpr::Element(buffer) => {
                 self.elements.get(buffer).copied().ok_or(CodegenError::Unbound)

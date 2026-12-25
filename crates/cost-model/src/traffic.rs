@@ -205,7 +205,7 @@ fn operations(value: &ValueExpr) -> f64 {
         | ValueExpr::Element(_)
         | ValueExpr::Aligned(_)
         | ValueExpr::Index { .. } => 0.0,
-        ValueExpr::Cast { value, .. } => operations(value),
+        ValueExpr::Cast { value, .. } | ValueExpr::Int4 { pair: value, .. } => operations(value),
         ValueExpr::Unary(_, operand) => 1.0 + operations(operand),
         ValueExpr::Binary(_, lhs, rhs) => 1.0 + operations(lhs) + operations(rhs),
         ValueExpr::MulAdd { lhs, rhs, addend } => {

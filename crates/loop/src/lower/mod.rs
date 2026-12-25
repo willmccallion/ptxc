@@ -11,6 +11,7 @@ mod elementwise;
 mod fill;
 mod guards;
 mod local;
+mod packed;
 mod padding;
 mod parts;
 mod peel;

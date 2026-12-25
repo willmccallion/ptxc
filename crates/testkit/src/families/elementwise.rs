@@ -95,9 +95,9 @@ pub fn where_cases() -> Vec<Case> {
     admitted(written_types().map(|dtype| Case::new(Op::Where, &[DType::Bool, dtype, dtype])))
 }
 
-/// `Cast` between every pair of types, saturating and not.
+/// `Cast` from every type to each a kernel may write, saturating and not.
 pub fn cast_cases() -> Vec<Case> {
-    admitted(written_types().flat_map(|from| {
+    admitted(DType::ALL.into_iter().flat_map(|from| {
         written_types().flat_map(move |to| {
             [Overflow::Saturate, Overflow::NonFinite]
                 .map(|overflow| Case::new(Op::Cast(CastAttrs::new(to, overflow)), &[from]))

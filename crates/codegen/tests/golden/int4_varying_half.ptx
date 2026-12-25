@@ -1,0 +1,36 @@
+.version 8.4
+.target sm_89
+.address_size 64
+
+.visible .entry unpack(
+	.param .u64 unpack_param_0,
+	.param .u64 unpack_param_1
+)
+{
+	.reg .b32 %r<8>;
+	.reg .b64 %rd<14>;
+	ld.param.u64 %rd0, [unpack_param_0];
+	cvta.to.global.u64 %rd1, %rd0;
+	ld.param.u64 %rd2, [unpack_param_1];
+	cvta.to.global.u64 %rd3, %rd2;
+	mov.u32 %r0, %ctaid.x;
+	cvt.s64.u32 %rd4, %r0;
+	mov.u32 %r1, %tid.x;
+	cvt.s64.u32 %rd5, %r1;
+	mul.lo.s64 %rd6, %rd4, 37;
+	add.s64 %rd7, %rd5, %rd6;
+	and.b64 %rd8, %rd7, 1;
+	shr.s64 %rd9, %rd7, 1;
+	mul.lo.s64 %rd10, %rd9, 1;
+	add.s64 %rd11, %rd1, %rd10;
+	ld.global.s8 %r2, [%rd11];
+	cvt.u32.u64 %r3, %rd8;
+	shl.b32 %r4, %r3, 2;
+	shr.s32 %r5, %r2, %r4;
+	shl.b32 %r6, %r5, 28;
+	shr.s32 %r7, %r6, 28;
+	mul.lo.s64 %rd12, %rd7, 4;
+	add.s64 %rd13, %rd3, %rd12;
+	st.global.s32 [%rd13], %r7;
+	ret;
+}

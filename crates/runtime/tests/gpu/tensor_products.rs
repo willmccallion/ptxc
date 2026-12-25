@@ -65,18 +65,21 @@ fn every_mma_type_pipelined_over_two_to_four_stages_matches_the_interpreter_exac
     }
 }
 
-/// Weights stored in `i8` and widened to bf16 as their tile is filled (D172).
+/// Weights stored in `i8` or `i4` and widened to bf16 as their tile is
+/// filled (D172).
 #[test]
-fn a_bf16_product_by_int8_weights_matches_the_interpreter_exactly() {
+fn a_bf16_product_by_integer_weights_matches_the_interpreter_exactly() {
     let shape = MmaShape { m: Dim::new(16), n: Dim::new(8), k: Dim::new(16) };
     let instruction = target().mma_instruction(shape, DType::Bf16, DType::F32).unwrap();
+    let orders = [TileOrder::RowMajor, TileOrder::Transposed];
+    let stored_orders = [DType::I4, DType::I8].map(|weights| orders.map(|order| (weights, order)));
     for extents in SHAPES {
-        for b_order in [TileOrder::RowMajor, TileOrder::Transposed] {
+        for (weights, b_order) in stored_orders.into_iter().flatten() {
             let operands = Operands::matmul(extents, b_order);
-            let stored = [DType::Bf16, DType::I8];
+            let stored = [DType::Bf16, weights];
             let compute = stored_product(instruction, stored, extents, operands);
             let kernel = default_schedule(Arc::clone(&compute), &target()).unwrap().lower();
-            let case = format!("{extents:?}, b {b_order:?}");
+            let case = format!("{extents:?}, {weights:?} b {b_order:?}");
             let few_rows = extents[0] <= 4 && b_order == TileOrder::Transposed;
 
             assert_eq!(kernel.multiplies_on_tensor_cores(), !few_rows, "{case}");

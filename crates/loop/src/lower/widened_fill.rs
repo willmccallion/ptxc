@@ -138,9 +138,10 @@ impl Lowerer<'_, '_> {
         Stmt::For { var, extent, kind, body }
     }
 
-    /// `element` of `tile`'s input in the type the tile holds.
+    /// `element` of `tile`'s input, in whole bytes, in the type the tile
+    /// holds.
     pub(super) fn widened(&self, tile: &Tile, element: ValueExpr) -> ValueExpr {
-        if tile.held.get() == self.compute.inputs()[tile.tensor].dtype {
+        if tile.held == ByteDType::holding(self.compute.inputs()[tile.tensor].dtype) {
             return element;
         }
         let value = Box::new(element);

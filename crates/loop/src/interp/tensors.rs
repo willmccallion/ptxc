@@ -3,7 +3,16 @@
 use super::value::Value;
 use ptxc_core::convert::f64_to_f32;
 use ptxc_core::float::{Bf16, F8E4M3Fn, F8E5M2, F16, Overflow};
-use ptxc_core::{DType, I4, TensorData};
+use ptxc_core::{DType, HostTensor, I4, TensorData};
+use std::borrow::Cow;
+
+/// `tensor` as a kernel's memory holds it: 4-bit integers packed two to an
+/// `i8`, and any other type as it is.
+pub(super) fn in_memory(tensor: &HostTensor) -> Cow<'_, HostTensor> {
+    let TensorData::I4(elements) = tensor.data() else { return Cow::Borrowed(tensor) };
+    let pairs: Vec<i8> = I4::pack(elements).into_iter().map(u8::cast_signed).collect();
+    Cow::Owned(HostTensor::vector(pairs.into()))
+}
 
 /// Each element of `data` as a value.
 pub(super) fn values(data: &TensorData) -> Vec<Value> {

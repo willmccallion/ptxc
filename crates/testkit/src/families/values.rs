@@ -5,7 +5,7 @@ use proptest::collection::vec;
 use proptest::prelude::*;
 use ptxc_core::convert::f64_to_f32;
 use ptxc_core::float::{Bf16, F8E4M3Fn, F8E5M2, F16, Overflow};
-use ptxc_core::{ByteDType, DType, Dim, HostTensor, Shape, TensorData};
+use ptxc_core::{ByteDType, DType, Dim, HostTensor, I4, Shape, TensorData};
 
 /// The values an operand takes.
 #[derive(Clone, Copy, Debug)]
@@ -101,6 +101,7 @@ fn data(dtype: DType, len: usize, domain: Domain) -> BoxedStrategy<TensorData> {
         _ => {}
     }
     match dtype {
+        DType::I4 => vec(-8_i64..=7, len).prop_map(|values| integers(DType::I4, &values)).boxed(),
         DType::I8 => vec(any::<i8>(), len).prop_map(TensorData::from).boxed(),
         DType::U8 => vec(any::<u8>(), len).prop_map(TensorData::from).boxed(),
         DType::I32 => {
@@ -188,6 +189,9 @@ pub fn absolute(tensor: &HostTensor) -> HostTensor {
 pub(crate) fn integers(dtype: DType, values: &[i64]) -> TensorData {
     let each = values.iter().copied();
     match dtype {
+        DType::I4 => {
+            each.map(|x| I4::new(i8::try_from(x).unwrap()).unwrap()).collect::<Vec<_>>().into()
+        }
         DType::I8 => each.map(|x| i8::try_from(x).unwrap()).collect::<Vec<_>>().into(),
         DType::U8 => each.map(|x| u8::try_from(x).unwrap()).collect::<Vec<_>>().into(),
         DType::I32 => each.map(|x| i32::try_from(x).unwrap()).collect::<Vec<_>>().into(),

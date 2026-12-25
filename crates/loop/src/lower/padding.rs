@@ -17,9 +17,10 @@ impl Lowerer<'_, '_> {
         index: &[ExprId],
         padding: Scalar,
     ) -> ValueExpr {
+        let padding = ValueExpr::Const(padding.held());
         let dims = self.compute.inputs()[tensor].shape.dims().to_vec();
         if dims.iter().any(|dim| dim.get() == 0) {
-            return ValueExpr::Const(padding);
+            return padding;
         }
         let (mut clamped, mut inside) = (Vec::new(), Vec::new());
         for (&part, &dim) in index.iter().zip(&dims) {
@@ -33,13 +34,13 @@ impl Lowerer<'_, '_> {
         }
         let layout = self.compute.inputs()[tensor].layout;
         let position = self.global_position(&clamped, &dims, layout);
-        let load = ValueExpr::Load { buffer: self.input_buffer(tensor), index: position };
+        let load = self.input_element(tensor, position);
         let both = |all, next| ValueExpr::Binary(BinaryOp::And, Box::new(all), Box::new(next));
         match inside.into_iter().reduce(both) {
             Some(condition) => ValueExpr::Select {
                 condition: Box::new(condition),
                 then: Box::new(load),
-                otherwise: Box::new(ValueExpr::Const(padding)),
+                otherwise: Box::new(padding),
             },
             None => load,
         }

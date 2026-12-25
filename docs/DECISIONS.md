@@ -4583,6 +4583,9 @@ the old one.
   - A host tensor holds one `I4` a byte, as an XLA literal does, and packs
     them where it meets a file or a device: the first element in the low
     half, as ONNX orders them.
+  - A kernel's buffer of them holds the pairs as `i8`s, and lowering turns a
+    load into `ValueExpr::Int4`, one half of a loaded pair. Schedules work on
+    elements, and the PTX writer on bytes; only lowering knows both.
   - 4-bit integers are storage only, as FP8 is: they reach arithmetic through
     `Cast`, and ONNX's arithmetic ops take none either.
 - **Limit:** kernels never write 4-bit elements, since two threads would

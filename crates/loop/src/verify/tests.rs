@@ -443,3 +443,32 @@ fn a_buffer_reusing_another_s_bytes_needs_room_a_barrier_and_its_host_freed() {
     assert_eq!(verify(&with_body(&base, fenced(large))), Err(VerifyError::ReuseTooLarge(name())));
     assert_eq!(verify(&with_body(&base, inside)), Err(VerifyError::ReuseInsideHost(name())));
 }
+
+#[test]
+fn a_4_bit_integer_is_one_half_of_an_i8() {
+    let mut base = kernel();
+    let local = scratch(&mut base, MemScope::Local, DType::I8, 1);
+    let unbound = base.vars.push(KernelVar::Loop(VarName::new("v")));
+    let thread = thread_var(&base);
+    let unbound = base.exprs.var(unbound);
+    let [below, zero, one, two] = [-1, 0, 1, 2].map(|value| base.exprs.constant(value));
+    let byte = ValueExpr::Const(Scalar::int(DType::I8, 0x21).unwrap());
+    let verified = |pair: &ValueExpr, half| {
+        let value = ValueExpr::Int4 { pair: Box::new(pair.clone()), half };
+        let store = Stmt::Store { buffer: local, index: zero, value };
+        verify(&with_body(&base, Stmt::Alloc { buffer: local, body: Box::new(store) }))
+    };
+
+    assert_eq!([zero, one].map(|half| verified(&byte, half)), [Ok(()), Ok(())]);
+    assert_eq!(
+        [below, two, thread].map(|half| verified(&byte, half)),
+        [(); 3].map(|()| Err(VerifyError::Int4Half))
+    );
+    assert_eq!(verified(&byte, unbound), Err(VerifyError::UnboundVar(VarName::new("v"))));
+    let wrong_type = VerifyError::WrongType {
+        place: "a pair of 4-bit integers".to_owned(),
+        expected: DType::I8,
+        actual: DType::F32,
+    };
+    assert_eq!(verified(&float(1.0), zero), Err(wrong_type));
+}

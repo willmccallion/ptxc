@@ -6,6 +6,7 @@
 mod async_copy;
 mod fragments;
 mod fused;
+mod int4;
 mod kernels;
 mod pipelined;
 mod ptxas;

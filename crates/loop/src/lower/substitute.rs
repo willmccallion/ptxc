@@ -30,6 +30,10 @@ impl Lowerer<'_, '_> {
             ValueExpr::Load { buffer, index } => {
                 ValueExpr::Load { buffer: *buffer, index: self.substituted_index(*index, values) }
             }
+            ValueExpr::Int4 { pair, half } => ValueExpr::Int4 {
+                pair: sub(self, pair),
+                half: self.substituted_index(*half, values),
+            },
             ValueExpr::Index { index, dtype } => {
                 ValueExpr::Index { index: self.substituted_index(*index, values), dtype: *dtype }
             }

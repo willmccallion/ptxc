@@ -11,6 +11,7 @@ mod fragment;
 mod fragment_math;
 mod hoist;
 mod hoist_addresses;
+mod int4;
 mod known;
 mod lanes;
 mod math;
