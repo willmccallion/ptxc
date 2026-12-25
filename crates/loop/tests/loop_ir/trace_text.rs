@@ -50,8 +50,9 @@ fn a_line_that_does_not_replay_names_itself_and_why() {
     assert_eq!(error("reindex a [i] [z]"), at(1, step(TraceErrorKind::UnknownAxis, "z")));
     let mma = "tensorize %i, %j, %k mma.m16n8.f16.f32";
     assert_eq!(error(mma), at(1, step(TraceErrorKind::BadInstruction, "mma.m16n8.f16.f32")));
-    let unread = ScheduleError::LocalUnstaged(TensorName::new("a"));
-    assert_eq!(error("cache_local a %k"), at(1, TraceErrorKind::Rejected(unread)));
+    let twice = ScheduleError::AlreadyCachedLocal(TensorName::new("a"));
+    let held_twice = "cache_local a %k\ncache_local a %k";
+    assert_eq!(error(held_twice), at(2, TraceErrorKind::Rejected(twice)));
 }
 
 #[test]

@@ -1,0 +1,46 @@
+kernel product(%a: bf16[1024] read, %b: i8[768] read, %s: bf16[48] read, %out: f32[6] write)
+  grid(3, 1, 1) block(32, 1, 1) smem 0
+  %j = blockIdx.x
+  %k.1 = threadIdx.x
+  alloc %acc: f32[2] local {
+    alloc %theirs: f32[1] local {
+      for %i in 2 unroll {
+        %acc[%i] = 0.0:f32
+      }
+      alloc %b_local: bf16[8] local {
+        for %k.0 in 2 {
+          alloc %b_bytes: i8[4] local {
+            alloc %s_run: bf16[1] local {
+              for %b_run in 4 vectorize {
+                %b_bytes[0 * 4 + %b_run] = %b[%j * 256 + %k.1 * 4 + %k.0 * 128 + %b_run]
+              }
+              %s_run[0 + 0] = %s[%j * 16 + %k.0 * 8 + floordiv(%k.1 * 8, 32)]
+              for %b_run in 8 unroll {
+                %b_local[0 + %b_run] = cast<bf16>(mul(cast<f32>(int4(%b_bytes[floordiv(%b_run, 2)], floormod(%b_run, 2))), cast<f32>(%s_run[0])))
+              }
+            }
+          }
+          for %k.2 in 8 unroll {
+            for %i in 2 unroll {
+              %acc[%i] = fma(cast<f32>(%a[%i * 512 + %k.2 + %k.1 * 8 + %k.0 * 256]), cast<f32>(%b_local[%k.2]), %acc[%i])
+            }
+          }
+        }
+      }
+      for %i in 2 unroll {
+        %theirs[0] <- shuffle_down %acc[%i] by 16
+        %acc[%i] = add(%acc[%i], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[%i] by 8
+        %acc[%i] = add(%acc[%i], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[%i] by 4
+        %acc[%i] = add(%acc[%i], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[%i] by 2
+        %acc[%i] = add(%acc[%i], %theirs[0])
+        %theirs[0] <- shuffle_down %acc[%i] by 1
+        %acc[%i] = add(%acc[%i], %theirs[0])
+        if %k.1 < 1 {
+          %out[%i * 3 + %j] = %acc[%i]
+        }
+      }
+    }
+  }

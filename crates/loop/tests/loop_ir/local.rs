@@ -1,4 +1,4 @@
-//! Inputs held in registers with `cache_local`: where a schedule may hold
+//! Staged inputs held in registers with `cache_local`: where a schedule may hold
 //! them, the copies a thread makes from the shared tile, and that holding
 //! an input never changes a result.
 
@@ -161,33 +161,17 @@ fn a_box_narrower_than_a_run_copies_shorter_runs_however_aligned() {
 }
 
 #[test]
-fn only_a_staged_input_is_held_in_registers_and_only_once() {
+fn a_known_input_is_held_in_registers_only_once() {
     let compute = matmul([16, 16, 8]);
     let (mut schedule, nest) = register_tiled(&compute, 4);
-    let (mut unstaged, _) = open(&compute);
-    let inner = unstaged.loops().nest()[2];
 
-    let not_staged = unstaged.apply(Primitive::CacheLocal { tensor: a(), at: inner });
     let unknown =
         schedule.apply(Primitive::CacheLocal { tensor: TensorParamId::new(5), at: nest.depth });
     hold(&mut schedule, a(), nest.depth);
     let again = schedule.apply(Primitive::CacheLocal { tensor: a(), at: nest.rows });
 
-    assert_eq!(not_staged, Err(ScheduleError::LocalUnstaged(TensorName::new("a"))));
     assert_eq!(unknown, Err(ScheduleError::UnknownTensor(TensorParamId::new(5))));
     assert_eq!(again, Err(ScheduleError::AlreadyCachedLocal(TensorName::new("a"))));
-}
-
-#[test]
-fn an_input_is_held_only_where_its_own_tile_is_staged() {
-    let compute = matmul([16, 16, 8]);
-    let (mut schedule, nest) = open(&compute);
-    let k = schedule.split(nest[2], vec![SplitFactor::new(4).unwrap()]).unwrap();
-    stage(&mut schedule, a(), k[0]);
-
-    let held = schedule.apply(Primitive::CacheLocal { tensor: b(), at: k[1] });
-
-    assert_eq!(held, Err(ScheduleError::LocalUnstaged(TensorName::new("b"))));
 }
 
 #[test]

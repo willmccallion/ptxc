@@ -19,6 +19,7 @@ mod fused;
 mod inline;
 mod interp;
 mod local;
+mod local_input;
 mod lower;
 mod packed;
 mod padded_rows;

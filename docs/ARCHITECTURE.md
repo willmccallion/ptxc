@@ -387,7 +387,7 @@ pub enum Primitive {                                    // compute-at and layout
     Bind { loop_: LoopId, axis: ThreadAxis },          // blockIdx/threadIdx.{x,y,z}; never an empty loop
     Unroll { loop_: LoopId }, Vectorize { loop_: LoopId },
     CacheRead { tensor: TensorParamId, at: LoopId },   // the input's tile in shared memory, filled at `at`
-    CacheLocal { tensor: TensorParamId, at: LoopId },  // a thread's part of that tile in registers (D97)
+    CacheLocal { tensor: TensorParamId, at: LoopId },  // what a thread reads of it, in registers (D97, D179)
     Tensorize { m: LoopId, n: LoopId, k: LoopId, instruction: MmaInstruction }, // one mma per warp
     Pipeline { loop_: LoopId, stages: StageCount },     // the tiles staged at `loop_` filled `stages - 1` ahead
     Swizzle { tensor: TensorParamId, swizzle: Swizzle }, // the staged tile's bytes XOR-permuted
@@ -417,13 +417,15 @@ MetaSchedule's `ReIndex` does: one coordinate per group of axes, fused
 row-major, so a convolution's input stages as the matrix of an implicit
 GEMM (D70).
 
-`CacheLocal` holds the elements of a staged input's tile that a thread
-reads in one iteration of `at`, a loop inside the tile's, in a local
-array, as TVM's `cache_read` to `"local"` with `compute_at` does: a box
-over the tile's coordinates spanning the loops inside `at` that no axis
-binds. Each iteration first copies the box from the shared tile, its rows
-in runs of 16 or 8 aligned bytes as vectorized loops where they allow, and
-the input's loads read the array (D97).
+`CacheLocal` holds the elements of an input that a thread reads in one
+iteration of `at` in a local array, as TVM's `cache_read` to `"local"` with
+`compute_at` does: a box over the coordinates of the input's tile spanning
+the loops inside `at` that no axis binds. Each iteration first copies the
+box, its rows in runs of aligned bytes as vectorized loops where they allow,
+and the input's loads read the array. The copy is from the input's shared
+tile, whose loop `at` is then inside, in runs of 16 or 8 bytes (D97); or, if
+the input is not staged, from the input itself, in runs of 16, 8 or 4, and
+the array holds what each element is read as, as a widened tile does (D179).
 
 `rfactor` splits a definition's reduction over one axis into equal
 slices, as TVM's `rfactor` does, into two definitions (D75). The partial

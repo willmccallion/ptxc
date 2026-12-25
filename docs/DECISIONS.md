@@ -4707,3 +4707,28 @@ the old one.
     its type holds (D176).
 - **Limit:** scales per channel stay f32: their tables are too small for the
   bytes to matter.
+
+## D179. Registers can hold an input that is not staged, as it is read
+
+- **Context:** a product of one row reads each weight once, so staging the
+  weights in shared memory only adds a copy (D107). Read one at a time, eight
+  int4 weights cost a thread eight loads of a byte, each half unused, and
+  eight loads of the one scale they share.
+- **Options:** an operation of the kernel that unpacks a word, for this
+  product alone; codegen merging adjacent loads into one, as LLVM's
+  load-store vectorizer does; or `CacheLocal` (D97) without a shared tile.
+- **Choice:** `CacheLocal` also takes an input that is not staged. The copy is
+  then from the input itself, in runs of 16, 8 or 4 bytes, and the registers
+  hold what each element is read as, by the expression a widened tile holds
+  (D177). A run's weights are one load, and so is their scale.
+  - A copy whose padding is not 0, or whose runs do not fit the input's rows,
+    moves one element at a time and checks each one's bounds.
+  - A stage of a chain does not take it, since what it reads may be another
+    stage's region, which has no layout to load a run from.
+- **Reason:** the schedule says how many elements a thread takes and where, so
+  the tuner and the rules can weigh it, and the runs of a widened tile's fill
+  are the same code. Merging loads in codegen would have to rediscover that the
+  loads are adjacent and aligned after their bounds checks are in place.
+- **Divergence:** TVM's `cache_read` copies elements as they are stored. Here
+  they are converted once on the way in, so each partial that reads a weight
+  does not convert it again.

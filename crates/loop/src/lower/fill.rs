@@ -106,7 +106,7 @@ impl Lowerer<'_, '_> {
                     bounds: place.in_input,
                 },
                 RunCopy::Widened => this.widened_run_copy(tile, run.length, &place),
-                RunCopy::Direct => this.element_copy(tile, place),
+                RunCopy::Direct => this.element_copy(&tile.contents, tile.buffer, place),
             })
         })
     }
@@ -141,7 +141,7 @@ impl Lowerer<'_, '_> {
         let nonzero_padding =
             tile.contents.padding.is_some_and(|padding| padding != Scalar::zero(dtype));
         let element = tile.contents.held.element_size().get();
-        let (length, copy) = if nonzero_padding || self.empty_input(tile) {
+        let (length, copy) = if nonzero_padding || self.is_empty(tile.contents.tensor) {
             (None, RunCopy::Direct)
         } else if ByteDType::new(dtype) == Some(tile.contents.held) {
             let mut lengths = RUN_BYTES.iter().map(|bytes| bytes / element);
@@ -215,32 +215,35 @@ impl Lowerer<'_, '_> {
         RunPlace { target, from, coordinates, in_input }
     }
 
-    /// `tile`'s buffer's element `first` stored from `source`'s, where every
-    /// one of `in_input` holds, after setting it to what holds outside the
-    /// input: a padded load's padding, or zero, as an asynchronous copy
-    /// fills it. A tile thus holds every element, so an `mma`, or an update
-    /// left unguarded (D76), over a tile overhanging its input reads zeros
-    /// there. From an empty input only that is stored, as there is nothing
-    /// to copy.
-    fn element_copy(&mut self, tile: &Tile, place: RunPlace) -> Stmt {
+    /// The element of `buffer`, a tile of `contents`, at `place`'s target,
+    /// stored from the input where every one of the place's bounds holds,
+    /// after setting it to what holds outside the input: a padded load's
+    /// padding, or zero, as an asynchronous copy fills it. A tile thus holds
+    /// every element, so an `mma`, or an update left unguarded (D76), over a
+    /// tile overhanging its input reads zeros there. From an empty input only
+    /// that is stored, as there is nothing to copy.
+    pub(super) fn element_copy(
+        &mut self,
+        contents: &TileContents,
+        buffer: BufferId,
+        place: RunPlace,
+    ) -> Stmt {
         let RunPlace { target: first, from: (_, position), coordinates, in_input } = place;
-        let element = self.input_element(tile.contents.tensor, position);
-        let value = self.held_value(&tile.contents, &coordinates, &element);
-        let copied = Stmt::Store { buffer: tile.buffer, index: first, value };
+        let element = self.input_element(contents.tensor, position);
+        let value = self.held_value(contents, &coordinates, &element);
+        let copied = Stmt::Store { buffer, index: first, value };
         let guarded = guarded_by(in_input, copied);
-        let outside = tile.contents.padding.map_or_else(
-            || ValueExpr::Const(Scalar::zero(tile.contents.held.get())),
-            |padding| {
-                self.held_value(&tile.contents, &coordinates, &ValueExpr::Const(padding.held()))
-            },
+        let outside = contents.padding.map_or_else(
+            || ValueExpr::Const(Scalar::zero(contents.held.get())),
+            |padding| self.held_value(contents, &coordinates, &ValueExpr::Const(padding.held())),
         );
-        let set = Stmt::Store { buffer: tile.buffer, index: first, value: outside };
-        if self.empty_input(tile) { set } else { Stmt::Seq(vec![set, guarded]) }
+        let set = Stmt::Store { buffer, index: first, value: outside };
+        if self.is_empty(contents.tensor) { set } else { Stmt::Seq(vec![set, guarded]) }
     }
 
-    /// Whether `tile`'s input has an empty axis, so holds no element.
-    fn empty_input(&self, tile: &Tile) -> bool {
-        self.compute.inputs()[tile.contents.tensor].shape.dims().iter().any(|dim| dim.get() == 0)
+    /// Whether `tensor` has an empty axis, so holds no element.
+    pub(super) fn is_empty(&self, tensor: TensorParamId) -> bool {
+        self.compute.inputs()[tensor].shape.dims().iter().any(|dim| dim.get() == 0)
     }
 
     /// `id * factor`, left unsimplified for `id`'s guard to bound it.

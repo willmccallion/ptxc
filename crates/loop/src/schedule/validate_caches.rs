@@ -77,8 +77,8 @@ fn check_read_inside(
 }
 
 /// `local` is at a loop of the nest each thread runs in turn, inside the
-/// loop its input's shared tile is staged at, in a nest that is not
-/// tensorized.
+/// loop its input's shared tile is staged at, if it is staged, in a nest
+/// that is not tensorized.
 fn check_local_placement(
     compute: &ComputeDef,
     tree: &LoopTree,
@@ -90,10 +90,9 @@ fn check_local_placement(
     }
     let staged_at = tree.caches().iter().find(|cache| cache.tensor == local.tensor).map(|c| c.at);
     let depth = |id: LoopId| tree.nest.iter().position(|&nested| nested == id);
-    let inside = match (staged_at.and_then(depth), depth(local.at)) {
-        (Some(staged), Some(held)) => held > staged,
-        _ => false,
-    };
+    let inside = depth(local.at).is_some_and(|held| {
+        staged_at.is_none_or(|staged| depth(staged).is_some_and(|staged| held > staged))
+    });
     let at = &tree.loops[local.at];
     if !inside || !at.annotation.runs_in_turn() {
         return Err(ScheduleError::LocalNotInside { tensor: name(), at: at.name.clone() });
