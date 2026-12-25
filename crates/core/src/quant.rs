@@ -2,6 +2,7 @@
 //! `QuantParams`, as ONNX's `QuantizeLinear` and `DequantizeLinear` take them.
 
 use crate::dtype::DType;
+use crate::int4::I4;
 use crate::shape::Axis;
 use std::hash::{Hash, Hasher};
 use std::ops::RangeInclusive;
@@ -70,6 +71,8 @@ impl ZeroPoint {
 /// The element type of a quantized tensor.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum QuantDType {
+    /// Signed 4-bit integers.
+    I4,
     /// Signed 8-bit integers.
     I8,
     /// Unsigned 8-bit integers.
@@ -86,6 +89,7 @@ impl QuantDType {
     /// The tensor element type.
     pub const fn dtype(self) -> DType {
         match self {
+            Self::I4 => DType::I4,
             Self::I8 => DType::I8,
             Self::U8 => DType::U8,
             Self::I32 => DType::I32,
@@ -97,6 +101,7 @@ impl QuantDType {
     /// The zero points ptxc accepts for this type.
     fn zero_point_range(self) -> RangeInclusive<i32> {
         match self {
+            Self::I4 => i32::from(I4::MIN.get())..=i32::from(I4::MAX.get()),
             Self::I8 => i32::from(i8::MIN)..=i32::from(i8::MAX),
             Self::U8 => i32::from(u8::MIN)..=i32::from(u8::MAX),
             Self::I32 => i32::MIN..=i32::MAX,

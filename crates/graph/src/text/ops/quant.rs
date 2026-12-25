@@ -11,6 +11,7 @@ use ptxc_core::{Affine, Granularity, QuantDType, QuantParams, Scale, ZeroPoint};
 
 text_words! {
     QuantDType {
+        QuantDType::I4 => "i4",
         QuantDType::I8 => "i8",
         QuantDType::U8 => "u8",
         QuantDType::I32 => "i32",

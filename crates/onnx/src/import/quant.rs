@@ -34,6 +34,7 @@ fn invalid(problem: impl Into<String>) -> ImportError {
 
 fn quant_dtype(dtype: DType) -> Result<QuantDType, ImportError> {
     Ok(match dtype {
+        DType::I4 => QuantDType::I4,
         DType::I8 => QuantDType::I8,
         DType::U8 => QuantDType::U8,
         DType::I32 => QuantDType::I32,
@@ -122,6 +123,7 @@ fn scales(tensor: &HostTensor) -> Result<Vec<f32>, ImportError> {
 /// Zero points as `i32`. FP8 zero points must be zero (see `QuantDType`).
 fn zero_points(tensor: &HostTensor) -> Result<Vec<i32>, ImportError> {
     Ok(match tensor.data() {
+        TensorData::I4(values) => values.iter().map(|&value| i32::from(value.get())).collect(),
         TensorData::I8(values) => values.iter().map(|&value| i32::from(value)).collect(),
         TensorData::U8(values) => values.iter().map(|&value| i32::from(value)).collect(),
         TensorData::I32(values) => values.clone(),

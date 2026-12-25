@@ -25,7 +25,9 @@ impl QuantizeAttrs {
     pub const fn new(params: QuantParams, overflow: Overflow) -> Self {
         let overflow = match params.dtype() {
             QuantDType::F8E4M3Fn | QuantDType::F8E5M2 => overflow,
-            QuantDType::I8 | QuantDType::U8 | QuantDType::I32 => Overflow::Saturate,
+            QuantDType::I4 | QuantDType::I8 | QuantDType::U8 | QuantDType::I32 => {
+                Overflow::Saturate
+            }
         };
         Self { params, overflow }
     }
@@ -119,7 +121,7 @@ impl TypeRule for QMatMulAttrs {
                     return Err(TypeError::UnsupportedDType(fp8.dtype()));
                 }
                 check_varies_only_along(params, None)?;
-                let result = TensorType::new(quantized_dtype(params)?, shape, Layout::RowMajor);
+                let result = TensorType::new(product_dtype(params)?, shape, Layout::RowMajor);
                 check_params(params, &result)?;
                 Ok(vec![result])
             }
@@ -178,7 +180,7 @@ impl TypeRule for QConvAttrs {
                     return Err(TypeError::UnsupportedDType(fp8.dtype()));
                 }
                 check_varies_only_along(params, None)?;
-                let result = TensorType::new(quantized_dtype(params)?, shape, Layout::RowMajor);
+                let result = TensorType::new(product_dtype(params)?, shape, Layout::RowMajor);
                 check_params(params, &result)?;
                 (result, DType::I32)
             }
@@ -205,9 +207,20 @@ const fn quantized_dtype(params: &QuantParams) -> Result<DType, TypeError> {
     }
 }
 
-/// Checks that `operand` is on `params`' grid, which is not `i32`.
+/// The element type of a quantized product's operand or result on `params`,
+/// 8 bits wide as `QLinearMatMul` and `QLinearConv` take them.
+const fn product_dtype(params: &QuantParams) -> Result<DType, TypeError> {
+    match params.dtype() {
+        QuantDType::I4 | QuantDType::I32 => {
+            Err(TypeError::UnsupportedDType(params.dtype().dtype()))
+        }
+        dtype => Ok(dtype.dtype()),
+    }
+}
+
+/// Checks that `operand`, a quantized product's, is on `params`' grid.
 fn check_quantized_operand(operand: &TensorType, params: &QuantParams) -> Result<(), TypeError> {
-    require_dtype(quantized_dtype(params)?, operand)?;
+    require_dtype(product_dtype(params)?, operand)?;
     check_params(params, operand)
 }
 

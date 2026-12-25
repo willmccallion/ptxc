@@ -38,6 +38,17 @@ fn scale_and_zero_point_types_set_the_parameters() {
         ),
         (
             quantize(
+                vec![f32_tensor("s", &[], &[0.5]), typed("z", DataType::Int4, &[], &[0xd])],
+                vec![],
+            ),
+            "quantize<params=[i4, [0.5, -3]]> %x : i4[2, 3]",
+        ),
+        (
+            dequantize(DataType::Int4, vec![f32_tensor("s", &[], &[0.5])]),
+            "dequantize<params=[i4, [0.5, 0]], output=f32> %x : f32[3]",
+        ),
+        (
+            quantize(
                 vec![half, typed("z", DataType::Float8e4m3fn, &[], &[0])],
                 vec![int("saturate", 0)],
             ),

@@ -13,6 +13,40 @@ use ptxc_graph::{
 
 /// Quantization ops.
 pub(in crate::text) fn quantization() -> Vec<(Op, Vec<TensorType>)> {
+    [grids(), quantized_products()].concat()
+}
+
+/// Quantization onto each kind of grid, and back.
+fn grids() -> Vec<(Op, Vec<TensorType>)> {
+    vec![
+        (
+            Op::Quantize(QuantizeAttrs::new(per_tensor(QuantDType::I8), Overflow::Saturate)),
+            vec![f32_type(&[2, 3])],
+        ),
+        (
+            Op::Quantize(QuantizeAttrs::new(per_axis(QuantDType::U8, 1, 3), Overflow::Saturate)),
+            vec![f32_type(&[2, 3])],
+        ),
+        (
+            Op::Quantize(QuantizeAttrs::new(per_tensor(QuantDType::F8E5M2), Overflow::NonFinite)),
+            vec![f32_type(&[2, 3])],
+        ),
+        (
+            Op::Quantize(QuantizeAttrs::new(per_tensor(QuantDType::I4), Overflow::Saturate)),
+            vec![f32_type(&[2, 3])],
+        ),
+        (
+            Op::Dequantize(DequantizeAttrs {
+                params: per_tensor(QuantDType::I32),
+                output: DType::F16,
+            }),
+            vec![tensor_type(DType::I32, &[4])],
+        ),
+    ]
+}
+
+/// Products and convolutions of quantized operands.
+fn quantized_products() -> Vec<(Op, Vec<TensorType>)> {
     let qconv = QConvAttrs {
         conv: ConvAttrs { axes: vec![window(1, 1, 0, 0); 2], groups: Groups::new(1).unwrap() },
         input: per_tensor(QuantDType::U8),
@@ -31,25 +65,6 @@ pub(in crate::text) fn quantization() -> Vec<(Op, Vec<TensorType>)> {
         output: QuantizedOutput::Quantized(per_tensor(QuantDType::U8)),
     };
     vec![
-        (
-            Op::Quantize(QuantizeAttrs::new(per_tensor(QuantDType::I8), Overflow::Saturate)),
-            vec![f32_type(&[2, 3])],
-        ),
-        (
-            Op::Quantize(QuantizeAttrs::new(per_axis(QuantDType::U8, 1, 3), Overflow::Saturate)),
-            vec![f32_type(&[2, 3])],
-        ),
-        (
-            Op::Quantize(QuantizeAttrs::new(per_tensor(QuantDType::F8E5M2), Overflow::NonFinite)),
-            vec![f32_type(&[2, 3])],
-        ),
-        (
-            Op::Dequantize(DequantizeAttrs {
-                params: per_tensor(QuantDType::I32),
-                output: DType::F16,
-            }),
-            vec![tensor_type(DType::I32, &[4])],
-        ),
         (
             Op::QMatMul(qmatmul),
             vec![tensor_type(DType::U8, &[2, 3]), tensor_type(DType::I8, &[3, 4])],

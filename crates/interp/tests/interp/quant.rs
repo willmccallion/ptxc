@@ -11,6 +11,17 @@ fn quantize_rounds_half_to_even_adds_the_zero_point_and_saturates() {
 }
 
 #[test]
+fn quantization_to_4_bits_saturates_and_reads_back() {
+    let x = f32s(&[5], &[-9.0, -1.0, 0.6, 3.0, 9.0]);
+
+    let quantized = op("quantize<params=[i4, [0.5, 1]]>", "i4[5]", &[x]);
+
+    assert_exact(&quantized, &[5], &[-8, -1, 2, 7, 7]);
+    let real = op("dequantize<params=[i4, [0.5, 1]], output=f32>", "f32[5]", &[quantized]);
+    assert_close(&real, &[5], &[-4.5, -1.0, 0.5, 3.0, 3.0]);
+}
+
+#[test]
 fn per_axis_quantization_uses_each_index_map() {
     let x = f32s(&[2, 2], &[1.0, 1.0, -1.0, 300.0]);
 

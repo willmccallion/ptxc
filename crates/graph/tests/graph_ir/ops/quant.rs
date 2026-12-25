@@ -89,6 +89,22 @@ fn dequantize_gives_the_requested_float_type() {
 }
 
 #[test]
+fn only_quantize_and_dequantize_take_4_bit_grids() {
+    let int4 = || per_tensor(QuantDType::I4);
+    let (x, w) = (tensor_type(DType::U8, &[2, 3]), tensor_type(DType::I4, &[3, 4]));
+    let from_int4 = DequantizeAttrs { params: int4(), output: DType::Bf16 };
+
+    assert_eq!(quantize(int4()).infer(&[&f32_type(&[3, 4])]), Ok(vec![w.clone()]));
+    assert_eq!(from_int4.infer(&[&w]), Ok(vec![tensor_type(DType::Bf16, &[3, 4])]));
+    let refused = Err(TypeError::UnsupportedDType(DType::I4));
+    assert_eq!(qmatmul(int4(), per_tensor(QuantDType::U8)).infer(&[&x, &w]), refused);
+    let bytes = tensor_type(DType::I8, &[3, 4]);
+    assert_eq!(qmatmul(per_tensor(QuantDType::I8), int4()).infer(&[&x, &bytes]), refused);
+    let (x, w) = qconv_operands();
+    assert_eq!(qconv(int4()).infer(&[&x, &w]), refused);
+}
+
+#[test]
 fn dequantize_accepts_i32_biases() {
     let attrs = DequantizeAttrs { params: per_tensor(QuantDType::I32), output: DType::F32 };
 
