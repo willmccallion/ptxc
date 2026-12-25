@@ -30,8 +30,9 @@ IMAGENET_1K = DATA / "datasets" / "imagenet-1k"
 #: `cargo xtask fetch imagenetv2` downloads: `<class>/<name>.jpeg`.
 IMAGENET_V2 = DATA / "datasets" / "imagenetv2"
 
-#: WikiText-2's raw test split, which `cargo xtask fetch wikitext2` downloads.
-WIKITEXT_2 = DATA / "datasets" / "wikitext-2" / "test.parquet"
+#: WikiText-2's raw splits, which `cargo xtask fetch wikitext2` downloads.
+WIKITEXT_2_TEST = DATA / "datasets" / "wikitext-2" / "test.parquet"
+WIKITEXT_2_TRAIN = DATA / "datasets" / "wikitext-2-train" / "train.parquet"
 
 #: GLUE's SST-2 splits, which `cargo xtask fetch sst2` downloads (D156).
 SST2_VALIDATION = DATA / "datasets" / "sst2-validation" / "validation.parquet"

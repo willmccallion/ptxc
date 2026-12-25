@@ -23,23 +23,15 @@ def sentences(parquet: Path) -> tuple[list[str], list[int]]:
     return table["sentence"].to_pylist(), table["label"].to_pylist()
 
 
-def evenly_spaced(count: int, total: int) -> list[int]:
-    """`count` indices spread evenly over `total`, as ImageNetV2's are."""
-    if total < count:
-        raise ValueError(f"{total} sentences are fewer than {count}")
-    return [i * total // count for i in range(count)]
-
-
 def calibration_choice(count: int, total: int, calibration: int) -> list[int]:
     """`count` of `total` sentences in calibration set `calibration` (D157):
     set 0 is `count` evenly spaced, which every set of five times as many
     also starts with, so a split too small for five, such as the
     validation split taken whole, still has it."""
     if calibration == 0:
-        return evenly_spaced(count, total)
-    return inputs.calibration_set(
-        evenly_spaced(count * inputs.CALIBRATION_SETS, total), calibration
-    )
+        return inputs.evenly_spaced(count, total)
+    spread = inputs.evenly_spaced(count * inputs.CALIBRATION_SETS, total)
+    return inputs.calibration_set(spread, calibration)
 
 
 def tokenized(texts: list[str]) -> list[np.ndarray]:

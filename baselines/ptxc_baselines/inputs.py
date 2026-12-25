@@ -24,6 +24,13 @@ NUMPY_DTYPES = {"f32": np.float32, "f16": np.float16, "bf16": ml_dtypes.bfloat16
 CALIBRATION_SETS = 5
 
 
+def evenly_spaced(count: int, total: int) -> list[int]:
+    """`count` indices spread evenly over `total`."""
+    if total < count:
+        raise ValueError(f"{total} to pick from are fewer than {count}")
+    return [i * total // count for i in range(count)]
+
+
 def calibration_set(spread: list, index: int) -> list:
     """Set `index` of `CALIBRATION_SETS` interleaved ones from `spread`,
     `CALIBRATION_SETS` times as many evenly spaced picks as a set holds."""

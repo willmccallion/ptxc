@@ -1,8 +1,9 @@
-"""WikiText-2's test split as a language model's perplexity data (D123,
-D173): the split's rows joined by blank lines, as Hugging Face's perplexity
-guide joins them, tokenized by the model's own tokenizer, and cut into
-windows of GPT-2's context, each scored apart. The tokens past the last
-whole window are dropped."""
+"""WikiText-2 as a language model's perplexity data (D123, D173), its test
+split, and as the text its int4 weights are rounded for (D176), windows of
+its training split. A split's rows are joined by blank lines, as Hugging
+Face's perplexity guide joins them, tokenized by the model's own tokenizer,
+and cut into windows of GPT-2's context, each read apart. The tokens past
+the last whole window are dropped."""
 
 from pathlib import Path
 
@@ -18,11 +19,13 @@ WINDOW = 1024
 CHECKPOINTS = {"gpt2": models.GPT2, "qwen3": models.QWEN3}
 
 
-def set_name(model: str, batch: int) -> str:
-    """The name of the input set `model` reads in parts of `batch` windows;
-    GPT-2's, the first made, does not name it."""
+def set_name(model: str, split: str, count: int | None, batch: int) -> str:
+    """The name of the input set of `count` windows of `split`, or of them
+    all, that `model` reads in parts of `batch`; GPT-2's, the first made, does
+    not name it."""
     reader = "" if model == "gpt2" else f"{model}-"
-    return f"wikitext-2-test-{reader}window{WINDOW}-batch{batch}"
+    chosen = "" if count is None else f"-{count}"
+    return f"wikitext-2-{split}-{reader}window{WINDOW}{chosen}-batch{batch}"
 
 
 def joined_text(parquet: Path) -> str:
@@ -48,15 +51,19 @@ def windows(ids: np.ndarray, window: int) -> np.ndarray:
     return ids[: count * window].reshape(count, window)
 
 
-def write_parts(out: Path, rows: np.ndarray, batch: int) -> None:
-    """`rows` as input sets of `batch` windows each, `out/part-<k>`."""
-    if batch <= 0 or len(rows) % batch:
-        raise ValueError(f"a batch of {batch} does not divide {len(rows)} windows into whole parts")
-    for part, start in enumerate(range(0, len(rows), batch)):
+def write_parts(out: Path, split: str, rows: np.ndarray, chosen: list[int], batch: int) -> None:
+    """The windows `chosen` of `rows`, those of `split`, as input sets of
+    `batch` each, `out/part-<k>`."""
+    if batch <= 0 or len(chosen) % batch:
+        raise ValueError(
+            f"a batch of {batch} does not divide {len(chosen)} windows into whole parts"
+        )
+    for part, start in enumerate(range(0, len(chosen), batch)):
+        of_part = chosen[start : start + batch]
         description = {
             "kind": "wikitext-2",
-            "split": "test",
+            "split": split,
             "window": rows.shape[1],
-            "windows": list(range(start, start + batch)),
+            "windows": of_part,
         }
-        inputs.write_set(out / f"part-{part:03}", [rows[start : start + batch]], description)
+        inputs.write_set(out / f"part-{part:03}", [rows[of_part]], description)
