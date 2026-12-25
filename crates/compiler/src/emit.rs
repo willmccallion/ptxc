@@ -198,7 +198,7 @@ impl<'g> Emitter<'g> {
         let offset = ByteOffset::new(length).align_up(BUFFER_ALIGNMENT)?;
         let start = usize::try_from(offset.get()).map_err(|_| CompileError::TooLarge)?;
         self.constants.resize(start, 0);
-        self.constants.extend(tensor.data().to_le_bytes());
+        tensor.data().append_le_bytes(&mut self.constants);
         let elements = tensor.shape().element_count();
         let place = Place::Fixed(Location::Constant(offset));
         Ok(self.buffers.push(Unplaced { dtype: tensor.dtype(), elements, place }))
