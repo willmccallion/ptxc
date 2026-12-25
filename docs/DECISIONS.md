@@ -4653,3 +4653,33 @@ the old one.
   test split not calibrated on, so choices were made on the text they are
   reported on.
 - **Cost:** a model needs opset 21, and calibration data.
+
+## D177. A widened tile holds what its operand computes
+
+- **Context:** a product by int4 weights multiplies each by its block's scale
+  before it sums them. D171 scales the sums instead, which needs one scale
+  for a whole column. A widened tile (D172) could only convert its input's
+  type as it was filled.
+- **Options:**
+  - a kernel before the product that writes the weights in bf16: four times
+    the traffic of reading them once;
+  - sum each block apart in integers or bf16 and scale the partial sums. A
+    tensor-core step is 16 deep and a block 32, so every accumulator would be
+    scaled and added again every other step;
+  - scale each weight as its tile is filled.
+- **Choice:** the third. `ComputeDef::widened_read` finds what each element
+  of a tensor is read as: the largest expression around its load that has
+  one value for each element, so all else in it is placed by the tensor's
+  own axes. `Primitive::Widen` makes the tile hold that, as Halide's
+  `compute_at` stores a stage's values at the loop that needs them, and
+  loads of the rest of the kernel, `ldmatrix` among them, are as they were.
+  - A fill loads a run's bytes and, beside them, what else its elements are
+    read with: one scale where the run lies in one block, or one for each
+    element.
+  - A pipelined step loads the scales with the bytes and applies them once
+    its `mma`s have run, so no thread waits for either.
+- **Limit:** the expression must be 0 where everything it loads is, since a
+  tile holds zeros where it overhangs its input. A zero point written as a
+  constant is not; one read from a table is.
+- **Supersedes:** D172's rule that a widened tile holds its input's elements
+  cast to a float.

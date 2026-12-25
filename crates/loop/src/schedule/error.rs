@@ -195,9 +195,9 @@ pub enum ScheduleError {
     /// A widening of an input that is not staged.
     #[error("input {0} is not staged in shared memory, so it has no tile to widen")]
     WidenUnstaged(TensorName),
-    /// A widening of an input that is not 8-bit integers every load casts to
-    /// one float type.
-    #[error("input {0} is not 8-bit integers whose every load is cast to one float type")]
+    /// A widening of an input that is not 4- or 8-bit integers every load of
+    /// which is read as one float.
+    #[error("input {0} is not 4- or 8-bit integers read everywhere as one float")]
     WidenRead(TensorName),
     /// A second widening of one input's tile.
     #[error("input {0}'s tile is already widened")]

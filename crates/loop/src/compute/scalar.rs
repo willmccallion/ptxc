@@ -107,6 +107,15 @@ impl Scalar {
         Self { dtype, value }
     }
 
+    /// Whether the constant is zero, of either sign.
+    pub(crate) const fn is_zero(self) -> bool {
+        match self.value {
+            ScalarValue::Float(bits) => f64::from_bits(bits) == 0.0,
+            ScalarValue::Int(value) => value == 0,
+            ScalarValue::Bool(value) => !value,
+        }
+    }
+
     /// The constant's element type.
     pub const fn dtype(self) -> DType {
         self.dtype

@@ -122,10 +122,10 @@ fn an_input_read_in_two_types_as_it_is_or_wider_than_a_byte_does_not_widen() {
         let doubled = binary(BinaryOp::Add, load(x, &[i]), load(x, &[i]));
         binary(BinaryOp::Add, cast(DType::Bf16, load(x, &[i])), cast(DType::Bf16, doubled))
     });
-    let to_integers = cast_reads(DType::I8, [DType::I32, DType::I32]);
+    let as_an_integer = reading(DType::I8, |_, x, i| cast(DType::I32, load(x, &[i])));
     let of_words = cast_reads(DType::I32, [DType::F32, DType::F32]);
 
-    for compute in [two_types, as_it_is, once_as_it_is, to_integers, of_words] {
+    for compute in [two_types, as_it_is, once_as_it_is, as_an_integer, of_words] {
         assert_eq!(compute.widened_dtype(a()), None, "{compute:?}");
     }
     assert_eq!(cast_reads(DType::I8, [DType::F32, DType::F32]).widened_dtype(b()), None);

@@ -5,11 +5,13 @@
 //! distance apart with adjacent elements along rows or columns.
 
 use super::error::ScheduleError;
-use super::loop_tree::{CacheId, LoopAnnotation, LoopId, LoopKind, LoopTree, Tensorized};
+use super::loop_tree::{
+    CacheId, CacheRead, LoopAnnotation, LoopId, LoopKind, LoopTree, Tensorized,
+};
 use super::staged_output::StagedTile;
 use crate::compute::{ComputeDef, ReduceOp, TensorExpr, TensorParamId};
 use crate::expr::VarId;
-use crate::lower::{operand_layout, tile_steps_with};
+use crate::lower::{operand_layout, tile_steps_with, widened_read};
 use crate::stmt::TileOrder;
 use ptxc_core::{Dim, Idx};
 use ptxc_target::{MmaInstruction, ThreadsPerBlock};
@@ -91,7 +93,7 @@ fn check_place(tree: &LoopTree, loops: [LoopId; 3]) -> Result<(), ScheduleError>
 
 /// The two loads the product multiplies: its one output a sum of their
 /// product, each widened, if at all, to the accumulator's type, and staged
-/// in the instruction's multiplicand type, which a widened tile casts to.
+/// in the instruction's multiplicand type, which a widened tile holds.
 /// The sum may run over several axes, as a convolution's runs over its taps
 /// and input channels: the loops outside the tile are steps of it.
 fn loads(
@@ -117,22 +119,20 @@ fn loads(
             other => other,
         };
         // A padded load's tile holds its padding, which the mma multiplies.
-        let (tensor, read_as) = match read {
-            TensorExpr::Load { tensor, .. } => (*tensor, compute.inputs()[*tensor].dtype),
-            TensorExpr::Cast { to, value, .. } => (widened_load(compute, tree, value)?, *to),
-            _ => return None,
+        let tensor = match read {
+            TensorExpr::Load { tensor, .. } => *tensor,
+            widened => widened_as(compute, tree, widened)?,
         };
-        (read_as == instruction.multiplicands).then_some(tensor)
+        (compute.dtype_of(read) == instruction.multiplicands).then_some(tensor)
     };
     Ok([load(first).ok_or_else(not_product)?, load(second).ok_or_else(not_product)?])
 }
 
-/// The tensor `read` loads, if its staged tile is widened, so holds what a
-/// cast around the load gives.
-fn widened_load(compute: &ComputeDef, tree: &LoopTree, read: &TensorExpr) -> Option<TensorParamId> {
-    let TensorExpr::Load { tensor, .. } = read else { return None };
-    let cache = tree.caches().iter().find(|cache| cache.tensor == *tensor)?;
-    (cache.held.get() != compute.inputs()[*tensor].dtype).then_some(*tensor)
+/// The tensor whose staged tile holds what `read` gives for each of its
+/// elements, if one does.
+fn widened_as(compute: &ComputeDef, tree: &LoopTree, read: &TensorExpr) -> Option<TensorParamId> {
+    let holds = |cache: &&CacheRead| widened_read(compute, cache) == Some(read);
+    tree.caches().iter().find(holds).map(|cache| cache.tensor)
 }
 
 /// The stage of `tensor`, at a loop outside the tile, whose first loop is

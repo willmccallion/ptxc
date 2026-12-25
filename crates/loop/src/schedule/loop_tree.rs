@@ -101,8 +101,8 @@ pub struct CacheRead {
     /// The padding every load of the input reads outside it, if they do,
     /// which the tile holds there.
     pub padding: Option<Scalar>,
-    /// The type the tile holds its elements in: the input's, or a wider one
-    /// (`Primitive::Widen`).
+    /// The type the tile holds: its input's, or that of what each element
+    /// is read as (`Primitive::Widen`).
     pub held: ByteDType,
     /// The swizzle the tile's bytes are placed by, if any.
     pub swizzle: Option<Swizzle>,

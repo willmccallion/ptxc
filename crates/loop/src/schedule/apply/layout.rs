@@ -46,7 +46,7 @@ impl LoopTree {
         Ok(())
     }
 
-    /// Holds `tensor`'s staged tile in the float type its loads are cast to.
+    /// Makes `tensor`'s staged tile hold the float each element is read as.
     pub(crate) fn widen(
         &mut self,
         compute: &ComputeDef,

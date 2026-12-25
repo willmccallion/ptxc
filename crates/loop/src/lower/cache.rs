@@ -10,7 +10,7 @@
 use super::context::Lowerer;
 use super::parts::KernelParts;
 use super::reindex::TileSpace;
-use crate::compute::{ComputeDef, IterVarId, Scalar, TensorName, TensorParamId};
+use crate::compute::{ComputeDef, IterVarId, Scalar, TensorExpr, TensorName, TensorParamId};
 use crate::expr::{Expr, ExprId, LinearSum, VarId};
 use crate::schedule::{
     CacheId, CacheRead, LoopAnnotation, LoopId, LoopTree, RowPadding, ScheduleError,
@@ -27,6 +27,9 @@ pub(super) struct Tile {
     pub(super) buffer: BufferId,
     /// The type it holds its elements in.
     pub(super) held: ByteDType,
+    /// What it holds for each element of its input, if not the element
+    /// itself.
+    pub(super) widened: Option<TensorExpr>,
     /// The space the tile is a box in.
     pub(super) space: TileSpace,
     /// What its loads read outside the input, which the tile holds there.
@@ -93,6 +96,15 @@ pub(crate) fn stored_extents(extents: &[Dim], row_padding: Option<RowPadding>) -
     stored
 }
 
+/// What `cache`'s tile holds for each element of its input, if it is widened.
+pub(crate) fn widened_read<'c>(
+    compute: &'c ComputeDef,
+    cache: &CacheRead,
+) -> Option<&'c TensorExpr> {
+    let is_widened = cache.held != ByteDType::holding(compute.inputs()[cache.tensor].dtype);
+    compute.widened_read(cache.tensor).filter(|_| is_widened)
+}
+
 impl Lowerer<'_, '_> {
     /// Makes each cache's tile buffer, with the `extents` validation found,
     /// to be filled by `threads` threads.
@@ -117,6 +129,7 @@ impl Lowerer<'_, '_> {
                 at: cache.at,
                 buffer,
                 held: cache.held,
+                widened: widened_read(compute, cache).cloned(),
                 space,
                 padding: cache.padding,
                 coordinates,
@@ -173,7 +186,7 @@ impl Lowerer<'_, '_> {
                 self.simplify(translated)
             })
             .collect();
-        (TileSpace::Input, index)
+        (TileSpace::Input { index: cache.index.clone() }, index)
     }
 
     /// The extents of `axes`.
@@ -243,10 +256,11 @@ impl Lowerer<'_, '_> {
         Some(ValueExpr::Load { buffer, index: self.tile_position(cache) })
     }
 
-    /// The type `tensor`'s staged tile holds its elements in, if it is
-    /// staged.
-    pub(super) fn held_dtype(&self, tensor: TensorParamId) -> Option<ByteDType> {
-        self.tiles.iter().find(|tile| tile.tensor == tensor).map(|tile| tile.held)
+    /// The input whose staged tile holds what `expr` gives for each of its
+    /// elements, if one does.
+    pub(super) fn widened_as(&self, expr: &TensorExpr) -> Option<TensorParamId> {
+        let holds = |tile: &&Tile| tile.widened.as_ref() == Some(expr);
+        self.tiles.iter().find(holds).map(|tile| tile.tensor)
     }
 
     /// The position in stage `cache`'s tile of the element a load of its
