@@ -10,6 +10,7 @@ mod flash;
 mod matmul;
 mod matmul_mma;
 mod records;
+mod scaled_weights;
 mod sketches;
 mod split_k;
 mod trace_text;

@@ -86,6 +86,7 @@ pub(crate) fn tiled_on_cuda_cores(
     bind(schedule, row_thread, ThreadAxis::ThreadY)?;
     bind(schedule, column_thread, ThreadAxis::ThreadX)?;
     stage_operands(schedule, loops.operands, step)?;
+    widen_scaled(schedule, loops.operands)?;
     if let Some(tensor) = transposed {
         pad_rows_by_depth(schedule, tensor)?;
     }
@@ -95,6 +96,24 @@ pub(crate) fn tiled_on_cuda_cores(
     }
     for loop_ in [fragment, fragment_depth, row_own, column_own] {
         schedule.apply(Primitive::Unroll { loop_ })?;
+    }
+    Ok(())
+}
+
+/// Each of `operands`' staged tiles made to hold its elements scaled, where
+/// each is read with another input's, such as its block's scale: the fill
+/// then loads that once for each element, or run of them, and not every
+/// thread that multiplies it (D177). A tile of elements only cast stays as
+/// small as they are.
+fn widen_scaled(
+    schedule: &mut Schedule<Open>,
+    operands: [TensorParamId; 2],
+) -> Result<(), ScheduleError> {
+    for tensor in operands {
+        let widened = schedule.compute().widened_read(tensor);
+        if widened.is_some_and(|read| read.loads().len() > 1) {
+            schedule.apply(Primitive::Widen { tensor })?;
+        }
     }
     Ok(())
 }

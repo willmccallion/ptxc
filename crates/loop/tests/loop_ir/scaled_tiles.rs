@@ -13,67 +13,18 @@ use ptxc_loop::{
     print_kernel, run,
 };
 use ptxc_target::{MmaInstruction, MmaShape};
+use ptxc_testkit::scaled_weights::{ScaledProduct, Scales};
 use ptxc_testkit::tensorized::{Layout, ONE_TILE, exact_inputs, tensorized};
 use std::sync::Arc;
 
-/// Which weights share a scale.
-#[derive(Clone, Copy, Debug)]
-enum Scales {
-    /// Each run of this many along the depth of a column.
-    Blocks(u64),
-    /// Each column.
-    Columns,
-}
-
-fn cast(to: DType, value: TensorExpr) -> TensorExpr {
-    TensorExpr::Cast { to, overflow: Overflow::Saturate, value: Box::new(value) }
-}
-
-/// `weight * scale` rounded to bf16, then widened, as a product reads it.
-fn dequantized(weight: TensorExpr, scale: TensorExpr) -> TensorExpr {
-    let product = binary(BinaryOp::Mul, cast(DType::F32, weight), cast(DType::F32, scale));
-    cast(DType::F32, cast(DType::Bf16, product))
-}
-
-/// `out[i, j] = sum over k of a[i, k] * (b * s)`, `a` and `s` in bf16 and
-/// `b` in `weights`, its depth innermost if `order` is transposed.
+/// `a` in bf16 times `b` in `weights`, each weight times its scale, its depth
+/// innermost if `order` is transposed.
 fn scaled_product(
     weights: DType,
-    [rows, columns, depth]: [u64; 3],
+    extents: [u64; 3],
     (order, scales): (TileOrder, Scales),
 ) -> Arc<ComputeDef> {
-    let placed = |along_depth: u64| match order {
-        TileOrder::RowMajor => [along_depth, columns],
-        TileOrder::Transposed => [columns, along_depth],
-    };
-    let scale_dims = match scales {
-        Scales::Blocks(block) => placed(depth.div_ceil(block)).to_vec(),
-        Scales::Columns => vec![columns],
-    };
-    let mut compute = ComputeBuilder::new(ComputeName::new("product"));
-    let x = compute.input(TensorName::new("a"), DType::Bf16, shape(&[rows, depth]));
-    let w = compute.input(TensorName::new("b"), weights, shape(&placed(depth)));
-    let s = compute.input(TensorName::new("s"), DType::Bf16, shape(&scale_dims));
-    let (_, row) = compute.spatial(VarName::new("i"), Dim::new(rows));
-    let (_, column) = compute.spatial(VarName::new("j"), Dim::new(columns));
-    let (k_axis, k) = compute.reduce_axis(VarName::new("k"), Dim::new(depth));
-    let at = |along_depth: ExprId| match order {
-        TileOrder::RowMajor => [along_depth, column],
-        TileOrder::Transposed => [column, along_depth],
-    };
-    let scale = match scales {
-        Scales::Blocks(block) => {
-            let block = compute.exprs().constant(i64::try_from(block).unwrap());
-            let of_block = compute.exprs().floor_div(k, block);
-            load(s, &at(of_block))
-        }
-        Scales::Columns => load(s, &[column]),
-    };
-    let left = cast(DType::F32, load(x, &[row, k]));
-    let body = binary(BinaryOp::Mul, left, dequantized(load(w, &at(k)), scale));
-    let sum = TensorExpr::Reduce { op: ReduceOp::Sum, axes: vec![k_axis], body: Box::new(body) };
-    compute.output(TensorName::new("out"), sum);
-    Arc::new(compute.finish().unwrap())
+    ScaledProduct { float: DType::Bf16, weights, extents, order, scales }.compute()
 }
 
 fn instruction() -> MmaInstruction {
@@ -246,6 +197,10 @@ fn reading(
     let sum = TensorExpr::Reduce { op: ReduceOp::Sum, axes: vec![k_axis], body };
     compute.output(TensorName::new("out"), sum);
     compute.finish().unwrap()
+}
+
+fn cast(to: DType, value: TensorExpr) -> TensorExpr {
+    TensorExpr::Cast { to, overflow: Overflow::Saturate, value: Box::new(value) }
 }
 
 fn bf16(value: TensorExpr) -> TensorExpr {

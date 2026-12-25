@@ -4678,6 +4678,9 @@ the old one.
     element.
   - A pipelined step loads the scales with the bytes and applies them once
     its `mma`s have run, so no thread waits for either.
+  - The rules for products take an operand a tile may hold so as they take a
+    plain load. On CUDA cores, whose tiles need no one type, only an operand
+    read with another input's elements is widened.
 - **Limit:** the expression must be 0 where everything it loads is, since a
   tile holds zeros where it overhangs its input. A zero point written as a
   constant is not; one read from a table is.
