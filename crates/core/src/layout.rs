@@ -115,6 +115,20 @@ fn permuted(tensor: &HostTensor, order: &[Axis]) -> Result<HostTensor, LayoutErr
     Ok(HostTensor::new(shape, data)?)
 }
 
+/// `elements`, one for each index of a row-major tensor of `shape`, in the
+/// order of its transpose by `permutation`; `None` if there are more or
+/// fewer.
+pub(crate) fn transposed_elements<T: Copy>(
+    elements: &[T],
+    shape: &Shape,
+    permutation: &[Axis],
+) -> Option<Vec<T>> {
+    let extents = shape.dims().iter().map(|dim| usize::try_from(dim.get()).ok());
+    let extents = extents.collect::<Option<Vec<usize>>>()?;
+    let fills = extents.iter().product::<usize>() == elements.len();
+    fills.then(|| reordered(elements, &extents, permutation))
+}
+
 /// Whether `order`, axes from slowest to fastest, is row-major.
 fn is_row_major(order: &[Axis]) -> bool {
     order.iter().enumerate().all(|(position, axis)| axis.index() == position)

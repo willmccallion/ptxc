@@ -6,6 +6,9 @@ use crate::rewrite::pattern::{Bindings, Capture};
 use ptxc_core::{Affine, Axis, Granularity, QuantDType, QuantParams, Scale, ZeroPoint};
 use ptxc_graph::{Graph, Op, Orientation, QConvAttrs, QMatMulAttrs, QuantizedOutput, ValueId};
 
+/// A matrix's transpose, as a permutation of its axes.
+const SWAPPED: [Axis; 2] = [Axis::new(1), Axis::new(0)];
+
 /// A quantized op on the grids of the quantization nodes a pattern
 /// captured.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -71,10 +74,13 @@ impl QuantizedTemplate {
         let dequantized = |capture: &Capture| dequantized_params(graph, value(capture)?).cloned();
         let quantized = |capture: &Capture| quantized_params(graph, value(capture)?).cloned();
         let operand = |operand: &ProductOperand| {
-            let params = dequantized(&operand.dequantized)?;
+            let matrix = value(&operand.dequantized)?;
+            let params = dequantized_params(graph, matrix)?;
             match operand.orientation {
-                Orientation::AsIs => Some(params),
-                Orientation::Transposed => transposed(&params),
+                Orientation::AsIs => Some(params.clone()),
+                Orientation::Transposed => {
+                    params.transposed(graph.value(matrix).ty().shape(), &SWAPPED)
+                }
             }
         };
         match self {
@@ -158,27 +164,6 @@ pub(crate) fn quantized_params(graph: &Graph, value: ValueId) -> Option<&QuantPa
         Op::Quantize(attrs) => Some(attrs.params()),
         _ => None,
     }
-}
-
-/// The grid of a matrix's transpose: maps varying along one axis vary
-/// along the other.
-fn transposed(params: &QuantParams) -> Option<QuantParams> {
-    permuted(params, &[Axis::new(1), Axis::new(0)])
-}
-
-/// The grid of a tensor's transpose by `permutation`, whose maps vary along
-/// the axis their own is moved to; `None` for maps that vary by block, whose
-/// order the transpose changes.
-pub(super) fn permuted(params: &QuantParams, permutation: &[Axis]) -> Option<QuantParams> {
-    let granularity = match params.granularity() {
-        Granularity::PerTensor(map) => Granularity::PerTensor(*map),
-        Granularity::PerAxis { axis, maps } => {
-            let moved = Axis::new(permutation.iter().position(|source| source == axis)?);
-            Granularity::PerAxis { axis: moved, maps: maps.clone() }
-        }
-        Granularity::PerBlock(_) => return None,
-    };
-    QuantParams::new(params.dtype(), granularity).ok()
 }
 
 #[cfg(test)]
