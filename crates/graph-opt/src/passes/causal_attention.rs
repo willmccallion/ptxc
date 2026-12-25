@@ -33,12 +33,11 @@ impl Pass for CausalAttention {
 
     fn run(&self, graph: &mut Graph) -> Result<PassReport, PassError> {
         let mut changed = false;
-        let mut evaluated = HashMap::new();
+        let mut masks = Masks::default();
         for node in graph.topological_order()? {
             let Some((attrs, operands)) = masked_attention(graph, node) else { continue };
             let [query, key, value, mask] = operands;
-            let Some(mask) = constant_value(graph, mask, &mut evaluated)? else { continue };
-            if !is_causal(&mask, sequences(graph, [query, key])) {
+            if !masks.is_causal(graph, mask, sequences(graph, [query, key]))? {
                 continue;
             }
             let causal =
@@ -48,6 +47,34 @@ impl Pass for CausalAttention {
         }
         graph.rewriter().compact();
         Ok(PassReport { changed })
+    }
+}
+
+/// The masks seen so far. A decoder's layers share one, whose elements are
+/// the square of its context.
+#[derive(Default)]
+struct Masks {
+    evaluated: HashMap<ValueId, HostTensor>,
+    /// Whether each is causal over so many queries and keys.
+    judged: HashMap<(ValueId, [u64; 2]), bool>,
+}
+
+impl Masks {
+    /// Whether `mask` is computed from constants alone and causal over
+    /// `lengths` queries and keys.
+    fn is_causal(
+        &mut self,
+        graph: &Graph,
+        mask: ValueId,
+        lengths: [u64; 2],
+    ) -> Result<bool, PassError> {
+        if let Some(&judged) = self.judged.get(&(mask, lengths)) {
+            return Ok(judged);
+        }
+        let known = constant_value(graph, mask, &mut self.evaluated)?;
+        let causal = known.is_some_and(|mask| is_causal(&mask, lengths));
+        let _new = self.judged.insert((mask, lengths), causal);
+        Ok(causal)
     }
 }
 
