@@ -4,13 +4,17 @@
 
 mod added;
 mod bias;
+mod block_rounding;
 mod calibrator;
 mod entropy;
 mod error;
+mod error_factor;
 mod external;
+mod gptq;
 mod histogram;
 mod least_error;
 mod min_max;
+mod moments;
 mod percentile;
 mod qdq;
 mod sites;
@@ -24,8 +28,9 @@ pub use entropy::Entropy;
 pub use error::QuantizeError;
 pub use least_error::LeastError;
 pub use min_max::MinMax;
+pub use moments::InputMoments;
 pub use percentile::Percentile;
 pub use qdq::{Thresholds, quantized_model};
 pub use sites::Sites;
 pub use threshold::Threshold;
-pub use weights_only::weights_only_model;
+pub use weights_only::{WeightGrids, weights_only_model};

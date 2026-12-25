@@ -13,7 +13,7 @@ use observe::Observer;
 use prost::Message;
 use ptxc_onnx::ImportOptions;
 use ptxc_onnx_proto::ModelProto;
-use ptxc_quantize::{Sites, quantized_model, weights_only_model};
+use ptxc_quantize::{Sites, WeightGrids, quantized_model, weights_only_model};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -41,7 +41,7 @@ fn weights_only(
     weight_type: WeightType,
 ) -> anyhow::Result<ModelProto> {
     let quantized = match weight_type {
-        WeightType::Int8 => weights_only_model(model, args.model.parent())?,
+        WeightType::Int8 => weights_only_model(model, WeightGrids::Int8, args.model.parent())?,
     };
     ui::stat("Weights only", weight_type.name());
     Ok(quantized)

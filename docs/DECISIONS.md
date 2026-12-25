@@ -4621,3 +4621,35 @@ the old one.
   the type rule refuses does not apply, so such a product reads its weights
   through the dequantization.
 - **Supersedes:** D33's blocked quantization, unsupported at import.
+
+## D176. Int4 weights are rounded by GPTQ, on the scale of least error in each block
+
+- **Context:** int4 has 15 steps, so rounding each weight to the nearest one
+  costs a language model far more than int8 does (D170). Qwen3-0.6B's
+  perplexity rises 14% with a scale for each 32 weights.
+- **Options, by that rise:**
+  - a zero point for each block, or a scale chosen by how large each input
+    is on calibration data: 7 to 9%;
+  - GPTQ: weights rounded one input at a time, those left making up for each
+    miss as far as the inputs seen go together: 3 to 4%.
+- **Choice:** GPTQ, on symmetric grids with a scale for each 32 inputs of an
+  output channel. Zero points gained nothing once GPTQ rounds.
+  - **The factor:** the moments `H = xᵀx` are factored as `V Vᵀ` with `V`
+    upper triangular. Each weight then has an error term of its own, known as
+    soon as it is rounded. GPTQ takes the same steps from a factor of `H`'s
+    inverse, whose terms are not the block's error.
+  - **Scales:** each block is rounded on nine scales, from the one that clips
+    nothing to 0.6 of it, and keeps the one of least error.
+  - **Embeddings,** and an output layer that shares the table, stay in int8:
+    a lookup multiplies by nothing, so there is nothing to round it for.
+- **Limit:** moments must count every token alike, each input over its own
+  length. In one of Qwen3's layers the first token of a text is so large that
+  it makes up 99.9% of the plain sums, and the matrix is rounded for it
+  alone. With plain sums, scales of least error do no better than GPTQ's.
+- **Measured:** as means of four roundings with dampings from 0.008 to
+  0.0125, since one rounding differs from the next by 0.2 to 0.4%. Negative
+  scales, which reach a step further, and 21 scales instead of nine gained
+  nothing past that. The windows scored are from the half of WikiText-2's
+  test split not calibrated on, so choices were made on the text they are
+  reported on.
+- **Cost:** a model needs opset 21, and calibration data.

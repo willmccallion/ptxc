@@ -29,7 +29,7 @@ pub(crate) fn channel_scales(
 
 /// The least scale from `scale` up that `dtype` holds, so that no weight is
 /// clipped and dequantizing in `dtype` rounds no scale.
-fn representable(scale: Scale, dtype: DType) -> Scale {
+pub(crate) fn representable(scale: Scale, dtype: DType) -> Scale {
     let wanted = scale.get();
     let nearest_or_next = |nearest: u16, widen: fn(u16) -> f32| {
         let rounded_down = widen(nearest) < wanted;
@@ -66,18 +66,27 @@ pub(crate) fn quantize_on(
     quantized.pop().ok_or(QuantizeError::NoOutput)
 }
 
-/// Each element's magnitude, if all are finite.
-fn magnitudes(weights: &HostTensor) -> Result<Vec<f32>, QuantizeError> {
-    let magnitudes: Vec<f32> = match weights.data() {
-        TensorData::F32(values) => values.iter().map(|value| value.abs()).collect(),
-        TensorData::F16(values) => values.iter().map(|value| value.to_f32().abs()).collect(),
-        TensorData::Bf16(values) => values.iter().map(|value| value.to_f32().abs()).collect(),
+/// The elements of `weights`, if all are finite floats.
+pub(crate) fn floats(weights: &HostTensor) -> Result<Vec<f32>, QuantizeError> {
+    let floats: Vec<f32> = match weights.data() {
+        TensorData::F32(values) => values.clone(),
+        TensorData::F16(values) => values.iter().map(|value| value.to_f32()).collect(),
+        TensorData::Bf16(values) => values.iter().map(|value| value.to_f32()).collect(),
         _ => return Err(QuantizeError::NotFloat(weights.dtype())),
     };
-    if !magnitudes.iter().all(|magnitude| magnitude.is_finite()) {
+    if !floats.iter().all(|value| value.is_finite()) {
         return Err(QuantizeError::NonFiniteWeights);
     }
-    Ok(magnitudes)
+    Ok(floats)
+}
+
+/// `values` in the float type `dtype`, each rounded to the nearest it holds.
+pub(crate) fn floats_as(dtype: DType, values: Vec<f32>) -> TensorData {
+    match dtype {
+        DType::F16 => TensorData::F16(values.into_iter().map(F16::from_f32).collect()),
+        DType::Bf16 => TensorData::Bf16(values.into_iter().map(Bf16::from_f32).collect()),
+        _ => TensorData::F32(values),
+    }
 }
 
 /// The largest magnitude in each channel along `axis` of `weights`.
@@ -93,9 +102,9 @@ fn channel_magnitudes(weights: &HostTensor, axis: Axis) -> Result<Vec<f32>, Quan
     let inner: usize = extents[axis.index() + 1..].iter().product();
     let mut largest_of = vec![0.0_f32; channels];
     // Row-major elements come in runs of `inner`, cycling through the channels.
-    for (run, elements) in magnitudes(weights)?.chunks(inner.max(1)).enumerate() {
+    for (run, elements) in floats(weights)?.chunks(inner.max(1)).enumerate() {
         let largest = &mut largest_of[run % channels];
-        *largest = elements.iter().copied().fold(*largest, f32::max);
+        *largest = elements.iter().map(|value| value.abs()).fold(*largest, f32::max);
     }
     Ok(largest_of)
 }

@@ -2,10 +2,9 @@
 //! and the nodes that read them back, and where they go in its graph.
 
 use crate::error::QuantizeError;
-use crate::weights::quantize_on;
-use ptxc_core::float::{Bf16, F16};
+use crate::weights::{floats_as, quantize_on};
 use ptxc_core::{
-    Affine, DType, Granularity, HostTensor, QuantDType, QuantParams, Scale, Shape, TensorData,
+    Affine, DType, Granularity, HostTensor, I4, QuantDType, QuantParams, Scale, Shape, TensorData,
     ZeroPoint,
 };
 use ptxc_graph::ValueName;
@@ -69,9 +68,9 @@ impl Added {
     ) -> Result<(), QuantizeError> {
         let names = TensorNames::of(name.as_str());
         let quantized = quantize_on(weights, params)?;
-        let maps = params.granularity();
-        let shape = maps.maps_shape(weights.shape()).ok_or(QuantizeError::TooLarge)?;
-        self.initializers.extend(grid_initializers((maps, &shape), &names, weights.dtype())?);
+        let shape =
+            params.granularity().maps_shape(weights.shape()).ok_or(QuantizeError::TooLarge)?;
+        self.initializers.extend(grid_initializers((params, &shape), &names, weights.dtype())?);
         self.initializers.push(tensor_to_proto(&quantized, &names.quantized)?);
         self.weights.push(dequantize_node(params, &names, &names.dequantized));
         let _ = self.float_weights.insert(name.as_str().to_owned());
@@ -99,7 +98,7 @@ impl Added {
             (tensor.clone(), names.dequantized.clone())
         };
         self.initializers.extend(grid_initializers(
-            (params.granularity(), &Shape::scalar()),
+            (&params, &Shape::scalar()),
             &names,
             DType::F32,
         )?);
@@ -206,18 +205,16 @@ impl Added {
 /// `shape`. The scales are `dequantized`, the type ONNX gives the values read
 /// back on them.
 fn grid_initializers(
-    (granularity, shape): (&Granularity, &Shape),
+    (params, shape): (&QuantParams, &Shape),
     names: &TensorNames,
     dequantized: DType,
 ) -> Result<[TensorProto; 2], QuantizeError> {
-    let maps = granularity.maps();
-    let scales = maps.iter().map(|map| map.scale.get());
-    let scales = match dequantized {
-        DType::F16 => TensorData::F16(scales.map(F16::from_f32).collect()),
-        DType::Bf16 => TensorData::Bf16(scales.map(Bf16::from_f32).collect()),
-        _ => TensorData::F32(scales.collect()),
+    let maps = params.granularity().maps();
+    let scales = floats_as(dequantized, maps.iter().map(|map| map.scale.get()).collect());
+    let zero_points = match params.dtype() {
+        QuantDType::I4 => TensorData::I4(vec![I4::default(); maps.len()]),
+        _ => TensorData::I8(vec![0; maps.len()]),
     };
-    let zero_points = TensorData::I8(vec![0; maps.len()]);
     let tensor = |data| HostTensor::new(shape.clone(), data).map_err(QuantizeError::from);
     Ok([
         tensor_to_proto(&tensor(scales)?, &names.scale)?,
@@ -230,15 +227,26 @@ fn grid_initializers(
 fn dequantize_node(params: &QuantParams, names: &TensorNames, output: &str) -> NodeProto {
     let inputs = vec![names.quantized.clone(), names.scale.clone(), names.zero_point.clone()];
     let mut dequantize = node("DequantizeLinear", inputs, output);
-    if let Granularity::PerAxis { axis, .. } = params.granularity() {
-        dequantize.attribute.push(AttributeProto {
-            name: Some("axis".to_owned()),
-            r#type: Some(AttributeType::Int as i32),
-            i: i64::try_from(axis.index()).ok(),
-            ..AttributeProto::default()
-        });
+    match params.granularity() {
+        Granularity::PerTensor(_) => {}
+        Granularity::PerAxis { axis, .. } => {
+            dequantize.attribute.push(int_attribute("axis", i64::try_from(axis.index()).ok()));
+        }
+        Granularity::PerBlock(blocks) => dequantize.attribute.extend([
+            int_attribute("axis", i64::try_from(blocks.axis.index()).ok()),
+            int_attribute("block_size", i64::try_from(blocks.block.get()).ok()),
+        ]),
     }
     dequantize
+}
+
+fn int_attribute(name: &str, value: Option<i64>) -> AttributeProto {
+    AttributeProto {
+        name: Some(name.to_owned()),
+        r#type: Some(AttributeType::Int as i32),
+        i: value,
+        ..AttributeProto::default()
+    }
 }
 
 fn node(op_type: &str, input: Vec<String>, output: &str) -> NodeProto {

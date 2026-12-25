@@ -1096,7 +1096,7 @@ Rules, checked by `cargo xtask check-deps` from `cargo metadata`:
 | `ptxc-cost-model` | `CostModel` trait, Ansor-style features, roofline and learned models. |
 | `ptxc-program` | The IR-free compiled model and its versioned on-disk format. |
 | `ptxc-compiler` | `Compilation<S>` pipeline driver, memory planning, tuning-database lookup, `Program` emission. |
-| `ptxc-quantize` | Post-training quantization: the `Calibrator`s, per-channel weight quantization, and the QDQ model written from the source `ModelProto`, as ONNX Runtime's `quantize_static`. |
+| `ptxc-quantize` | Post-training quantization: the `Calibrator`s, per-channel int8 and GPTQ int4 weight quantization, and the QDQ model written from the source `ModelProto`, as ONNX Runtime's `quantize_static`. |
 | `ptxc-cuda` | dlopen-based driver API bindings with a small RAII API, CUDA graph capture as a typestate. |
 | `ptxc-runtime` | Loads and executes a `Program`, eagerly or as a CUDA graph. Builds `Target` from the device. |
 | `ptxc-autotune` | Tasks, sketches, `SearchStrategy`, `Measurer`, task scheduling, records database. |
