@@ -155,7 +155,7 @@ impl Lowerer<'_, '_> {
                 let split = self.split_fill(&shifted, (run, length), start);
                 refill.starts.push(split.load);
                 refill.finishes.push(split.store);
-                refill.held.push(split.bytes);
+                refill.held.extend(split.registers);
             } else {
                 refill.starts.push(self.fill(&shifted, run, start));
             }

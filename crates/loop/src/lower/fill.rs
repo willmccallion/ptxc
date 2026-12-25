@@ -50,6 +50,8 @@ pub(super) struct RunPlace {
     pub(super) target: ExprId,
     /// The input's buffer, and its first element's position there.
     pub(super) source: (BufferId, ExprId),
+    /// The tile's coordinates of its first element.
+    pub(super) coordinates: Vec<ExprId>,
     /// The conditions for it to lie in the input.
     pub(super) in_input: Vec<Condition>,
 }
@@ -103,7 +105,7 @@ impl Lowerer<'_, '_> {
                     run: Dim::new(run.length),
                     bounds: place.in_input,
                 },
-                RunCopy::Widened => this.widened_run_copy(tile, run.length, place),
+                RunCopy::Widened => this.widened_run_copy(tile, run.length, &place),
                 RunCopy::Direct => this.element_copy(tile, place),
             })
         })
@@ -195,7 +197,7 @@ impl Lowerer<'_, '_> {
         }
         // Unsimplified, so the guard on the run's index bounds the copy.
         let target = start.map_or(place, |start| self.kernel.exprs.add(start, place));
-        let copy = copy(self, RunPlace { target, source, in_input });
+        let copy = copy(self, RunPlace { target, source, coordinates, in_input });
         self.within(index, Dim::new(tile_size(&tile.extents) / run.length), copy)
     }
 
@@ -207,14 +209,14 @@ impl Lowerer<'_, '_> {
     /// there. From an empty input only that is stored, as there is nothing
     /// to copy.
     fn element_copy(&mut self, tile: &Tile, place: RunPlace) -> Stmt {
-        let RunPlace { target: first, source: (_, position), in_input } = place;
+        let RunPlace { target: first, source: (_, position), coordinates, in_input } = place;
         let element = self.input_element(tile.tensor, position);
-        let value = self.widened(tile, element);
+        let value = self.held_value(tile, &coordinates, &element);
         let copied = Stmt::Store { buffer: tile.buffer, index: first, value };
         let guarded = guarded_by(in_input, copied);
         let outside = tile.padding.map_or_else(
             || ValueExpr::Const(Scalar::zero(tile.held.get())),
-            |padding| self.widened(tile, ValueExpr::Const(padding.held())),
+            |padding| self.held_value(tile, &coordinates, &ValueExpr::Const(padding.held())),
         );
         let set = Stmt::Store { buffer: tile.buffer, index: first, value: outside };
         if self.empty_input(tile) { set } else { Stmt::Seq(vec![set, guarded]) }

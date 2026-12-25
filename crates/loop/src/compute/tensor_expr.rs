@@ -141,6 +141,14 @@ impl TensorExpr {
         }
     }
 
+    /// Every load in `self`, in order.
+    pub fn loads(&self) -> Vec<&Self> {
+        match self {
+            Self::Load { .. } => vec![self],
+            _ => self.operands().into_iter().flat_map(Self::loads).collect(),
+        }
+    }
+
     /// The one reduction node in `self`, if it holds one (D40): a softmax
     /// sum, not the product in its logit (D111).
     pub fn reduction(&self) -> Option<&Self> {

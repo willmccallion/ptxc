@@ -12,7 +12,7 @@ use crate::expr::{Expr, ExprId, Interval, Simplifier, VarId};
 use crate::schedule::{
     CacheId, Guard, LoopAnnotation, LoopId, LoopKind, LoopTree, ThreadAxis, WARP_LANES,
 };
-use crate::stmt::{Access, BufferId, Condition, ForKind, KernelVar, MemScope, Stmt, ValueExpr};
+use crate::stmt::{Access, BufferId, Condition, ForKind, KernelVar, MemScope, Stmt};
 use ptxc_core::{DType, Dim, Idx, IndexVec, Layout, Rank};
 use std::collections::{BTreeSet, HashMap};
 
@@ -317,8 +317,20 @@ impl<'s, 'k> Lowerer<'s, 'k> {
     }
 
     /// The flat position in `tensor` of the compute-level `index`.
-    fn input_position(&mut self, tensor: TensorParamId, index: &[ExprId]) -> ExprId {
-        let translated: Vec<ExprId> = index.iter().map(|&id| self.translate(id)).collect();
+    pub(super) fn input_position(&mut self, tensor: TensorParamId, index: &[ExprId]) -> ExprId {
+        self.input_position_at(tensor, index, &HashMap::new())
+    }
+
+    /// As `input_position`, with the axes `axes` holds at the values it
+    /// gives them.
+    pub(super) fn input_position_at(
+        &mut self,
+        tensor: TensorParamId,
+        index: &[ExprId],
+        axes: &HashMap<IterVarId, ExprId>,
+    ) -> ExprId {
+        let translated: Vec<ExprId> =
+            index.iter().map(|&id| self.translate_with(id, axes)).collect();
         if let InputSource::Region { region, .. } = &self.inputs[tensor] {
             let region = region.clone();
             return self.region_position(&region, &translated);
@@ -349,54 +361,6 @@ impl<'s, 'k> Lowerer<'s, 'k> {
         let dims = self.compute.output_shape().dims().to_vec();
         let layout = self.compute.outputs()[output].layout;
         self.global_position(&indices, &dims, layout)
-    }
-
-    /// `expr` as a kernel value. `reduced` stands in for the definition's
-    /// one reduction node where `expr` holds it; a reduction's body and an
-    /// elementwise output hold none (D40), so there it is never read.
-    pub(super) fn value(&mut self, expr: &TensorExpr, reduced: &ValueExpr) -> ValueExpr {
-        let sub = |this: &mut Self, operand: &TensorExpr| Box::new(this.value(operand, reduced));
-        match expr {
-            TensorExpr::Load { tensor, index, padding } => {
-                if let Some(tile) = self.tile_load(*tensor) {
-                    return tile;
-                }
-                if let Some(padding) = padding {
-                    return self.padded_load(*tensor, index, *padding);
-                }
-                let position = self.input_position(*tensor, index);
-                self.input_element(*tensor, position)
-            }
-            TensorExpr::Const(scalar) => ValueExpr::Const(scalar.held()),
-            TensorExpr::Index { index, dtype } => {
-                ValueExpr::Index { index: self.translate(*index), dtype: *dtype }
-            }
-            TensorExpr::Unary(op, operand) => ValueExpr::Unary(*op, sub(self, operand)),
-            TensorExpr::Binary(op, lhs, rhs) => {
-                ValueExpr::Binary(*op, sub(self, lhs), sub(self, rhs))
-            }
-            TensorExpr::Cast { to, value, .. } if self.is_held_as(value, *to) => {
-                self.value(value, reduced)
-            }
-            TensorExpr::Cast { to, overflow, value } => {
-                ValueExpr::Cast { to: *to, overflow: *overflow, value: sub(self, value) }
-            }
-            TensorExpr::Select { condition, then, otherwise } => ValueExpr::Select {
-                condition: sub(self, condition),
-                then: sub(self, then),
-                otherwise: sub(self, otherwise),
-            },
-            TensorExpr::Reduce { .. }
-            | TensorExpr::ArgReduce { .. }
-            | TensorExpr::SoftmaxSum { .. } => reduced.clone(),
-        }
-    }
-
-    /// Whether `read` loads an input whose staged tile holds its elements as
-    /// `to`, so a cast to it changes nothing.
-    fn is_held_as(&self, read: &TensorExpr, to: DType) -> bool {
-        let TensorExpr::Load { tensor, .. } = read else { return false };
-        self.held_dtype(*tensor).is_some_and(|held| held.get() == to)
     }
 
     /// `body` inside the loops of `loops`, outermost first, each loop that

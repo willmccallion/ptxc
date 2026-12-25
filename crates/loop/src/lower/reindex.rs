@@ -14,8 +14,9 @@ use std::collections::HashMap;
 /// The space a tile is a box in.
 #[derive(Clone, Debug)]
 pub(super) enum TileSpace {
-    /// The input's: a coordinate per input axis, its index.
-    Input,
+    /// The input's: a coordinate per input axis, its index, at compute
+    /// level `index`.
+    Input { index: Vec<ExprId> },
     /// The iteration space: a coordinate per group of axes, fused
     /// row-major, placing the input element the compute-level `index`
     /// reads.
@@ -56,15 +57,10 @@ impl Lowerer<'_, '_> {
     /// coordinates themselves, or, reindexed, the input's index with each
     /// group's axes at their places in its coordinate.
     pub(super) fn tile_read(&mut self, tile: &Tile, coordinates: &[ExprId]) -> Vec<ExprId> {
-        let TileSpace::Iteration { groups, index } = &tile.space else {
+        let TileSpace::Iteration { index, .. } = &tile.space else {
             return coordinates.to_vec();
         };
-        let mut axes = HashMap::new();
-        for (group, &coordinate) in groups.iter().zip(coordinates) {
-            let extents = self.axis_extents(group);
-            let places = self.delinearize(coordinate, &extents);
-            axes.extend(group.iter().copied().zip(places));
-        }
+        let axes = self.axes_at(tile, coordinates);
         index
             .iter()
             .map(|&part| {
@@ -72,6 +68,32 @@ impl Lowerer<'_, '_> {
                 self.simplify(read)
             })
             .collect()
+    }
+
+    /// The axes `tile`'s element at `coordinates` places, at the values it
+    /// gives them: those that alone index the input, or, reindexed, those
+    /// of the groups.
+    pub(super) fn axes_at(
+        &mut self,
+        tile: &Tile,
+        coordinates: &[ExprId],
+    ) -> HashMap<IterVarId, ExprId> {
+        let mut axes = HashMap::new();
+        match &tile.space {
+            TileSpace::Input { index } => {
+                for (&part, &coordinate) in index.iter().zip(coordinates) {
+                    axes.extend(self.compute.lone_axis(part).map(|axis| (axis, coordinate)));
+                }
+            }
+            TileSpace::Iteration { groups, .. } => {
+                for (group, &coordinate) in groups.iter().zip(coordinates) {
+                    let extents = self.axis_extents(group);
+                    let places = self.delinearize(coordinate, &extents);
+                    axes.extend(group.iter().copied().zip(places));
+                }
+            }
+        }
+        axes
     }
 
     /// The values that lie in `[0, bound)` where the element of `tile` at

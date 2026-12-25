@@ -196,9 +196,10 @@ pub enum Primitive {
         /// The elements after each row.
         padding: RowPadding,
     },
-    /// Holds an input's staged tile of 8-bit integers in the float type its
-    /// loads are cast to, each element converted as the tile is filled, so
-    /// an `mma`, whose multiplicands are of one type, multiplies them.
+    /// Makes an input's staged tile of 4- or 8-bit integers hold what each
+    /// is read as (`ComputeDef::widened_read`), such as a weight times its
+    /// block's scale, computed as the tile is filled, so an `mma`, whose
+    /// multiplicands are of one type, multiplies them.
     Widen {
         /// The staged input.
         tensor: TensorParamId,

@@ -26,6 +26,7 @@ mod padding;
 mod pipeline;
 mod reindex;
 mod rfactor;
+mod scaled_tiles;
 mod schedule_properties;
 mod schedule_rules;
 mod schedule_support;
