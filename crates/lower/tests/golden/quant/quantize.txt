@@ -16,5 +16,5 @@ compute quantize_0(%in0: f32[3]) {
 
 compute dequantize_0(%in0: i32[3]) {
   %i0 = spatial 3
-  %out0: bf16[3] = cast<bf16>(mul(cast<f32>(sub(cast<i64>(%in0[%i0]), cast<i64>(0:i32))), 0.5:f32))
+  %out0: bf16[3] = cast<bf16>(mul(cast<f32>(%in0[%i0]), 0.5:f32))
 }

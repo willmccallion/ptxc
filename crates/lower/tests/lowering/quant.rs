@@ -54,40 +54,64 @@ fn quantizing_divides_rounds_shifts_and_saturates() {
     golden::check("quant/quantize.txt", &definitions.join("\n")).unwrap();
 }
 
-#[test]
-fn per_block_maps_become_tables_read_by_block() {
-    let maps = [affine(0.5, 1), affine(0.25, 2)].repeat(3);
+/// Int4 grids for each 32 elements along a last axis of two blocks.
+fn per_block(maps: Vec<Affine>) -> QuantParams {
     let block = BlockSize::new(32).unwrap();
     let blocks = Granularity::PerBlock(Arc::new(BlockMaps { axis: Axis::new(1), block, maps }));
-    let per_block = QuantParams::new(QuantDType::I4, blocks).unwrap();
-    let attrs = DequantizeAttrs { params: per_block, output: DType::Bf16 };
+    QuantParams::new(QuantDType::I4, blocks).unwrap()
+}
 
-    let definition = lowered(Op::Dequantize(attrs), &[(DType::I4, &[3, 40])]);
+#[test]
+fn per_block_maps_become_tables_read_by_block() {
+    let read_on = |maps: [Affine; 2]| {
+        let attrs = DequantizeAttrs { params: per_block(maps.repeat(3)), output: DType::Bf16 };
+        lowered(Op::Dequantize(attrs), &[(DType::I4, &[3, 40])])
+    };
 
-    golden::check("quant/per_block.txt", &definition).unwrap();
+    let shifted = read_on([affine(0.5, 1), affine(0.25, 2)]);
+    let symmetric = read_on([affine(0.5, 0), affine(0.25, 0)]);
+
+    golden::check("quant/per_block.txt", &[shifted, symmetric].join("\n")).unwrap();
+}
+
+/// The tables a stage reading a value of `shape` back from `params` loads.
+fn dequantize_tables(params: QuantParams, shape: &[u64]) -> Vec<String> {
+    let mut builder = GraphBuilder::new();
+    let x = builder.add_input(tensor_type(params.dtype().dtype(), shape));
+    let attrs = DequantizeAttrs { params, output: DType::F32 };
+    let out = builder.add_node(Op::Dequantize(attrs), vec![x]).unwrap();
+    let graph = builder.finish(out).unwrap();
+    let partitioned = ptxc_graph::Partitioned::one_node_per_group(graph).unwrap();
+    let groups = ptxc_lower::lower(&partitioned).unwrap();
+    groups
+        .iter()
+        .flat_map(|group| group.tables().iter().map(|table| format!("{:?}", table.data())))
+        .collect()
 }
 
 #[test]
 fn per_axis_maps_become_tables() {
-    let per_axis = QuantParams::new(
-        QuantDType::U8,
-        Granularity::PerAxis { axis: Axis::new(0), maps: vec![affine(0.5, 1), affine(0.25, 2)] },
-    )
-    .unwrap();
-    let mut builder = GraphBuilder::new();
-    let x = builder.add_input(tensor_type(DType::U8, &[2, 3]));
-    let attrs = DequantizeAttrs { params: per_axis, output: DType::F32 };
-    let out = builder.add_node(Op::Dequantize(attrs), vec![x]).unwrap();
-    let graph = builder.finish(out).unwrap();
-    let partitioned = ptxc_graph::Partitioned::one_node_per_group(graph).unwrap();
+    let shifted = per_axis(QuantDType::U8, 0, vec![affine(0.5, 1), affine(0.25, 2)]);
+    let symmetric = per_axis(QuantDType::I8, 0, vec![affine(0.5, 0), affine(0.25, 0)]);
 
-    let groups = ptxc_lower::lower(&partitioned).unwrap();
+    assert_eq!(dequantize_tables(shifted, &[2, 3]), ["F32([0.5, 0.25])", "I32([1, 2])"]);
+    assert_eq!(dequantize_tables(symmetric, &[2, 3]), ["F32([0.5, 0.25])"]);
+}
 
-    let tables: Vec<String> = groups
-        .iter()
-        .flat_map(|group| group.tables().iter().map(|table| format!("{:?}", table.data())))
-        .collect();
-    assert_eq!(tables, ["F32([0.5, 0.25])", "I32([1, 2])"]);
+#[test]
+fn block_scales_take_the_narrowest_float_that_holds_them_all() {
+    let table_dtype = |second: f32| {
+        let params = per_block(vec![affine(0.5, 0), affine(second, 0)]);
+        let tables = dequantize_tables(params, &[1, 64]);
+        tables.iter().map(|table| table.split('(').next().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+
+    let past_f16s_range = 2.0_f32.powi(100);
+    let past_bf16s_precision = 1.0 + 2.0_f32.powi(-10);
+    let past_both = 1.0 + 2.0_f32.powi(-20);
+    assert_eq!(table_dtype(past_f16s_range), ["Bf16"]);
+    assert_eq!(table_dtype(past_bf16s_precision), ["F16"]);
+    assert_eq!(table_dtype(past_both), ["F32"]);
 }
 
 fn per_axis(dtype: QuantDType, axis: usize, maps: Vec<Affine>) -> QuantParams {

@@ -4686,3 +4686,20 @@ the old one.
   constant is not; one read from a table is.
 - **Supersedes:** D172's rule that a widened tile holds its input's elements
   cast to a float.
+
+## D178. Block scales are stored in 16 bits where those hold them
+
+- **Context:** a grid's scales and zero points became f32 and `i32` tables
+  (D46). For a scale per channel their size is nothing. A scale for every 32
+  int4 weights adds 8 bytes of tables to 16 of weights, and a kernel that
+  reads each weight once is bound by the bytes it reads.
+- **Choice:** the table of a blocked grid is bf16 or f16 if that type holds
+  every scale exactly, and f32 otherwise. A grid whose zero points are all 0
+  has no table of them, and `DequantizeLinear` subtracts nothing. Int4 then
+  takes 4.5 bits a weight.
+  - The type follows from the scales, not from the model's: no result
+    changes, and a file with f32 scales that bf16 happens to hold gains as
+    much. The scales `ptxc quantize` writes for an f16 or bf16 model are ones
+    its type holds (D176).
+- **Limit:** scales per channel stay f32: their tables are too small for the
+  bytes to matter.

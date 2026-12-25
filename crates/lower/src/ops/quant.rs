@@ -4,7 +4,7 @@
 use super::NodeContext;
 use super::conv::{Products, convolved, geometry};
 use super::matmul::{dims, product_reads};
-use super::quant_maps::{Map, Maps};
+use super::quant_maps::{Map, Maps, int32};
 use super::quant_requantize::{Multipliers, requantized};
 use super::quant_sum::{IntegerSum, centered};
 use crate::builder::{Operand, StageBuilder};
@@ -37,7 +37,7 @@ pub(super) fn on_grid(
     // as any sum past 2^24 saturates an 8-bit grid either way.
     let shifted = add(rounded, convert(zero_point, DType::I32, DType::F32));
     let integral = convert(shifted, DType::F32, DType::I32);
-    let bound = |value: i32| Some(TensorExpr::Const(Scalar::int(DType::I32, i64::from(value))?));
+    let bound = |value: i32| int32(i64::from(value));
     let saturated = min(max(integral, bound(lowest)?), bound(highest)?);
     Some(convert(saturated, DType::I32, dtype))
 }
@@ -86,7 +86,8 @@ fn narrow_centered(x: &Operand, zero_point: TensorExpr) -> (TensorExpr, DType) {
 }
 
 /// `DequantizeLinear`: `(x - zero_point) * scale`, the subtraction exact
-/// and the product in f32; an FP8 grid has no zero point.
+/// and left out where every zero point is 0, and the product in f32; an FP8
+/// grid has no zero point.
 pub(super) fn dequantize(
     cx: &NodeContext<'_>,
     attrs: &DequantizeAttrs,
@@ -101,7 +102,7 @@ pub(super) fn dequantize(
     let map = maps
         .at(&mut stage, |axis| spatial.get(axis.index()).copied())
         .ok_or(LowerError::Operands(cx.id))?;
-    let real = if x.dtype.is_float() {
+    let real = if x.dtype.is_float() || attrs.params.is_symmetric() {
         convert(x.expr, x.dtype, DType::F32)
     } else {
         let (difference, dtype) = narrow_centered(&x, map.zero_point);
