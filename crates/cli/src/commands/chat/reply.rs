@@ -1,9 +1,7 @@
 //! A reply, token by token.
 
 use super::transcript::Transcript;
-use anyhow::bail;
-use ptxc_core::float::{Bf16, F16};
-use ptxc_core::{HostTensor, TensorData, TokenId};
+use ptxc_core::TokenId;
 use std::io::Write;
 
 /// Why a reply stopped.
@@ -54,31 +52,6 @@ pub(super) fn write_reply(
     Ok(Written { ending: Ending::ContextFull, read: room })
 }
 
-/// The token `logits` give the highest score, the first of equal ones, as
-/// PyTorch's `argmax`.
-pub(super) fn most_likely(logits: &HostTensor) -> anyhow::Result<TokenId> {
-    let mut best = None;
-    for (number, score) in (0..).zip(scores(logits)?) {
-        if best.is_none_or(|(_, highest)| score > highest) {
-            best = Some((TokenId::new(number), score));
-        }
-    }
-    match best {
-        Some((token, _)) => Ok(token),
-        None => bail!("the model gave no logits"),
-    }
-}
-
-/// `logits` in f32.
-fn scores(logits: &HostTensor) -> anyhow::Result<Vec<f32>> {
-    Ok(match logits.data() {
-        TensorData::F32(scores) => scores.clone(),
-        TensorData::F16(scores) => scores.iter().copied().map(F16::to_f32).collect(),
-        TensorData::Bf16(scores) => scores.iter().copied().map(Bf16::to_f32).collect(),
-        _ => bail!("logits of type {} are not floats", logits.dtype().name()),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, reason = "test code: a panic is a test failure")]
@@ -86,9 +59,7 @@ mod tests {
     use super::super::fixtures::small_tokenizer;
     use super::super::template::ChatMl;
     use super::super::transcript::Transcript;
-    use super::{Ending, Written, most_likely, write_reply};
-    use ptxc_core::float::{Bf16, F16};
-    use ptxc_core::{HostTensor, TensorData, TokenId};
+    use super::{Ending, Written, write_reply};
 
     /// What is written of the reply `text` with `room` for so many tokens,
     /// and how that goes.
@@ -133,28 +104,5 @@ mod tests {
         assert_eq!(written("1234", 2), ("123".into(), full(2)));
         assert_eq!(written("1234", 0), ("1".into(), full(0)));
         assert!(Ending::ContextFull.cut_short().unwrap().contains("context is full"));
-    }
-
-    #[test]
-    fn the_likeliest_token_is_the_first_of_the_highest_logits() {
-        let logits = [-3.0_f32, 2.5, 0.0, 2.5, -1.0];
-        let typed: [TensorData; 3] = [
-            logits.to_vec().into(),
-            logits.map(F16::from_f32).to_vec().into(),
-            logits.map(Bf16::from_f32).to_vec().into(),
-        ];
-
-        for data in typed {
-            assert_eq!(most_likely(&HostTensor::vector(data)).unwrap(), TokenId::new(1));
-        }
-    }
-
-    #[test]
-    fn logits_that_are_not_floats_or_not_there_are_errors() {
-        let integers = most_likely(&HostTensor::vector(vec![1_i64].into())).unwrap_err();
-        let none = most_likely(&HostTensor::vector(Vec::<f32>::new().into())).unwrap_err();
-
-        assert!(integers.to_string().contains("not floats"), "{integers}");
-        assert!(none.to_string().contains("no logits"), "{none}");
     }
 }

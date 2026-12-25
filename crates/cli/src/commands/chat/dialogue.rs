@@ -1,7 +1,8 @@
 //! `Dialogue`: messages and the replies a model writes to them.
 
 use super::conversation::Conversation;
-use super::reply::{most_likely, write_reply};
+use super::reply::write_reply;
+use super::sampler::Sampler;
 use super::template::{ChatMl, Thinking};
 use super::transcript::Transcript;
 use crate::ui;
@@ -25,6 +26,7 @@ pub(super) struct Dialogue<'t> {
     pub(super) conversation: Conversation,
     pub(super) template: ChatMl<'t>,
     pub(super) thinking: Thinking,
+    pub(super) sampler: Sampler,
 }
 
 impl Dialogue<'_> {
@@ -42,12 +44,12 @@ impl Dialogue<'_> {
             return Ok(());
         };
         let asked = Instant::now();
-        let first = most_likely(&logits(Reading::Whole(&prompt))?)?;
+        let first = self.sampler.next(&logits(Reading::Whole(&prompt))?)?;
         let first_came = Instant::now();
         let mut transcript = Transcript::new(&self.template, out);
         let room = self.conversation.room_after(&prompt);
         let written = write_reply(first, room, &mut transcript, |token| {
-            most_likely(&logits(Reading::Next(token))?)
+            self.sampler.next(&logits(Reading::Next(token))?)
         })?;
         let writing = first_came.elapsed();
         self.conversation.add(message, transcript.finish()?);
@@ -87,7 +89,7 @@ fn per_second(tokens: usize, taken: Duration) -> f64 {
 mod tests {
     #![allow(clippy::unwrap_used, reason = "test code: a panic is a test failure")]
 
-    use super::super::fixtures::{logits_for, small_tokenizer, text};
+    use super::super::fixtures::{greedy, logits_for, small_tokenizer, text};
     use super::{Dialogue, Reading, converse, per_second};
     use crate::commands::chat::conversation::Conversation;
     use crate::commands::chat::template::{ChatMl, Thinking};
@@ -103,6 +105,7 @@ mod tests {
             conversation: Conversation::new(None, 4096),
             template: ChatMl::of(&tokenizer).unwrap(),
             thinking: Thinking::Allowed,
+            sampler: greedy(),
         };
         let (mut out, mut prompts, mut read) = (Vec::new(), Vec::new(), Vec::new());
 
@@ -135,6 +138,7 @@ mod tests {
             conversation: Conversation::new(None, 600),
             template: ChatMl::of(&tokenizer).unwrap(),
             thinking: Thinking::Allowed,
+            sampler: greedy(),
         };
         let mut out = Vec::new();
 

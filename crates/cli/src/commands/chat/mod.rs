@@ -5,6 +5,7 @@ mod dialogue;
 #[cfg(test)]
 mod fixtures;
 mod reply;
+pub(crate) mod sampler;
 mod template;
 mod transcript;
 
@@ -15,11 +16,13 @@ use anyhow::Context;
 use conversation::Conversation;
 use dialogue::{Dialogue, Reading, converse};
 use ptxc_compiler::Compilation;
-use ptxc_core::Dim;
+use ptxc_core::{Dim, Rng};
 use ptxc_cuda::{DeviceOrdinal, Driver};
 use ptxc_onnx::ImportOptions;
 use ptxc_runtime::Decoder;
 use ptxc_tokenizer::Tokenizer;
+use sampler::Sampler;
+use std::hash::{BuildHasher, RandomState};
 use std::io::{stderr, stdin, stdout};
 use std::path::Path;
 use std::process::ExitCode;
@@ -35,6 +38,12 @@ pub(crate) fn run(args: &ChatArgs) -> anyhow::Result<ExitCode> {
         conversation: Conversation::new(args.system.clone(), context),
         template: ChatMl::of(&tokenizer)?,
         thinking: if args.no_think { Thinking::Skipped } else { Thinking::Allowed },
+        sampler: Sampler {
+            temperature: args.temperature,
+            top_k: args.top_k,
+            top_p: args.top_p,
+            rng: Rng::new(args.seed.unwrap_or_else(|| RandomState::new().hash_one(()))),
+        },
     };
     let mut model = decoder(&args.model, args.context)?;
     ui::stat("Ready", "each line is a message; Ctrl-D ends");
