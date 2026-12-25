@@ -10,6 +10,7 @@ mod emitted;
 mod fused;
 mod gather;
 mod harness;
+mod int4_weights;
 mod int8_weights;
 mod layout;
 mod matmul;

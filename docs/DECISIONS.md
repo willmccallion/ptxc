@@ -4681,6 +4681,10 @@ the old one.
   - The rules for products take an operand a tile may hold so as they take a
     plain load. On CUDA cores, whose tiles need no one type, only an operand
     read with another input's elements is widened.
+  - The partitioner inlines a dequantize of small integers into a product as
+    it does a cast, unless a zero point is not 0. A decoder's weights are
+    stored depth innermost with their scales in the same order (D163), so a
+    column's weights and its scales are each read in one run.
 - **Limit:** the expression must be 0 where everything it loads is, since a
   tile holds zeros where it overhangs its input. A zero point written as a
   constant is not; one read from a table is.

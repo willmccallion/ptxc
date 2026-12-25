@@ -1,13 +1,11 @@
 //! Products by int8 weights widened to bf16 and scaled after their sums
 //! (D171): one kernel, which computes what the graph gives.
 
+use crate::harness::exact_kernels;
 use ptxc_core::float::Bf16;
-use ptxc_core::{DType, Dim, Evaluate, HostTensor, Shape, TensorData};
-use ptxc_interp::Interpreter;
+use ptxc_core::{DType, Dim, HostTensor, Shape, TensorData};
 use ptxc_loop::LoweredKernel;
 use ptxc_target::ThreadsPerBlock;
-use ptxc_testkit::compare::{Tolerance, compare};
-use ptxc_testkit::lowered::run_lowered;
 use ptxc_testkit::tensorized::exact_tensor;
 
 /// Weights stored with their columns innermost.
@@ -50,16 +48,7 @@ fn inputs(rows: u64, weights: [u64; 2]) -> [HostTensor; 3] {
 /// matches the reference's exactly.
 fn kernels(text: &str, rows: u64, weights: [u64; 2]) -> Vec<LoweredKernel> {
     let graph = ptxc_graph::text::parse(&text.replace("ROWS", &rows.to_string()), &[]).unwrap();
-    let inputs = inputs(rows, weights);
-    let expected = Interpreter::new(&graph).evaluate(&inputs).unwrap();
-    let mut kernels = Vec::new();
-    let actual = run_lowered(graph, &inputs, |kernel, arguments| {
-        kernels.push(kernel.clone());
-        ptxc_loop::run(kernel, arguments)
-    })
-    .unwrap();
-    compare(&actual[0], &expected[0], Tolerance::Exact).unwrap();
-    kernels
+    exact_kernels(graph, &inputs(rows, weights))
 }
 
 #[test]

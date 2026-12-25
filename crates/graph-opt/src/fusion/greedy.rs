@@ -151,15 +151,19 @@ impl<'g> Groups<'g> {
         }
     }
 
-    /// Whether `node` casts 8-bit integers to a float type, each of which
-    /// but FP8 holds them exactly.
+    /// Whether `node` reads integers of at most 8 bits as floats: cast to a
+    /// type that holds them exactly, as each but FP8 does, or dequantized
+    /// from a grid with 0 for every zero point.
     fn widens(&self, node: &Node) -> bool {
-        let Op::Cast(attrs) = node.op() else { return false };
-        let is_byte = |&value: &ValueId| {
-            matches!(self.graph.value(value).ty().dtype(), DType::I8 | DType::U8)
+        let to = match node.op() {
+            Op::Cast(attrs) => attrs.to(),
+            Op::Dequantize(attrs) if attrs.params.is_symmetric() => attrs.output,
+            _ => return false,
         };
-        matches!(attrs.to(), DType::F32 | DType::F16 | DType::Bf16)
-            && node.operands().iter().all(is_byte)
+        let is_small = |&value: &ValueId| {
+            matches!(self.graph.value(value).ty().dtype(), DType::I4 | DType::I8 | DType::U8)
+        };
+        matches!(to, DType::F32 | DType::F16 | DType::Bf16) && node.operands().iter().all(is_small)
     }
 
     /// Whether every product of `group` reading an operand through a

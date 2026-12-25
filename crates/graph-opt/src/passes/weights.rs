@@ -7,8 +7,8 @@ use super::WEIGHTS_OPERAND;
 use crate::pass::{Pass, PassError, PassReport};
 use ptxc_core::{Axis, DType, Idx};
 use ptxc_graph::{
-    Graph, Layout, Node, NodeId, Op, OperandIndex, RewriteError, TransposeAttrs, Use, ValueDef,
-    ValueId,
+    DequantizeAttrs, Graph, Layout, Node, NodeId, Op, OperandIndex, RewriteError, TransposeAttrs,
+    Use, ValueDef, ValueId,
 };
 
 /// Stores the constant weights of products depth-innermost where a kernel
@@ -21,7 +21,8 @@ use ptxc_graph::{
 /// - **Every product's weights in a graph that keeps states:** such a graph
 ///   is a decoder's, whose program for one token multiplies one row. That
 ///   product reads whole columns, side by side when stored so (D107, D163),
-///   whether it reads them as they are or through a cast (D171).
+///   whether it reads them as they are, through a cast (D171) or
+///   dequantized, with their scales stored in the same order (D177).
 ///
 /// The pass stores them `[N, K]` and reads them through a transpose, which
 /// the partitioner folds into the product, as it reads the stored depth
@@ -54,7 +55,7 @@ impl Pass for StoreWeightsDepthInnermost {
 /// innermost, read only as such products' weights.
 fn depth_strided_weights(graph: &Graph, node: NodeId) -> Option<ValueId> {
     let read = *graph.node(node)?.operands().get(OperandIndex::new(WEIGHTS_OPERAND))?;
-    let weights = cast_from(graph, read).unwrap_or(read);
+    let weights = widened_from(graph, read).unwrap_or(read);
     let value = graph.value(weights);
     let ty = value.ty();
     let stored = matches!(value.def(), ValueDef::Constant(_)) && ty.layout() == Layout::RowMajor;
@@ -63,19 +64,20 @@ fn depth_strided_weights(graph: &Graph, node: NodeId) -> Option<ValueId> {
     (stored && matrix && only_weights).then_some(weights)
 }
 
-/// What the cast giving `value` reads, if a cast gives it.
-fn cast_from(graph: &Graph, value: ValueId) -> Option<ValueId> {
+/// What the cast or dequantize giving `value` reads, if one gives it.
+fn widened_from(graph: &Graph, value: ValueId) -> Option<ValueId> {
     let node = graph.node(graph.producer(value)?)?;
-    matches!(node.op(), Op::Cast(_)).then(|| node.operands().iter().next().copied())?
+    let widens = matches!(node.op(), Op::Cast(_) | Op::Dequantize(_));
+    widens.then(|| node.operands().iter().next().copied())?
 }
 
 /// Whether `value`, of type `element`, is read only as the weights of
-/// products that gain from them, directly or through casts.
+/// products that gain from them, directly, cast or dequantized.
 fn are_only_weights(graph: &Graph, value: ValueId, element: DType) -> bool {
     graph.uses(value).iter().all(|usage| match *usage {
         Use::Operand { node, index } => match graph.node(node).map(|node| (node.op(), node)) {
-            Some((Op::Cast(_), cast)) => {
-                cast.outputs().iter().all(|&cast| are_only_weights(graph, cast, element))
+            Some((Op::Cast(_) | Op::Dequantize(_), widening)) => {
+                widening.outputs().iter().all(|&wide| are_only_weights(graph, wide, element))
             }
             _ => index.index() == WEIGHTS_OPERAND && gains(graph, node, element),
         },
@@ -97,16 +99,72 @@ fn gains(graph: &Graph, node: NodeId, element: DType) -> bool {
 }
 
 /// Stores the constant `weights` with their last two axes swapped, and makes
-/// their readers read that through a transpose.
+/// their readers read that through a transpose: of the weights, or, where a
+/// reader dequantizes them, of what it gives.
 fn store_transposed(graph: &mut Graph, weights: ValueId) -> Result<(), PassError> {
     let ValueDef::Constant(constant) = graph.value(weights).def() else { return Ok(()) };
     let swapped = graph.constant(constant).matrices_transposed()?.into_owned();
     let rank = swapped.shape().rank().get();
     let mut permutation: Vec<Axis> = (0..rank).map(Axis::new).collect();
     permutation.swap(rank - 2, rank - 1);
+    let dequantizes = dequantizes_of(graph, weights);
+    let stored = graph.rewriter().add_constant(swapped);
+    for node in dequantizes {
+        dequantize_transposed(graph, (node, stored), &permutation)?;
+    }
+    if !graph.uses(weights).is_empty() {
+        replace_with_transpose(graph, (weights, stored), &permutation)?;
+    }
+    Ok(())
+}
+
+/// The nodes that dequantize `weights`.
+fn dequantizes_of(graph: &Graph, weights: ValueId) -> Vec<NodeId> {
+    let dequantizes =
+        |node: &NodeId| matches!(graph.node(*node).map(Node::op), Some(Op::Dequantize(_)));
+    let readers = graph.uses(weights).iter().filter_map(|usage| match *usage {
+        Use::Operand { node, .. } => Some(node),
+        Use::GraphOutput(_) => None,
+    });
+    readers.filter(dequantizes).collect()
+}
+
+/// Replaces `node`, which dequantizes a constant, with a transpose of what
+/// `stored`, the constant with its axes in the order of `permutation`,
+/// dequantizes to on scales moved with it. A permutation that swaps two axes
+/// undoes itself.
+fn dequantize_transposed(
+    graph: &mut Graph,
+    (node, stored): (NodeId, ValueId),
+    permutation: &[Axis],
+) -> Result<(), PassError> {
+    let Some(dequantize) = graph.node(node) else { return Ok(()) };
+    let (Op::Dequantize(attrs), &[weights], &[read]) = (
+        dequantize.op(),
+        dequantize.operands().iter().as_slice(),
+        dequantize.outputs().iter().as_slice(),
+    ) else {
+        return Ok(());
+    };
+    let shape = graph.value(weights).ty().shape();
+    let Some(params) = attrs.params.transposed(shape, permutation) else { return Ok(()) };
+    let attrs = DequantizeAttrs { params, output: attrs.output };
+    let dequantized = graph
+        .rewriter()
+        .add_node(Op::Dequantize(attrs), vec![stored])
+        .map_err(RewriteError::from)?;
+    replace_with_transpose(graph, (read, dequantized[0]), permutation)?;
+    Ok(graph.rewriter().erase_node(node)?)
+}
+
+/// Makes the readers of `read` read a transpose of `stored` instead.
+fn replace_with_transpose(
+    graph: &mut Graph,
+    (read, stored): (ValueId, ValueId),
+    permutation: &[Axis],
+) -> Result<(), PassError> {
     let mut rewriter = graph.rewriter();
-    let stored = rewriter.add_constant(swapped);
-    let transpose = Op::Transpose(TransposeAttrs { permutation });
-    let read = rewriter.add_node(transpose, vec![stored]).map_err(RewriteError::from)?;
-    Ok(rewriter.replace_all_uses(weights, read[0])?)
+    let transpose = Op::Transpose(TransposeAttrs { permutation: permutation.to_vec() });
+    let transposed = rewriter.add_node(transpose, vec![stored]).map_err(RewriteError::from)?;
+    Ok(rewriter.replace_all_uses(read, transposed[0])?)
 }

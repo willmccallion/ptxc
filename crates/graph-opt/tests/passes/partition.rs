@@ -76,17 +76,32 @@ graph(%x: {wide}[4, 8], %w: {narrow}[8, 6]) {{
 }
 
 #[test]
-fn a_product_reads_8_bit_integers_through_the_cast_that_widens_them() {
-    for (narrow, wide) in [("i8", "bf16"), ("i8", "f16"), ("u8", "f32")] {
+fn a_product_reads_small_integers_through_the_cast_that_widens_them() {
+    for (narrow, wide) in [("i4", "bf16"), ("i8", "bf16"), ("i8", "f16"), ("u8", "f32")] {
         assert_eq!(groups(&cast_product(narrow, wide)), [vec![0, 1]], "{narrow} to {wide}");
     }
 }
 
 #[test]
-fn a_cast_that_is_no_widening_of_8_bit_integers_stays_out_of_a_product() {
+fn a_cast_that_is_no_widening_of_small_integers_stays_out_of_a_product() {
     for (narrow, wide) in [("bf16", "f32"), ("i32", "f32"), ("f32", "bf16")] {
         assert_eq!(groups(&cast_product(narrow, wide)), [vec![0], vec![1]], "{narrow} to {wide}");
     }
+}
+
+#[test]
+fn a_product_dequantizes_the_small_integers_it_reads_unless_their_grid_is_shifted() {
+    let groups_of = |narrow: &str, zero_point: &str| {
+        let dequantize =
+            format!("dequantize<params=[{narrow}, [0.5, {zero_point}]], output=bf16> %w");
+        groups(&cast_product(narrow, "bf16").replace("cast<to=bf16> %w", &dequantize))
+    };
+
+    for narrow in ["i4", "i8", "u8"] {
+        assert_eq!(groups_of(narrow, "0"), [vec![0, 1]], "{narrow}");
+        assert_eq!(groups_of(narrow, "3"), [vec![0], vec![1]], "{narrow}");
+    }
+    assert_eq!(groups_of("i32", "0"), [vec![0], vec![1]]);
 }
 
 #[test]
