@@ -6,11 +6,14 @@ use crate::ptxas::assemble;
 use crate::{emitted, target};
 use ptxc_codegen::generate;
 use ptxc_core::float::Overflow;
-use ptxc_core::{DType, Dim, Shape};
+use ptxc_core::{DType, Dim, Idx, Shape};
 use ptxc_loop::{
-    ComputeBuilder, ComputeName, Primitive, ReduceOp, Schedule, TensorExpr, TensorName, VarName,
+    ComputeBuilder, ComputeName, Primitive, ReduceOp, Schedule, TensorExpr, TensorName, TileOrder,
+    VarName,
 };
+use ptxc_target::MmaShape;
 use ptxc_testkit::golden;
+use ptxc_testkit::tensorized::{ONE_TILE, Operands, stored_product, tensorized};
 use std::sync::Arc;
 
 fn shape(dims: &[u64]) -> Shape {
@@ -52,4 +55,24 @@ fn a_pair_an_unrolled_loop_reads_loads_once_and_shifts_by_constants() {
 
     assemble(&module);
     golden::check("int4_unrolled_pair.ptx", &module.to_string()).unwrap();
+}
+
+/// A bf16 product by 4-bit weights, their depth stored innermost.
+#[test]
+fn a_thread_loads_eight_weights_as_a_word_and_stores_them_as_one_vector() {
+    let extents = [64, 64, 64];
+    let shape = MmaShape { m: Dim::new(16), n: Dim::new(8), k: Dim::new(16) };
+    let instruction = target().mma_instruction(shape, DType::Bf16, DType::F32).unwrap();
+    let operands = Operands::matmul(extents, TileOrder::Transposed);
+    let compute = stored_product(instruction, [DType::Bf16, DType::I4], extents, operands);
+    let mut schedule = tensorized(&compute, ONE_TILE, instruction);
+    schedule.apply(Primitive::Widen { tensor: Idx::new(1) }).unwrap();
+    let kernel = schedule.validate(&target()).unwrap().lower();
+
+    let module = generate(&kernel, &target()).unwrap();
+
+    assemble(&module);
+    let text = module.to_string();
+    assert!(text.contains("ld.global.b32") && text.contains("st.shared.v4.b32"), "{text}");
+    assert!(!text.contains("ld.global.s8") && !text.contains("ld.local.s8"), "{text}");
 }

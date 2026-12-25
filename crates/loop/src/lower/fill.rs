@@ -3,8 +3,8 @@
 //! round `r div T`. A run is 16, 8 or 4 bytes where the tile and its input
 //! allow, started as one asynchronous copy that lands at a wait before the
 //! second barrier, zero outside the input (D63); of a widened tile, 8 or 4
-//! elements, cast in registers between a load and a store of them all
-//! (D172); and otherwise one element, loaded and stored.
+//! elements, unpacked and cast in registers between a load and a store of
+//! them all (D172); and otherwise one element, loaded and stored.
 
 use super::cache::{Tile, tile_size};
 use super::context::Lowerer;
@@ -132,21 +132,20 @@ impl Lowerer<'_, '_> {
     /// `widened_runs` where the tile is widened, as an asynchronous copy
     /// moves bytes as they are, that its rows hold whole (`holds_runs`); and
     /// one element where none is, where the tile's padding is not zero,
-    /// which a run does not fill, where the input's elements share bytes, or
-    /// where it is empty, so every element is padding.
+    /// which a run does not fill, or where the input is empty, so every
+    /// element is padding.
     pub(super) fn run(&self, tile: &Tile) -> Run {
         let dtype = self.compute.inputs()[tile.tensor].dtype;
         let nonzero_padding = tile.padding.is_some_and(|padding| padding != Scalar::zero(dtype));
-        let is_packed = ByteDType::new(dtype).is_none();
         let element = tile.held.element_size().get();
-        let (length, copy) = if nonzero_padding || is_packed || self.empty_input(tile) {
+        let (length, copy) = if nonzero_padding || self.empty_input(tile) {
             (None, RunCopy::Direct)
-        } else if tile.held.get() == dtype {
+        } else if ByteDType::new(dtype) == Some(tile.held) {
             let mut lengths = RUN_BYTES.iter().map(|bytes| bytes / element);
             let length = lengths.find(|&run| self.holds_runs(tile, run)).unwrap_or(1);
             (Some(length).filter(|run| RUN_BYTES.contains(&(run * element))), RunCopy::Async)
         } else {
-            let length = widened_runs(tile.held).find(|&run| self.holds_runs(tile, run));
+            let length = widened_runs(dtype, tile.held).find(|&run| self.holds_runs(tile, run));
             (length, RunCopy::Widened)
         };
         let single = Run { length: 1, copy: RunCopy::Direct };
