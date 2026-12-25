@@ -1,7 +1,7 @@
 //! Why a model cannot be quantized.
 
-use ptxc_core::{Axis, DType, Dim, QuantError, TensorError};
-use ptxc_graph::{TypeError, ValueName};
+use ptxc_core::{Axis, DType, Dim, QuantError, ShapeError, TensorError};
+use ptxc_graph::{NodeError, TypeError, ValueName};
 use ptxc_interp::InterpError;
 use ptxc_onnx::{ExportError, ImportError};
 use thiserror::Error;
@@ -88,6 +88,12 @@ pub enum QuantizeError {
     /// A tensor whose data does not fill its shape.
     #[error(transparent)]
     Tensor(#[from] TensorError),
+    /// A matrix too large to have a shape.
+    #[error(transparent)]
+    Shape(#[from] ShapeError),
+    /// A value whose moments the graph cannot compute.
+    #[error(transparent)]
+    Node(#[from] NodeError),
     /// A quantization the type rules reject.
     #[error(transparent)]
     Type(#[from] TypeError),
