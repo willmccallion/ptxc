@@ -14,17 +14,20 @@ use std::collections::BTreeSet;
 const CASES: usize = 200;
 
 /// The op families some of whose axes `reads` knows.
-const KNOWN: [&str; 17] = [
+const KNOWN: [&str; 20] = [
     "activation",
     "binary",
     "cast",
     "clip",
     "concat",
+    "dequantize",
     "expand",
     "gather",
     "layer_norm",
     "matmul",
     "prelu",
+    "qmatmul",
+    "quantize",
     "reshape",
     "slice",
     "softmax",
