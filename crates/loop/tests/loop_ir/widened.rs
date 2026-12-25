@@ -8,8 +8,8 @@ use crate::interp::{floats, run_default, target};
 use crate::local::held;
 use crate::lower::lower;
 use crate::schedule_support::open;
-use ptxc_core::float::Overflow;
-use ptxc_core::{ByteDType, ByteSize, DType, Dim, Idx};
+use ptxc_core::float::{F8E5M2, Overflow};
+use ptxc_core::{ByteDType, ByteSize, DType, Dim, HostTensor, Idx};
 use ptxc_loop::{
     BinaryOp, ComputeBuilder, ComputeDef, ComputeName, ExprId, Open, Primitive, ReduceOp, Scalar,
     Schedule, ScheduleError, SplitFactor, StageCount, TensorExpr, TensorName, TensorParamId,
@@ -328,4 +328,20 @@ fn a_widened_tile_holds_its_loads_padding() {
 
         agrees_with_default(&compute, schedule);
     }
+}
+
+#[test]
+fn a_staged_input_cast_to_its_own_type_is_still_cast() {
+    // An E5M2 infinity saturates to the largest value it holds.
+    let compute = Arc::new(reading(DType::F8E5M2, |_, x, i| {
+        cast(DType::F32, cast(DType::F8E5M2, load(x, &[i])))
+    }));
+    let (mut schedule, nest) = open(&compute);
+    schedule.apply(Primitive::CacheRead { tensor: a(), at: nest[0] }).unwrap();
+    let infinities = vec![F8E5M2::from_bits(0b0111_1100); 8];
+    let input = HostTensor::new(shape(&[8]), infinities.into()).unwrap();
+
+    let actual = run(&lower(schedule), &[input]).unwrap();
+
+    assert_eq!(floats(&actual[0]), [57344.0; 8]);
 }

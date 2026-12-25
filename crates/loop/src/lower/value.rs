@@ -6,6 +6,7 @@ use crate::compute::{Scalar, TensorExpr, TensorParamId};
 use crate::expr::ExprId;
 use crate::stmt::ValueExpr;
 use ptxc_core::DType;
+use ptxc_core::float::Overflow;
 
 impl Lowerer<'_, '_> {
     /// `expr` as a kernel value. `reduced` stands in for the definition's
@@ -20,8 +21,8 @@ impl Lowerer<'_, '_> {
         if let TensorExpr::Load { tensor, index, padding } = expr {
             return self.load(*tensor, index, *padding);
         }
-        if let TensorExpr::Cast { to, value, .. } = expr
-            && self.is_held_as(value, *to)
+        if let TensorExpr::Cast { to, overflow, value } = expr
+            && self.is_unchanged_by(value, (*to, *overflow))
         {
             return self.value(value, reduced);
         }
@@ -29,13 +30,12 @@ impl Lowerer<'_, '_> {
             .unwrap_or_else(|| reduced.clone())
     }
 
-    /// Whether `read` loads an input whose staged tile holds its elements as
-    /// `to`, so a cast to it changes nothing.
-    fn is_held_as(&self, read: &TensorExpr, to: DType) -> bool {
-        let TensorExpr::Load { tensor, .. } = read else { return false };
-        self.tiles
-            .iter()
-            .any(|tile| tile.contents.tensor == *tensor && tile.contents.held.get() == to)
+    /// Whether a cast of `value` to `to` changes nothing: one to its own type,
+    /// but for an FP8 type's infinities, which saturate.
+    fn is_unchanged_by(&self, value: &TensorExpr, (to, overflow): (DType, Overflow)) -> bool {
+        let saturates =
+            overflow == Overflow::Saturate && matches!(to, DType::F8E4M3Fn | DType::F8E5M2);
+        self.compute.dtype_of(value) == to && !saturates
     }
 
     /// A load of `tensor` at compute-level `index`: from its tile, if it is
