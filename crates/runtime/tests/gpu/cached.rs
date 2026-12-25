@@ -123,6 +123,22 @@ fn a_decoder_reads_a_prompt_in_runs_of_its_programs_lengths() {
 }
 
 #[test]
+fn a_decoder_reading_another_text_whole_keeps_only_the_start_they_share() {
+    let whole = whole_input(&vec![SEQUENCE.to_vec()]);
+    let expected = Interpreter::new(&decoder(1)).evaluate(&[whole]).unwrap();
+    let mut model = Decoder::load(programs(&[4, 1]), Dim::new(8), device()).unwrap();
+    let _other = model.read(&ids(&[1, 5, 2, 7, 7, 7, 7])).unwrap();
+
+    for length in [6, 8, 8, 3] {
+        let after = model.read_whole(&ids(&SEQUENCE[..length])).unwrap();
+
+        compare(&after, &row(&expected[0], length - 1), Tolerance::for_dtype(after.dtype()))
+            .unwrap_or_else(|mismatch| panic!("after {length}: {mismatch}"));
+        assert_eq!(model.held(), length);
+    }
+}
+
+#[test]
 fn a_decoder_refuses_tokens_past_its_context_and_goes_on_from_what_it_holds() {
     let mut model = Decoder::load(programs(&[4, 1]), Dim::new(8), device()).unwrap();
     let first = model.read(&ids(&SEQUENCE[..5])).unwrap();
