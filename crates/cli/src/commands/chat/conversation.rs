@@ -86,7 +86,9 @@ mod tests {
     use super::super::fixtures::{small_tokenizer, text};
     use super::super::template::{ChatMl, Role, Thinking};
     use super::{Conversation, REPLY_ROOM};
+    use ptxc_core::TokenId;
     use ptxc_tokenizer::Tokenizer;
+    use serde::Deserialize;
 
     /// A conversation of three exchanges in a context of `context` tokens.
     fn long(context: usize) -> Conversation {
@@ -106,6 +108,59 @@ mod tests {
         let template = ChatMl::of(tokenizer).unwrap();
         let prompt = conversation.prompt(&template, message, Thinking::Allowed)?;
         Some(text(tokenizer, &prompt))
+    }
+
+    /// A conversation up to a reply, and the small tokenizer's tokens for it
+    /// as Qwen3's chat template writes it, from `ptxc-baselines
+    /// tokenizer-golden`.
+    #[derive(Deserialize)]
+    struct Golden {
+        messages: Vec<Message>,
+        thinking: bool,
+        tokens: Vec<i64>,
+    }
+
+    #[derive(Deserialize)]
+    struct Message {
+        role: String,
+        content: String,
+    }
+
+    impl Golden {
+        /// The conversation before its last message, and that message.
+        fn split(self) -> (Conversation, String) {
+            let mut contents = Vec::new();
+            let mut system = None;
+            for Message { role, content } in self.messages {
+                match role.as_str() {
+                    "system" => system = Some(content),
+                    _ => contents.push(content),
+                }
+            }
+            let asked = contents.pop().unwrap();
+            let mut conversation = Conversation::new(system, 4096);
+            for [message, answer] in contents.as_chunks().0 {
+                conversation.add(message.clone(), answer.clone());
+            }
+            (conversation, asked)
+        }
+    }
+
+    #[test]
+    fn a_prompt_has_the_tokens_of_qwen3s_own_chat_template() {
+        let tokenizer = small_tokenizer();
+        let template = ChatMl::of(&tokenizer).unwrap();
+        let json = include_str!("../../../tests/golden/conversations.json");
+        let cases: Vec<Golden> = serde_json::from_str(json).unwrap();
+        assert!(!cases.is_empty());
+
+        for case in cases {
+            let expected: Vec<TokenId> = case.tokens.iter().copied().map(TokenId::new).collect();
+            let thinking = if case.thinking { Thinking::Allowed } else { Thinking::Skipped };
+            let (mut conversation, asked) = case.split();
+
+            assert_eq!(conversation.prompt(&template, &asked, thinking).unwrap(), expected);
+        }
     }
 
     /// As Qwen3's chat template writes it.

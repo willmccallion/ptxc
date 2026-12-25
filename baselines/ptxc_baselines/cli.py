@@ -9,6 +9,7 @@ from . import (
     bench_build,
     bench_models,
     conv_bench,
+    conversations,
     generation,
     imagenet,
     inputs,
@@ -92,7 +93,8 @@ def parse(argv: list[str]) -> argparse.Namespace:
     )
     reader.add_argument("--model", default="qwen3", choices=["qwen3"])
     commands.add_parser(
-        "tokenizer-golden", help="rewrite the small tokenizer and cases `ptxc-tokenizer` tests"
+        "tokenizer-golden",
+        help="rewrite the small tokenizer, and the cases `ptxc-tokenizer` and `ptxc chat` test",
     )
     sentiment = commands.add_parser(
         "sst2", help="make an input set of SST-2's sentences for the fine-tuned BERT, in parts"
@@ -292,7 +294,9 @@ def run_tokenizer(args: argparse.Namespace) -> Path:
 
 
 def run_tokenizer_golden(_: argparse.Namespace) -> Path:
-    tokenizer.write_golden(paths.TOKENIZER_GOLDEN)
+    small = tokenizer.write_golden(paths.TOKENIZER_GOLDEN)
+    cases = conversations.cases(small, conversations.rendered("qwen3"))
+    tokenizer.write_json(paths.CONVERSATIONS_GOLDEN, cases)
     return paths.TOKENIZER_GOLDEN
 
 

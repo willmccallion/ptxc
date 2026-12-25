@@ -23,6 +23,9 @@ TOKENIZERS = DATA / "tokenizers"
 #: The small tokenizer and the cases `ptxc-tokenizer`'s tests keep.
 TOKENIZER_GOLDEN = ROOT / "crates" / "tokenizer" / "tests" / "golden"
 
+#: Conversations in that tokenizer's tokens, which `ptxc chat`'s tests keep.
+CONVERSATIONS_GOLDEN = ROOT / "crates" / "cli" / "tests" / "golden" / "conversations.json"
+
 #: The ImageNet validation images D25 lists, under their original names,
 #: which `ptxc-baselines imagenet-val` extracts from `IMAGENET_1K` (D89).
 IMAGENET_VAL = DATA / "datasets" / "imagenet-val"
