@@ -272,8 +272,9 @@ them, lowering gives a reshape a copy stage like any other op.
   producer group once every reader of its outputs is in it. A producer with
   a product, convolution or reduction joins only elementwise readers of its
   shape, as their epilogue's reduction; one without is inlined into its
-  readers' loads, a product taking only transposes and the casts that widen
-  8-bit integers to floats (D171), and a convolution none.
+  readers' loads, a product taking only transposes and what reads integers of
+  at most 8 bits as floats, a cast (D171) or a dequantize whose zero points
+  are all 0 (D177), and a convolution none.
   A slice or a concatenation of two is inlined into elementwise loops alone,
   at most four to a loop (D159).
   An update of a kept tensor in place is a loop over its update, and takes

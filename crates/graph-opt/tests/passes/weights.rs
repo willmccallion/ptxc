@@ -196,3 +196,60 @@ fn the_cast_and_transpose_of_weights_run_inside_the_product_s_kernel() {
     let sizes: Vec<usize> = partitioned.groups().iter().map(|group| group.nodes().len()).collect();
     assert_eq!(sizes, [3, 1]);
 }
+
+/// One row times constant int4 weights, each block of two along their depth
+/// on a scale of its own, by a graph that keeps a tensor between runs.
+const DEQUANTIZED_PRODUCT: &str = "\
+graph(%row: bf16[1, 4], %past: bf16[1, 2]) {
+  %0 = const i4[4, 2] [1, 2, 3, 4, 5, 6, 7, -8]
+  %1 = dequantize<params=[i4, 0, 2, [[1.0, 0], [2.0, 0], [0.5, 0], [4.0, 0]]], output=bf16> %0 : bf16[4, 2]
+  %2 = matmul %row, %1 : bf16[1, 2]
+  %3 = add %past, %2 : bf16[1, 2]
+  return %2, %3 into %past
+}
+";
+
+#[test]
+fn dequantized_weights_and_their_scales_are_both_stored_depth_innermost() {
+    let (after, _) = run(&StoreWeightsDepthInnermost, DEQUANTIZED_PRODUCT);
+
+    let expected = "\
+graph(%row: bf16[1, 4], %past: bf16[1, 2]) {
+  %0 = const i4[2, 4] [1, 3, 5, 7, 2, 4, 6, -8]
+  %1 = dequantize<params=[i4, 1, 2, [[1.0, 0], [0.5, 0], [2.0, 0], [4.0, 0]]], output=bf16> %0 : bf16[2, 4]
+  %2 = transpose<permutation=[1, 0]> %1 : bf16[4, 2]
+  %3 = matmul %row, %2 : bf16[1, 2]
+  %4 = add %past, %3 : bf16[1, 2]
+  return %3, %4 into %past
+}
+";
+    assert_eq!(after, expected);
+}
+
+#[test]
+fn the_dequantize_and_transpose_of_weights_run_inside_the_product_s_kernel() {
+    let mut rewritten = graph(DEQUANTIZED_PRODUCT);
+    let _report = StoreWeightsDepthInnermost.run(&mut rewritten).unwrap();
+
+    let partitioned = GreedyPartitioner.partition(rewritten).unwrap();
+
+    let sizes: Vec<usize> = partitioned.groups().iter().map(|group| group.nodes().len()).collect();
+    assert_eq!(sizes, [3, 1]);
+}
+
+#[test]
+fn weights_one_product_dequantizes_and_another_casts_are_stored_once() {
+    let text = DEQUANTIZED_PRODUCT.replace(
+        "  return %2,",
+        "  %4 = cast<to=bf16> %0 : bf16[4, 2]
+  %5 = matmul %row, %4 : bf16[1, 2]
+  return %2, %5,",
+    );
+    let text = text.replace("%5, %3 into %past", "%3 into %past, %5");
+
+    let (after, _) = run(&StoreWeightsDepthInnermost, &text);
+
+    assert_eq!(after.matches("const ").count(), 1, "{after}");
+    let cast = "  %5 = transpose<permutation=[1, 0]> %0 : i4[4, 2]\n  %6 = cast<to=bf16> %5 : bf16[4, 2]\n";
+    assert!(after.contains(cast), "{after}");
+}

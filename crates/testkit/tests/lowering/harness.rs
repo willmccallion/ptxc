@@ -4,6 +4,7 @@
 use ptxc_core::{DType, Evaluate, HostTensor};
 use ptxc_graph::Graph;
 use ptxc_interp::Interpreter;
+use ptxc_loop::LoweredKernel;
 use ptxc_testkit::compare::{Tolerance, compare};
 use ptxc_testkit::lowered::run_lowered;
 
@@ -36,4 +37,18 @@ pub(crate) fn check_within(
             Err(format!("reference {expected:?}, lowered {actual:?}\n{text}\ninputs: {inputs:?}"))
         }
     }
+}
+
+/// The kernels `graph` becomes, once its first output for `inputs` matches
+/// the reference's exactly.
+pub(crate) fn exact_kernels(graph: Graph, inputs: &[HostTensor]) -> Vec<LoweredKernel> {
+    let expected = Interpreter::new(&graph).evaluate(inputs).unwrap();
+    let mut kernels = Vec::new();
+    let actual = run_lowered(graph, inputs, |kernel, arguments| {
+        kernels.push(kernel.clone());
+        ptxc_loop::run(kernel, arguments)
+    })
+    .unwrap();
+    compare(&actual[0], &expected[0], Tolerance::Exact).unwrap();
+    kernels
 }

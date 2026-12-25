@@ -12,8 +12,9 @@ pub(super) enum Role {
     /// Each output element reads its operands at that element, broadcast:
     /// it fuses as an epilogue, or into the reads of its consumers.
     Elementwise,
-    /// It widens 8-bit integers to floats exactly: fused as elementwise ops
-    /// are, and into a product's reads, which then read the integers.
+    /// It reads integers of at most 8 bits as floats: fused as elementwise
+    /// ops are, and into a product's reads, which then read the integers. A
+    /// tile may hold them as the floats, 0 where they are (D172, D177).
     Widening,
     /// It moves elements without arithmetic; fused only into the reads of
     /// its consumers, where it costs nothing.
