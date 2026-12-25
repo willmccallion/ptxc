@@ -63,6 +63,12 @@ pub enum QuantizeError {
     /// each input of the weights they are for.
     #[error("input peaks must be a finite magnitude in f32 for each input of the weights")]
     Peaks,
+    /// Rounding errors that are not finite f32.
+    #[error("rounding errors must be finite f32")]
+    RoundingErrors,
+    /// A scalar, which has no inputs for a weight matrix.
+    #[error("a scalar is multiplied by no weight matrix")]
+    NoInputs,
     /// Moments of more or fewer inputs than a weight matrix has.
     #[error("moments of {} inputs are for no weights of {}", .moments.get(), .inputs.get())]
     InputCount {

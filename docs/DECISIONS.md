@@ -4797,4 +4797,28 @@ the old one.
   - **What is quantized** is the products' inputs. Their results, the
     embeddings and an output layer that shares their table stay as D170 has
     them, and attention in float.
-- **Calibration** gives each input's largest magnitude.
+- **Calibration** runs on the GPU as part of the model, twice: for each
+  input's largest magnitude, then for what the grids that gives lose (D183).
+
+## D183. A value stays in float where int8 loses more than 0.15% of it
+
+- **Context:** even smoothed (D182), some values do not fit int8. The input
+  of each of Qwen3's `down_proj`s, a product of two values, has peaks that
+  smoothing leaves far above the rest. In int8 those 28 products cost more
+  than 2% of perplexity on the sample, and the other 168 a tenth of one.
+- **Options:** name the layers to leave out, as recipes for one family of
+  models do; score the model with each one left out, a run of the
+  calibration data for every value; or measure each value's own rounding.
+- **Choice:** the last. A value's rounding error is measured in the steps its
+  weights read it in, as each token's squared error over its squared length,
+  the inverse of the signal-to-noise ratio ONNX Runtime's quantization
+  debugger reports. It stays in float where the mean over the calibration
+  tokens is more than 0.0015, beside weights that are in int8 all the same.
+- **Reason:** `down_proj`'s errors were all above the limit on the sample
+  and nearly all others below it. Limits from 0.0005 to 0.002 score alike
+  there, and at 0.003 the loss begins. Tokens count alike because a text's
+  first one can outweigh all the rest (D176), and it is the rest that int8
+  rounds away.
+- **Accuracy:** the model is held within int8 weights' 1% of the float
+  model's perplexity (D173), a bound set before it was measured on the test
+  split.
