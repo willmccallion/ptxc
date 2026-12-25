@@ -251,7 +251,9 @@ read in prompt runs, full and short of full, and single tokens, each run's
 logits against PyTorch's after that position of the whole sequence.
 
 Its tokenizer (D184) is checked against Hugging Face's on WikiText-2's test
-split; `tokenizer-golden` rewrites the small one that `cargo test` reads:
+split; `tokenizer-golden` rewrites the small one that `cargo test` reads, and
+the conversations it checks `ptxc chat`'s layout on against Qwen3's own chat
+template:
 
 ```
 uv run --project baselines ptxc-baselines tokenizer --model qwen3

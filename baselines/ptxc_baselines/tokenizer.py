@@ -138,12 +138,13 @@ def write_json(path: Path, value: Any) -> None:
     path.write_text(json.dumps(value, ensure_ascii=True, indent=0) + "\n")
 
 
-def write_golden(out: Path) -> None:
-    """The small tokenizer and its cases, in `out`."""
+def write_golden(out: Path) -> Description:
+    """Writes the small tokenizer and its cases in `out`, and returns it."""
     small = glued(cut(read("qwen3"), KEPT_MERGES), TEXTS)
     out.mkdir(parents=True, exist_ok=True)
     write_json(out / "tokenizer.json", small)
     write_json(out / "cases.json", cases(small))
+    return small
 
 
 def write_whole(model: str, parquet: Path) -> Path:
