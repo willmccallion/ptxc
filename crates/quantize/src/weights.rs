@@ -13,16 +13,17 @@ use ptxc_graph::{Layout, Op, QuantizeAttrs, TensorType, TypeRule};
 use ptxc_interp::evaluate_op;
 
 /// The scale of each channel along `axis` of `weights`: its largest
-/// magnitude over 127, which the weights' type holds exactly.
+/// magnitude over 127, rounded up to one that `dtype` holds.
 pub(crate) fn channel_scales(
     weights: &HostTensor,
     axis: Axis,
+    dtype: DType,
 ) -> Result<Vec<Scale>, QuantizeError> {
     channel_magnitudes(weights, axis)?
         .into_iter()
         .map(|magnitude| {
             let threshold = Threshold::new(magnitude).ok_or(QuantizeError::NonFiniteWeights)?;
-            Ok(representable(threshold.int8_scale(), weights.dtype()))
+            Ok(representable(threshold.int8_scale(), dtype))
         })
         .collect()
 }
@@ -86,7 +87,10 @@ pub(crate) fn floats_as(dtype: DType, values: Vec<f32>) -> Result<TensorData, Qu
 }
 
 /// The largest magnitude in each channel along `axis` of `weights`.
-fn channel_magnitudes(weights: &HostTensor, axis: Axis) -> Result<Vec<f32>, QuantizeError> {
+pub(crate) fn channel_magnitudes(
+    weights: &HostTensor,
+    axis: Axis,
+) -> Result<Vec<f32>, QuantizeError> {
     let extents = weights
         .shape()
         .dims()

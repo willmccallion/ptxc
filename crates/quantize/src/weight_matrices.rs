@@ -29,15 +29,38 @@ impl WeightMatrix {
     pub(crate) fn inputs_axis(&self) -> Axis {
         other_axis(self.axis)
     }
+
+    /// The products it is multiplied in, if nothing else reads it.
+    pub(crate) fn products(&self) -> &[Product] {
+        match &self.readers {
+            MatrixReaders::Products(products) => products,
+            MatrixReaders::Embedding => &[],
+        }
+    }
+
+    /// The one value it multiplies, if it multiplies no other and nothing but
+    /// products read it.
+    pub(crate) fn only_input(&self) -> Option<&ValueName> {
+        let (first, others) = self.products().split_first()?;
+        others.iter().all(|product| product.input == first.input).then_some(&first.input)
+    }
 }
 
 /// What reads a weight matrix.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum MatrixReaders {
-    /// Products alone, of these inputs.
-    Products(Vec<ValueName>),
+    /// Products alone.
+    Products(Vec<Product>),
     /// An embedding, and products too if they share its table.
     Embedding,
+}
+
+/// A product by a weight matrix.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Product {
+    /// The value the matrix multiplies.
+    pub(crate) input: ValueName,
+    pub(crate) output: ValueName,
 }
 
 /// How a matrix is read: the axis its readers want scales along, and who
@@ -51,9 +74,9 @@ impl MatrixUse {
     /// Both uses as one, if they want scales along the same axis.
     fn and(self, other: Self) -> Option<Self> {
         let readers = match (self.readers, other.readers) {
-            (MatrixReaders::Products(mut inputs), MatrixReaders::Products(more)) => {
-                inputs.extend(more);
-                MatrixReaders::Products(inputs)
+            (MatrixReaders::Products(mut products), MatrixReaders::Products(more)) => {
+                products.extend(more);
+                MatrixReaders::Products(products)
             }
             _ => MatrixReaders::Embedding,
         };
@@ -134,7 +157,8 @@ impl<'g> Readers<'g> {
         match (node.op_type.as_deref()?, position) {
             ("MatMul", 1) => {
                 let input = ValueName::new(node.input.first()?.clone());
-                let readers = MatrixReaders::Products(vec![input]);
+                let output = ValueName::new(node.output.first()?.clone());
+                let readers = MatrixReaders::Products(vec![Product { input, output }]);
                 Some(MatrixUse { axis: COLUMNS, readers })
             }
             ("Gather", 0) => (int_attribute(node, "axis").unwrap_or(0) == 0)

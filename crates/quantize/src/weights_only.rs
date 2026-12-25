@@ -1,6 +1,7 @@
-//! A weights-only model: its matrices in int8 or int4, each read back into
-//! the model's own float type by a `DequantizeLinear`, everything else as it
-//! was. Nothing the model computes is quantized.
+//! Models whose weight matrices are in int8 or int4, each read back into the
+//! model's own float type by a `DequantizeLinear`: weights-only ones, where
+//! nothing the model computes is quantized, and ones that quantize what those
+//! matrices multiply too.
 
 use crate::added::Added;
 use crate::error::QuantizeError;
@@ -9,7 +10,8 @@ use crate::external::embed_external;
 use crate::gptq;
 use crate::moments::InputMoments;
 use crate::qdq::read_initializer;
-use crate::weight_matrices::{MatrixReaders, WeightMatrix, weight_matrices};
+use crate::smooth_quant::InputGrids;
+use crate::weight_matrices::{MatrixReaders, Product, WeightMatrix, weight_matrices};
 use crate::weights::{channel_grids, channel_scales};
 use ptxc_core::{DType, Dim, HostTensor, QuantDType, QuantParams};
 use ptxc_graph::ValueName;
@@ -51,6 +53,47 @@ pub fn weights_only_model(
     grids: WeightGrids<'_>,
     model_dir: Option<&Path>,
 ) -> Result<ModelProto, QuantizeError> {
+    with_matrices_quantized(model, model_dir, |added, matrix, weights| {
+        let dtype = weights.dtype();
+        let (weights, params) = on_grids(weights, matrix, grids)?;
+        check_opset(model, dtype, params.dtype())?;
+        added.add_weights(&matrix.name, (&weights, dtype), &params)
+    })
+}
+
+/// `model` with its matrices in int8, as [`WeightGrids::Int8`] has them, and
+/// what they multiply in int8 too where `grids` has a grid for it.
+///
+/// Those products' weights are balanced for their inputs' grids. Constants
+/// kept in files in `model_dir` are read into the model.
+pub fn smoothed_model(
+    model: &ModelProto,
+    grids: &InputGrids,
+    model_dir: Option<&Path>,
+) -> Result<ModelProto, QuantizeError> {
+    with_matrices_quantized(model, model_dir, |added, matrix, weights| {
+        let dtype = weights.dtype();
+        check_opset(model, dtype, QuantDType::I8)?;
+        let Some(grid) = matrix.only_input().and_then(|value| grids.get(value)) else {
+            let params = int8_grids(&weights, matrix, dtype)?;
+            return added.add_weights(&matrix.name, (&weights, dtype), &params);
+        };
+        let weights = grid.smoothed(&weights, matrix)?;
+        let params = int8_grids(&weights, matrix, dtype)?;
+        added.add_weights(&matrix.name, (&weights, dtype), &params)?;
+        matrix
+            .products()
+            .iter()
+            .try_for_each(|product| added.add_smoothed_input(product, grid, dtype))
+    })
+}
+
+/// `model` with what `quantize` adds for each of its weight matrices.
+fn with_matrices_quantized(
+    model: &ModelProto,
+    model_dir: Option<&Path>,
+    mut quantize: impl FnMut(&mut Added, &WeightMatrix, HostTensor) -> Result<(), QuantizeError>,
+) -> Result<ModelProto, QuantizeError> {
     let mut quantized = model.clone();
     let graph = quantized.graph.as_mut().ok_or(QuantizeError::NoGraph)?;
     check_flat(graph)?;
@@ -60,10 +103,7 @@ pub fn weights_only_model(
     }
     let mut added = Added::default();
     for matrix in &matrices {
-        let weights = read_initializer(graph, &matrix.name, model_dir)?;
-        let (weights, params) = on_grids(weights, matrix, grids)?;
-        check_opset(model, weights.dtype(), params.dtype())?;
-        added.add_weights(&matrix.name, &weights, &params)?;
+        quantize(&mut added, matrix, read_initializer(graph, &matrix.name, model_dir)?)?;
     }
     added.apply(graph)?;
     embed_external(graph, model_dir)?;
@@ -77,29 +117,38 @@ fn on_grids(
     matrix: &WeightMatrix,
     grids: WeightGrids<'_>,
 ) -> Result<(HostTensor, QuantParams), QuantizeError> {
-    let (WeightGrids::Int4(moments), MatrixReaders::Products(multiplied)) =
-        (grids, &matrix.readers)
+    let (WeightGrids::Int4(moments), MatrixReaders::Products(products)) = (grids, &matrix.readers)
     else {
-        let params = channel_grids(&channel_scales(&weights, matrix.axis)?, matrix.axis)?;
+        let params = int8_grids(&weights, matrix, weights.dtype())?;
         return Ok((weights, params));
     };
     let axis = matrix.inputs_axis();
     let inputs = weights.shape().dim(axis).ok_or(QuantizeError::Axis(axis))?;
-    let factor = ErrorFactor::of(&moments_of(multiplied, inputs, moments)?)?;
+    let factor = ErrorFactor::of(&moments_of(products, inputs, moments)?)?;
     gptq::rounded(&weights, matrix, &factor)
 }
 
-/// The moments together of the values `multiplied` by a matrix of
+/// The int8 grids of `weights`, one for each output channel of `matrix`,
+/// their scales ones that `dtype` holds.
+fn int8_grids(
+    weights: &HostTensor,
+    matrix: &WeightMatrix,
+    dtype: DType,
+) -> Result<QuantParams, QuantizeError> {
+    channel_grids(&channel_scales(weights, matrix.axis, dtype)?, matrix.axis)
+}
+
+/// The moments together of the values `products` multiply by a matrix of
 /// `inputs`.
 fn moments_of(
-    multiplied: &[ValueName],
+    products: &[Product],
     inputs: Dim,
     moments: &HashMap<ValueName, InputMoments>,
 ) -> Result<InputMoments, QuantizeError> {
     let mut together = InputMoments::none(inputs)?;
-    for value in multiplied {
-        let unseen = || QuantizeError::UnseenInputs(value.clone());
-        together.add(moments.get(value).ok_or_else(unseen)?)?;
+    for Product { input, .. } in products {
+        let unseen = || QuantizeError::UnseenInputs(input.clone());
+        together.add(moments.get(input).ok_or_else(unseen)?)?;
     }
     Ok(together)
 }
