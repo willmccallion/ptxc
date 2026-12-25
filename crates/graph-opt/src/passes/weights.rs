@@ -5,11 +5,14 @@
 
 use super::WEIGHTS_OPERAND;
 use crate::pass::{Pass, PassError, PassReport};
-use ptxc_core::{Axis, DType, Idx, Rank};
+use ptxc_core::{Axis, DType, HostTensor, Idx, LayoutError, Rank};
 use ptxc_graph::{
-    DequantizeAttrs, Graph, Layout, Node, NodeId, Op, OperandIndex, RewriteError, TransposeAttrs,
-    Use, ValueDef, ValueId,
+    ConstantId, DequantizeAttrs, Graph, Layout, Node, NodeId, Op, OperandIndex, RewriteError,
+    TransposeAttrs, Use, ValueDef, ValueId,
 };
+use std::borrow::Cow;
+use std::num::NonZeroUsize;
+use std::thread;
 
 /// Stores the constant weights of products depth-innermost where a kernel
 /// loads them faster so.
@@ -36,32 +39,62 @@ impl Pass for StoreWeightsDepthInnermost {
     }
 
     fn run(&self, graph: &mut Graph) -> Result<PassReport, PassError> {
-        let mut changed = false;
+        let mut strided = Vec::new();
         for node in graph.topological_order()? {
-            if let Some(weights) = depth_strided_weights(graph, node) {
-                store_transposed(graph, weights)?;
-                changed = true;
+            if let Some(weights) = depth_strided_weights(graph, node)
+                && !strided.contains(&weights)
+            {
+                strided.push(weights);
             }
         }
-        if changed {
-            graph.rewriter().compact();
+        if strided.is_empty() {
+            return Ok(PassReport { changed: false });
         }
-        Ok(PassReport { changed })
+        let swapped = matrices_transposed(graph, &strided)?;
+        for ((weights, _), swapped) in strided.into_iter().zip(swapped) {
+            store_transposed(graph, weights, swapped)?;
+        }
+        graph.rewriter().compact();
+        Ok(PassReport { changed: true })
     }
+}
+
+/// `weights` with their matrices transposed, on as many threads as the
+/// machine runs at once: they are most of a model.
+fn matrices_transposed(
+    graph: &Graph,
+    weights: &[(ValueId, ConstantId)],
+) -> Result<Vec<HostTensor>, LayoutError> {
+    let threads = thread::available_parallelism().map_or(1, NonZeroUsize::get);
+    let share = weights.len().div_ceil(threads).max(1);
+    let mut transposed: Vec<Option<Result<HostTensor, LayoutError>>> = Vec::new();
+    transposed.resize_with(weights.len(), || None);
+    thread::scope(|scope| {
+        for (weights, transposed) in weights.chunks(share).zip(transposed.chunks_mut(share)) {
+            let _ = scope.spawn(move || {
+                for (&(_, constant), transposed) in weights.iter().zip(transposed) {
+                    let matrices = graph.constant(constant).matrices_transposed();
+                    *transposed = Some(matrices.map(Cow::into_owned));
+                }
+            });
+        }
+    });
+    transposed.into_iter().flatten().collect()
 }
 
 /// The weights of `node`, if it is a product that gains from depth-innermost
 /// weights and they are a constant stored row-major, their depth not
 /// innermost, read only as such products' weights.
-fn depth_strided_weights(graph: &Graph, node: NodeId) -> Option<ValueId> {
+fn depth_strided_weights(graph: &Graph, node: NodeId) -> Option<(ValueId, ConstantId)> {
     let read = *graph.node(node)?.operands().get(OperandIndex::new(WEIGHTS_OPERAND))?;
     let weights = widened_from(graph, read).unwrap_or(read);
     let value = graph.value(weights);
     let ty = value.ty();
-    let stored = matches!(value.def(), ValueDef::Constant(_)) && ty.layout() == Layout::RowMajor;
+    let ValueDef::Constant(constant) = value.def() else { return None };
+    let row_major = ty.layout() == Layout::RowMajor;
     let matrix = ty.shape().rank().get() >= 2;
     let only_weights = are_only_weights(graph, weights, ty.dtype());
-    (stored && matrix && only_weights).then_some(weights)
+    (row_major && matrix && only_weights).then_some((weights, constant))
 }
 
 /// Whether `node` is a transpose this pass reads weights through: of a
@@ -124,12 +157,14 @@ fn gains(graph: &Graph, node: NodeId, element: DType) -> bool {
     }
 }
 
-/// Stores the constant `weights` with their last two axes swapped, and makes
-/// their readers read that through a transpose: of the weights, or, where a
-/// reader dequantizes them, of what it gives.
-fn store_transposed(graph: &mut Graph, weights: ValueId) -> Result<(), PassError> {
-    let ValueDef::Constant(constant) = graph.value(weights).def() else { return Ok(()) };
-    let swapped = graph.constant(constant).matrices_transposed()?.into_owned();
+/// Stores `swapped`, the constant `weights` with their last two axes swapped,
+/// in their place, and makes their readers read that through a transpose: of
+/// the weights, or, where a reader dequantizes them, of what it gives.
+fn store_transposed(
+    graph: &mut Graph,
+    weights: ValueId,
+    swapped: HostTensor,
+) -> Result<(), PassError> {
     let permutation = matrices_swapped(swapped.shape().rank());
     let dequantizes = dequantizes_of(graph, weights);
     let stored = graph.rewriter().add_constant(swapped);

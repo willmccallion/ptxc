@@ -22,12 +22,13 @@ graph(%a: i8[2, 4]) {{
     )
 }
 
-/// `text`'s graph's output bytes for a fixed input.
+/// `text`'s graph's outputs' bytes for a fixed input.
 fn output(text: &str) -> Vec<u8> {
     let shape = Shape::new([2, 4].map(Dim::new).to_vec()).unwrap();
     let a: Vec<i8> = vec![3, -1, 4, 1, -5, 9, -2, 6];
     let a = HostTensor::new(shape, a.into()).unwrap();
-    Interpreter::new(&graph(text)).evaluate(&[a]).unwrap()[0].data().to_le_bytes()
+    let outputs = Interpreter::new(&graph(text)).evaluate(&[a]).unwrap();
+    outputs.iter().flat_map(|output| output.data().to_le_bytes()).collect()
 }
 
 #[test]
@@ -46,6 +47,30 @@ graph(%a: i8[2, 4]) {
 ";
     assert_eq!(after, expected);
     assert_eq!(report, PassReport { changed: true });
+    assert_eq!(output(&after), output(&text));
+}
+
+#[test]
+fn each_of_many_products_reads_its_own_weights() {
+    // More than a machine has threads, so some are transposed after others.
+    let products = 0..300;
+    let lines: Vec<String> = products
+        .clone()
+        .map(|at| {
+            let (low, high) = (at % 100, at / 100);
+            format!(
+                "  %w{at} = const i8[4, 2] [{low}, {high}, 1, 2, 3, 4, 5, 6]\n  \
+                 %y{at} = matmul_integer<a=[0], b=[0]> %a, %w{at} : i32[2, 2]\n"
+            )
+        })
+        .collect();
+    let returned: Vec<String> = products.map(|at| format!("%y{at}")).collect();
+    let text =
+        format!("graph(%a: i8[2, 4]) {{\n{}  return {}\n}}\n", lines.concat(), returned.join(", "));
+
+    let (after, _) = run(&StoreWeightsDepthInnermost, &text);
+
+    assert_eq!(after.matches("= transpose").count(), 300);
     assert_eq!(output(&after), output(&text));
 }
 
