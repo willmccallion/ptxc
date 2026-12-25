@@ -307,6 +307,12 @@ of the model as it was (D170). It needs no GPU:
 cargo run --release -p ptxc-cli -- quantize data/models/qwen3-bf16/model.onnx --weights-only int8 -o data/models/qwen3-bf16-int8/model.onnx
 ```
 
+`--weights-only int4` rounds the matrices by GPTQ and leaves embeddings in
+int8 (D176). It takes `--calibration`, input sets as above, and runs them on
+the GPU for the moments of what each matrix multiplies. Its tests check
+every rounded weight against a solution by plain elimination, and run the
+command's own steps on the interpreter; a gpu-feature test runs the command.
+
 `ptxc check-quantized resnet50|bert-sst2 --model A --reference B` runs
 two QDQ files of the same classifier, such as ptxc's and ONNX Runtime's
 calibrations, on its labelled set in f32 inputs, and passes if their

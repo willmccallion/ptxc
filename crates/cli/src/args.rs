@@ -39,7 +39,7 @@ pub(crate) enum Command {
     Tune(TuneArgs),
     /// Report how well each cost model ranks a model's tuning records.
     Rank(RankArgs),
-    /// Quantize a float ONNX model to int8, calibrated on the GPU, as a QDQ model.
+    /// Quantize a float ONNX model, calibrated on the GPU, as a QDQ model.
     Quantize(QuantizeArgs),
 }
 
@@ -50,11 +50,16 @@ pub(crate) struct QuantizeArgs {
     pub(crate) model: PathBuf,
     /// The calibration data: an input set, or a directory of them in
     /// `part-<k>/`, each a batch of the model's inputs.
-    #[arg(long, value_name = "DIR", required_unless_present = "weights_only")]
+    #[arg(
+        long,
+        value_name = "DIR",
+        required_unless_present = "weights_only",
+        required_if_eq("weights_only", "int4")
+    )]
     pub(crate) calibration: Option<PathBuf>,
-    /// Quantizes only the weight matrices and embeddings, to this type,
-    /// which needs no calibration data and no GPU.
-    #[arg(long, value_enum, value_name = "TYPE", conflicts_with_all = ["calibration", "method", "dims"])]
+    /// Quantizes only the weight matrices and embeddings, to this type. Int8
+    /// needs no calibration data and no GPU.
+    #[arg(long, value_enum, value_name = "TYPE", conflicts_with = "method")]
     pub(crate) weights_only: Option<WeightType>,
     /// The QDQ model to write.
     #[arg(short, long)]
@@ -73,6 +78,9 @@ pub(crate) struct QuantizeArgs {
 pub(crate) enum WeightType {
     /// One scale for each output channel of a matrix or row of an embedding.
     Int8,
+    /// Matrices in int4, a scale for each 32 inputs of an output channel,
+    /// rounded by GPTQ for the calibration data; embeddings in int8.
+    Int4,
 }
 
 impl WeightType {
@@ -80,6 +88,7 @@ impl WeightType {
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Int8 => "int8",
+            Self::Int4 => "int4",
         }
     }
 }

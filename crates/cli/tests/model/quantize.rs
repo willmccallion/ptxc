@@ -54,27 +54,54 @@ fn weights_only_quantizes_without_calibration_and_the_model_compiles() {
     assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
 }
 
-#[test]
-fn quantize_takes_calibration_data_or_weights_only_but_not_both() {
-    let quantize = |mode: &[&str]| {
-        let mut args: Vec<&std::ffi::OsStr> =
-            vec!["quantize".as_ref(), "none.onnx".as_ref(), "-o".as_ref(), "out.onnx".as_ref()];
-        args.extend(mode.iter().map(std::ffi::OsStr::new));
-        String::from_utf8_lossy(&ptxc(&args).stderr).into_owned()
-    };
+/// What `ptxc quantize` with the options `mode` prints for a model of one
+/// product.
+fn complaint(mode: &[&str]) -> String {
+    let dir = tempfile::tempdir().unwrap();
+    let model = write_model(dir.path());
+    let out = dir.path().join("out.onnx");
+    let mut args: Vec<&std::ffi::OsStr> =
+        vec!["quantize".as_ref(), model.as_os_str(), "-o".as_ref(), out.as_os_str()];
+    args.extend(mode.iter().map(std::ffi::OsStr::new));
+    let output = ptxc(&args);
+    assert!(!output.status.success() && !out.exists(), "{mode:?}");
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
 
-    assert!(quantize(&[]).contains("--calibration"));
+#[test]
+fn int8_weights_take_no_calibration_data() {
     for option in [["--calibration", "dir"], ["--method", "mse"], ["--dim", "batch=2"]] {
-        let stderr = quantize(&[&["--weights-only", "int8"], &option[..]].concat());
+        let stderr = complaint(&[&["--weights-only", "int8"], &option[..]].concat());
         assert!(stderr.contains("cannot be used with"), "{option:?}: {stderr}");
     }
+}
+
+#[test]
+fn all_but_int8_weights_need_calibration_data() {
+    for mode in [&[][..], &["--weights-only", "int4"]] {
+        assert!(complaint(mode).contains("--calibration <DIR>"), "{mode:?}");
+    }
+}
+
+#[test]
+fn int4_weights_take_no_method_of_picking_thresholds() {
+    let stderr = complaint(&["--weights-only", "int4", "--calibration", "dir", "--method", "mse"]);
+
+    assert!(stderr.contains("cannot be used with"), "{stderr}");
+}
+
+#[test]
+fn int4_weights_report_a_missing_calibration_set_before_using_the_gpu() {
+    let stderr = complaint(&["--weights-only", "int4", "--calibration", "no-such-set"]);
+
+    assert!(stderr.contains("reading no-such-set"), "{stderr}");
 }
 
 #[cfg(feature = "gpu")]
 mod gpu {
     use crate::ptxc;
     use prost::Message;
-    use ptxc_core::{Dim, HostTensor, Shape, TensorData};
+    use ptxc_core::{DType, Dim, HostTensor, Shape, TensorData};
     use ptxc_onnx::{tensor_from_proto, tensor_to_bytes};
     use ptxc_onnx_proto::ModelProto;
     use std::path::Path;
@@ -160,6 +187,32 @@ mod gpu {
             "batch=2".as_ref(),
         ]);
         assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
+    }
+
+    #[test]
+    fn int4_weights_are_rounded_for_the_batches_they_multiply() {
+        let _gpu = gpu();
+        let dir = tempfile::tempdir().unwrap();
+        let model = crate::batched_with_external_weights(dir.path());
+        let calibration = calibration_set(dir.path());
+        let out = dir.path().join("mlp-int4.onnx");
+
+        let output = ptxc(&[
+            "quantize".as_ref(),
+            model.as_os_str(),
+            "--weights-only".as_ref(),
+            "int4".as_ref(),
+            "--calibration".as_ref(),
+            calibration.as_os_str(),
+            "--dim".as_ref(),
+            "batch=2".as_ref(),
+            "-o".as_ref(),
+            out.as_os_str(),
+        ]);
+
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let quantized = initializers(&out);
+        assert_eq!(quantized["w1_quantized"].dtype(), DType::I4);
     }
 
     #[test]

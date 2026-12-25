@@ -2,7 +2,7 @@
 //! and for histogram methods a second pass binning the values over the
 //! range the first found.
 
-use super::observe::Observer;
+use super::observe::{Observer, read_batch};
 use crate::args::Method;
 use anyhow::Context;
 use ptxc_quantize::{Calibrator, Entropy, LeastError, MinMax, Percentile, Threshold, Thresholds};
@@ -35,9 +35,7 @@ fn pass<C: Calibrator>(
     mut calibrators: Vec<C>,
 ) -> anyhow::Result<Vec<Threshold>> {
     for batch in batches {
-        let inputs = ptxc_testkit::reference::inputs(batch)
-            .with_context(|| format!("reading {}", batch.display()))?;
-        observer.observe(&inputs, &mut calibrators)?;
+        observer.observe(&read_batch(batch)?, &mut calibrators)?;
     }
     observer
         .activations()
