@@ -34,13 +34,13 @@ pub fn quantized_model(
     let mut added = Added::default();
     for site in sites.weights() {
         let weights = read_initializer(graph, &site.name, model_dir)?;
-        let mut scales = channel_scales(&weights, site.axis)?;
+        let mut scales = channel_scales(&weights, site.axis, weights.dtype())?;
         if let Some(bias) = &site.bias {
             let values = read_initializer(graph, &bias.name, model_dir)?;
             fit_bias(&mut scales, bias, &values, thresholds)?;
         }
         let params = channel_grids(&scales, site.axis)?;
-        added.add_weights(&site.name, &weights, &params)?;
+        added.add_weights(&site.name, (&weights, weights.dtype()), &params)?;
     }
     for name in sites.activations() {
         added.add_activation(graph, name, activation_scale(thresholds, name)?)?;

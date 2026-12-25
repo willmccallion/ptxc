@@ -8,5 +8,6 @@ mod int4;
 mod models;
 mod qdq;
 mod sites;
+mod smooth_quant;
 mod weights;
 mod weights_only;

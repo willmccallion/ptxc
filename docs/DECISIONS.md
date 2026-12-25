@@ -4768,3 +4768,33 @@ the old one.
 - **Reason:** GPTQ cost 3 to 4% in trials and rounding each weight to its
   nearest step 14%, so 5% catches a quantizer that stopped making up for its
   misses. As in D173, it is not a claim about the loss.
+
+## D182. What int8 weights multiply is quantized by SmoothQuant, a scale for each input
+
+- **Context:** a product by int8 weights alone (D170) computes in bf16. The
+  tensor cores multiply int8 by int8 faster, which is what reading a prompt
+  is bound by. M8's calibrators give a value one scale (D153). A language
+  model's values have a few inputs far larger than the rest, so on one scale
+  the rest round to nothing: on a sample of WikiText-2, Qwen3-0.6B's
+  perplexity doubles at the range's scale and rises more than a third at the
+  scale of least error.
+- **Options:**
+  - a scale for each token, found as the model runs: another pass over every
+    value before it can be rounded, and still a loss of more than 2% on the
+    sample;
+  - SmoothQuant: each input is divided by a factor its weights are
+    multiplied by, so that inputs of all sizes reach about as far.
+- **Choice:** SmoothQuant, as `ptxc quantize --method smooth-quant`.
+  - **Factors** are `peak^0.8 / weights^0.2`. 0.8 lost least of 0.5 to 0.9.
+    Matrices that multiply one value share its factors, so they read one
+    int8 copy of it.
+  - **No multiplication is added.** SmoothQuant folds its factors into the
+    layer before; ptxc quantizes the value on a scale for each input,
+    factor and step in one, and reads it back on the one scale the
+    factors leave. ONNX says so with a `QuantizeLinear` along an axis and a
+    `DequantizeLinear` without one. The rounding joins the kernel that
+    computes the value, and QDQ folding makes the product a `QMatMul`.
+  - **What is quantized** is the products' inputs. Their results, the
+    embeddings and an output layer that shares their table stay as D170 has
+    them, and attention in float.
+- **Calibration** gives each input's largest magnitude.

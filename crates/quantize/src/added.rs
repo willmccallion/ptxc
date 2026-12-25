@@ -2,10 +2,12 @@
 //! and the nodes that read them back, and where they go in its graph.
 
 use crate::error::QuantizeError;
-use crate::weights::{floats_as, quantize_on};
+use crate::smooth_quant::InputGrid;
+use crate::weight_matrices::Product;
+use crate::weights::{channel_grids, floats_as, quantize_on};
 use ptxc_core::{
-    Affine, DType, Granularity, HostTensor, I4, QuantDType, QuantParams, Scale, Shape, TensorData,
-    ZeroPoint,
+    Affine, Axis, DType, Dim, Granularity, HostTensor, I4, QuantDType, QuantParams, Scale, Shape,
+    TensorData, ZeroPoint,
 };
 use ptxc_graph::ValueName;
 use ptxc_onnx::tensor_to_proto;
@@ -13,10 +15,31 @@ use ptxc_onnx_proto::attribute_proto::AttributeType;
 use ptxc_onnx_proto::{AttributeProto, GraphProto, NodeProto, TensorProto};
 use std::collections::{HashMap, HashSet};
 
-/// The names a quantized tensor adds.
-struct TensorNames {
+/// The axis of a value's inputs to a product, as ONNX counts axes from the
+/// last.
+const INPUTS_AXIS: i64 = -1;
+
+/// The names of a grid's initializers.
+struct GridNames {
     scale: String,
     zero_point: String,
+}
+
+impl GridNames {
+    fn of(tensor: &str) -> Self {
+        Self { scale: format!("{tensor}_scale"), zero_point: format!("{tensor}_zero_point") }
+    }
+
+    /// The inputs of a node that quantizes `tensor` on the grid, or reads
+    /// it back from there.
+    fn after(&self, tensor: &str) -> Vec<String> {
+        vec![tensor.to_owned(), self.scale.clone(), self.zero_point.clone()]
+    }
+}
+
+/// The names a quantized tensor adds.
+struct TensorNames {
+    grid: GridNames,
     quantized: String,
     dequantized: String,
     /// What a graph output's producer writes once its dequantized values
@@ -27,8 +50,7 @@ struct TensorNames {
 impl TensorNames {
     fn of(tensor: &str) -> Self {
         Self {
-            scale: format!("{tensor}_scale"),
-            zero_point: format!("{tensor}_zero_point"),
+            grid: GridNames::of(tensor),
             quantized: format!("{tensor}_quantized"),
             dequantized: format!("{tensor}_dequantized"),
             unquantized: format!("{tensor}_unquantized"),
@@ -53,24 +75,27 @@ pub(crate) struct Added {
     pairs: Vec<Pair>,
     /// Each quantized tensor's readers' new input, by the tensor's name.
     replaced: HashMap<String, String>,
+    /// The new input of each product that reads its value smoothed, by the
+    /// name of its output.
+    smoothed: HashMap<String, String>,
     /// The float weights the quantized ones replace.
     float_weights: HashSet<String>,
 }
 
 impl Added {
     /// The constant `weights`, called `name`, quantized on the grids of
-    /// `params` and read back in the type they have.
+    /// `params` and read back in `dtype`.
     pub(crate) fn add_weights(
         &mut self,
         name: &ValueName,
-        weights: &HostTensor,
+        (weights, dtype): (&HostTensor, DType),
         params: &QuantParams,
     ) -> Result<(), QuantizeError> {
         let names = TensorNames::of(name.as_str());
         let quantized = quantize_on(weights, params)?;
         let shape =
             params.granularity().maps_shape(weights.shape()).ok_or(QuantizeError::TooLarge)?;
-        self.initializers.extend(grid_initializers((params, &shape), &names, weights.dtype())?);
+        self.initializers.extend(grid_initializers((params, shape), &names.grid, dtype)?);
         self.initializers.push(tensor_to_proto(&quantized, &names.quantized)?);
         self.weights.push(dequantize_node(params, &names, &names.dequantized));
         let _ = self.float_weights.insert(name.as_str().to_owned());
@@ -86,8 +111,7 @@ impl Added {
         name: &ValueName,
         scale: Scale,
     ) -> Result<(), QuantizeError> {
-        let map = Affine { scale, zero_point: ZeroPoint::new(0) };
-        let params = QuantParams::new(QuantDType::I8, Granularity::PerTensor(map))?;
+        let params = one_grid(scale)?;
         let names = TensorNames::of(name.as_str());
         let tensor = name.as_str().to_owned();
         let is_graph_output =
@@ -98,17 +122,51 @@ impl Added {
             (tensor.clone(), names.dequantized.clone())
         };
         self.initializers.extend(grid_initializers(
-            (&params, &Shape::scalar()),
-            &names,
+            (&params, Shape::scalar()),
+            &names.grid,
             DType::F32,
         )?);
-        let inputs = vec![source, names.scale.clone(), names.zero_point.clone()];
-        let quantize = node("QuantizeLinear", inputs, &names.quantized);
+        let quantize = node("QuantizeLinear", names.grid.after(&source), &names.quantized);
         let dequantize = dequantize_node(&params, &names, &dequantized);
         if !is_graph_output {
             let _ = self.replaced.insert(tensor.clone(), dequantized);
         }
         self.pairs.push(Pair { tensor, quantize, dequantize, is_graph_output });
+        Ok(())
+    }
+
+    /// The input of `product` quantized on `grid` as the model runs, and read
+    /// back in `dtype` by it and the other products it is added for.
+    pub(crate) fn add_smoothed_input(
+        &mut self,
+        product: &Product,
+        grid: &InputGrid,
+        dtype: DType,
+    ) -> Result<(), QuantizeError> {
+        let tensor = product.input.as_str();
+        let names = TensorNames::of(tensor);
+        let output = product.output.as_str().to_owned();
+        let _ = self.smoothed.insert(output, names.dequantized.clone());
+        if self.pairs.iter().any(|pair| pair.tensor == tensor) {
+            return Ok(());
+        }
+        let own = channel_grids(grid.scales(), Axis::new(0))?;
+        let inputs = u64::try_from(grid.scales().len()).map_err(|_| QuantizeError::TooLarge)?;
+        let shape = Shape::new(vec![Dim::new(inputs)])?;
+        self.initializers.extend(grid_initializers((&own, shape), &names.grid, dtype)?);
+        let read_back = GridNames::of(&format!("{tensor}_smoothed"));
+        let one = one_grid(grid.read_back())?;
+        self.initializers.extend(grid_initializers((&one, Shape::scalar()), &read_back, dtype)?);
+        let mut quantize = node("QuantizeLinear", names.grid.after(tensor), &names.quantized);
+        quantize.attribute.push(int_attribute("axis", Some(INPUTS_AXIS)));
+        let inputs = read_back.after(&names.quantized);
+        let dequantize = node("DequantizeLinear", inputs, &names.dequantized);
+        self.pairs.push(Pair {
+            tensor: tensor.to_owned(),
+            quantize,
+            dequantize,
+            is_graph_output: false,
+        });
         Ok(())
     }
 
@@ -160,6 +218,9 @@ impl Added {
             .map(|pair| (pair.tensor.as_str(), pair.quantize.input[0].as_str()))
             .collect();
         for node in &mut graph.node {
+            if let Some(smoothed) = node.output.first().and_then(|name| self.smoothed.get(name)) {
+                node.input[0].clone_from(smoothed);
+            }
             for input in &mut node.input {
                 if let Some(replacement) = self.replaced.get(input.as_str()) {
                     input.clone_from(replacement);
@@ -201,12 +262,18 @@ impl Added {
     }
 }
 
+/// The symmetric int8 grid of one `scale`.
+fn one_grid(scale: Scale) -> Result<QuantParams, QuantizeError> {
+    let map = Affine { scale, zero_point: ZeroPoint::new(0) };
+    Ok(QuantParams::new(QuantDType::I8, Granularity::PerTensor(map))?)
+}
+
 /// The scale and zero point initializers of a grid's maps, which fill
 /// `shape`. The scales are `dequantized`, the type ONNX gives the values read
 /// back on them.
 fn grid_initializers(
-    (params, shape): (&QuantParams, &Shape),
-    names: &TensorNames,
+    (params, shape): (&QuantParams, Shape),
+    names: &GridNames,
     dequantized: DType,
 ) -> Result<[TensorProto; 2], QuantizeError> {
     let maps = params.granularity().maps();
@@ -225,8 +292,7 @@ fn grid_initializers(
 /// The `DequantizeLinear` of a tensor's quantized values on `params`,
 /// writing `output`.
 fn dequantize_node(params: &QuantParams, names: &TensorNames, output: &str) -> NodeProto {
-    let inputs = vec![names.quantized.clone(), names.scale.clone(), names.zero_point.clone()];
-    let mut dequantize = node("DequantizeLinear", inputs, output);
+    let mut dequantize = node("DequantizeLinear", names.grid.after(&names.quantized), output);
     match params.granularity() {
         Granularity::PerTensor(_) => {}
         Granularity::PerAxis { axis, .. } => {

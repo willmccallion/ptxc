@@ -2,7 +2,7 @@
 //! graph that computes them where the values are.
 
 use crate::error::QuantizeError;
-use crate::weight_matrices::{COLUMNS, MatrixReaders, ROWS, weight_matrices};
+use crate::weight_matrices::{COLUMNS, Product, ROWS, weight_matrices};
 use ptxc_core::float::Overflow;
 use ptxc_core::{DType, Dim, HostTensor, Shape, TensorData};
 use ptxc_graph::{
@@ -17,10 +17,9 @@ pub fn multiplied_values(model: &ModelProto) -> Result<Vec<ValueName>, QuantizeE
     let graph = model.graph.as_ref().ok_or(QuantizeError::NoGraph)?;
     let mut values = Vec::new();
     for matrix in weight_matrices(graph) {
-        let MatrixReaders::Products(multiplied) = matrix.readers else { continue };
-        for value in multiplied {
-            if !values.contains(&value) {
-                values.push(value);
+        for Product { input, .. } in matrix.products() {
+            if !values.contains(input) {
+                values.push(input.clone());
             }
         }
     }

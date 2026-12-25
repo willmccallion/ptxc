@@ -53,12 +53,16 @@ pub enum QuantizeError {
         grid: DType,
     },
     /// A weight matrix whose inputs calibration did not see.
-    #[error("{} has no moments, which int4 weights that multiply it are rounded for", .0.as_str())]
+    #[error("{} was not seen in calibration, which its weights are quantized for", .0.as_str())]
     UnseenInputs(ValueName),
     /// Moments that are not a sum of `xᵀx`, or are of inputs that were all
     /// zero.
     #[error("input moments must be f32 sums of xᵀx, for inputs that were not all zero")]
     Moments,
+    /// Peaks that are not a vector of finite f32, none negative, with one for
+    /// each input of the weights they are for.
+    #[error("input peaks must be a finite magnitude in f32 for each input of the weights")]
+    Peaks,
     /// Moments of more or fewer inputs than a weight matrix has.
     #[error("moments of {} inputs are for no weights of {}", .moments.get(), .inputs.get())]
     InputCount {
