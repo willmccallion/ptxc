@@ -64,6 +64,23 @@ def test_each_next_token_s_log_probability_comes_back_in_f32():
     np.testing.assert_allclose(chosen, [[favoured, favoured], [other, other]], rtol=1e-7)
 
 
+def test_a_greedy_reply_takes_the_likeliest_token_each_time_up_to_an_end():
+    prompt = np.array([[2, 0]], dtype=np.int64)
+
+    tokens, logits = torch_reference.greedy(Bigram(), prompt, [0], "cpu")
+
+    np.testing.assert_array_equal(tokens, [1, 2, 0])
+    np.testing.assert_array_equal(logits, [[0, 2, 0], [0, 0, 2], [2, 0, 0]])
+
+
+def test_a_greedy_reply_that_never_ends_is_cut():
+    prompt = np.array([[2, 0]], dtype=np.int64)
+
+    tokens, logits = torch_reference.greedy(Bigram(), prompt, [3], "cpu")
+
+    assert (len(tokens), logits.shape) == (torch_reference.REPLY, (torch_reference.REPLY, 3))
+
+
 def test_numerics_accumulate_in_f32_without_tf32_and_deterministically():
     settings = torch_reference.configure_numerics()
 

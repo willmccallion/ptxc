@@ -5,9 +5,9 @@ use ptxc_onnx::tensor_to_bytes;
 use ptxc_testkit::compare::{Tolerance, compare};
 use ptxc_testkit::data::{DataError, Export, Precision, workspace_root};
 use ptxc_testkit::reference::{
-    ImageParts, ImageSource, InputSet, LanguageModel, ReferenceError, SENTENCE, Seed,
-    SentenceParts, TextWindows, Tool, WINDOW, cache_directory, input_set_id, inputs, reference,
-    reference_under,
+    Conversations, ImageParts, ImageSource, InputSet, LanguageModel, ReferenceError, SENTENCE,
+    Seed, SentenceParts, TextWindows, Tool, WINDOW, cache_directory, input_set_id, inputs,
+    reference, reference_under,
 };
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
@@ -332,6 +332,35 @@ fn log_probabilities_are_read_apart_from_pytorch_s_outputs() {
     assert!(fetch.contains("reference --tool torch-log-probs --model gpt2 "), "{fetch}");
     assert_eq!(log_probs.unwrap().len(), 1);
     assert_eq!(outputs.unwrap().len(), 1);
+}
+
+#[test]
+fn a_greedy_reply_is_read_apart_from_pytorch_s_outputs() {
+    let temp = tempfile::tempdir().unwrap();
+    let (model, directory) = cached_model(temp.path());
+    let root = temp.path().join("reference");
+    cache_output(&directory, "torch-2.14.1+cu130");
+    let greedy = Tool::PyTorchGreedy(Export { model: "qwen3", precision: Precision::Bf16 });
+
+    let missing = reference_under(&root, greedy, &model, &fixture());
+    cache_output(&directory, "greedy-torch-2.14.1+cu130");
+    let reply = reference_under(&root, greedy, &model, &fixture());
+
+    let Err(ReferenceError::Missing(DataError::NotFetched { fetch, .. })) = missing else {
+        panic!("{missing:?}")
+    };
+    assert!(fetch.contains("reference --tool torch-greedy --model qwen3-bf16 "), "{fetch}");
+    assert_eq!(reply.unwrap().len(), 1);
+}
+
+#[test]
+fn conversations_not_made_name_the_command_that_makes_them() {
+    let unmade = Conversations { model: LanguageModel::Gpt2 };
+
+    let Err(DataError::NotFetched { path, fetch }) = unmade.parts() else { panic!() };
+
+    assert!(path.ends_with("data/inputs/conversations-gpt2/part-000"), "{}", path.display());
+    assert_eq!(fetch, "uv run --project baselines ptxc-baselines conversations --model gpt2");
 }
 
 /// WikiText-2's windows of `model`'s tokens in parts of `batch`.

@@ -25,6 +25,13 @@ from . import (
     wikitext,
 )
 
+#: What `reference` has PyTorch compute, by the tool that names it.
+TORCH_REFERENCES = {
+    "torch": torch_reference.cache,
+    "torch-log-probs": torch_reference.cache_log_probs,
+    "torch-greedy": torch_reference.cache_greedy,
+}
+
 #: The help of the option choosing one of M8's interleaved calibration sets.
 CALIBRATION_SET_HELP = (
     "which interleaved calibration set of --count each to take (D157); 0, D120's, by default"
@@ -96,6 +103,10 @@ def parse(argv: list[str]) -> argparse.Namespace:
         "tokenizer-golden",
         help="rewrite the small tokenizer, and the cases `ptxc-tokenizer` and `ptxc chat` test",
     )
+    talk = commands.add_parser(
+        "conversations", help="make an input set of conversations for a chat model, in parts"
+    )
+    talk.add_argument("--model", default="qwen3", choices=["qwen3"])
     sentiment = commands.add_parser(
         "sst2", help="make an input set of SST-2's sentences for the fine-tuned BERT, in parts"
     )
@@ -122,9 +133,10 @@ def parse(argv: list[str]) -> argparse.Namespace:
     ort.add_argument(
         "--tool",
         default="ort",
-        choices=["ort", "torch", "torch-log-probs"],
-        help="ONNX Runtime on the CPU, PyTorch on the GPU running the exported module, or "
-        "PyTorch's log-probability of each next token, for a language model's perplexity",
+        choices=["ort", *TORCH_REFERENCES],
+        help="ONNX Runtime on the CPU, PyTorch on the GPU running the exported module, "
+        "PyTorch's log-probability of each next token, for a language model's perplexity, or "
+        "PyTorch's greedy reply, for a chat model",
     )
     fuzz = commands.add_parser(
         "fuzz-reference",
@@ -300,6 +312,12 @@ def run_tokenizer_golden(_: argparse.Namespace) -> Path:
     return paths.TOKENIZER_GOLDEN
 
 
+def run_conversations(args: argparse.Namespace) -> Path:
+    out = paths.INPUTS / f"conversations-{args.model}"
+    conversations.write_parts(out, args.model)
+    return out
+
+
 def run_random(args: argparse.Namespace) -> Path:
     out = paths.INPUTS / f"{args.model}-batch{args.batch}-sequence{args.sequence}-seed{args.seed}"
     tensors = inputs.random_inputs(args.model, args.batch, args.sequence, args.seed)
@@ -322,11 +340,9 @@ def run_reference(args: argparse.Namespace) -> Path:
     model = paths.model_path(args.model) if exported else Path(args.model)
 
     def cache(part: Path) -> Path:
-        if args.tool == "torch":
-            return torch_reference.cache(args.model, part)
-        if args.tool == "torch-log-probs":
-            return torch_reference.cache_log_probs(args.model, part)
-        return reference.cache(model, part)
+        if args.tool == "ort":
+            return reference.cache(model, part)
+        return TORCH_REFERENCES[args.tool](args.model, part)
 
     return [cache(part) for part in inputs.parts(inputs_dir)][-1]
 
@@ -400,6 +416,7 @@ COMMANDS = {
     "wikitext": run_wikitext,
     "tokenizer": run_tokenizer,
     "tokenizer-golden": run_tokenizer_golden,
+    "conversations": run_conversations,
     "random": run_random,
     "reference": run_reference,
     "fuzz-reference": run_fuzz_reference,

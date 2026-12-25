@@ -4865,3 +4865,24 @@ the old one.
     messages need no code of their own in the cache.
   - **The oldest exchanges are forgotten** when a prompt would leave a reply
     fewer than 512 positions. The system message never is.
+
+## D186. A greedy token may differ from PyTorch's where bf16's rounding can swap them
+
+- **Context:** Qwen3's greedy replies are checked against PyTorch's in bf16.
+  Between 16 and 32, where its highest logits are, bf16's steps are 0.125, so
+  the likeliest tokens often tie or nearly do, and two correct programs pick
+  different ones. PyTorch's own replies on the CPU and on the GPU part ways in
+  half of the eight conversations.
+- **Choice:**
+  - **PyTorch's reply is read whichever token ptxc finds likeliest,** so every
+    token of it is compared, not only those before a first difference.
+  - **A difference passes if PyTorch's logits of the two tokens are at most
+    two steps of bf16 apart.** Rounding moves each logit by up to half a step,
+    and four are compared, two of each program's. That is stricter than bf16's
+    relative tolerance, which is about three steps there.
+- **Evidence:** of the 461 tokens ptxc finds 458 likeliest, and the others are
+  0, 1 and 2 steps below. Against the same model in f32, the errors of ptxc's
+  five highest logits average 0.068, and PyTorch's 0.085.
+- **Rejected:** requiring equal tokens, which PyTorch does not meet against
+  itself; comparing the replies as text up to their first difference, which
+  leaves the rest unchecked.

@@ -11,6 +11,7 @@ use ptxc_graph::{Graph, Op, ValueDef, ValueId};
 use ptxc_graph_opt::{PassManager, cached};
 use ptxc_interp::evaluate_op;
 use ptxc_onnx::{ImportOptions, import_model};
+use ptxc_program::Program;
 use ptxc_runtime::{Decoder, Executor, LoadedProgram, load_together};
 use ptxc_target::{SmVersion, preset};
 use ptxc_testkit::data::Export;
@@ -109,6 +110,16 @@ fn qwen3_in_bf16_read_through_its_cache_matches_pytorch_reading_it_whole() {
     }
 }
 
+/// The programs `check`'s model generates text with in a context of so many
+/// positions.
+pub(super) fn decoder_programs(check: &ModelCheck, context: Dim) -> Vec<Program> {
+    let mut options = check.inputs.import_options();
+    let _shorter = options.symbolic_dims.insert("sequence".to_owned(), context);
+    let target = preset(SmVersion::SM_89).unwrap();
+    let compilation = Compilation::from_graph(imported_with(check, options), target);
+    compilation.optimize().unwrap().decoder_programs().unwrap()
+}
+
 /// A context every prompt program fits.
 const LONG_CONTEXT: Dim = Dim::new(2048);
 
@@ -123,11 +134,7 @@ const PROMPT_THEN_TOKENS: [usize; 4] = [85, 1, 1, 1];
 fn decoder_programs_match(check: &ModelCheck, tokens: &HostTensor, expected: &HostTensor) {
     let TensorData::I64(tokens) = tokens.data() else { panic!("tokens are i64") };
     let tokens: Vec<TokenId> = tokens.iter().copied().map(TokenId::new).collect();
-    let mut options = check.inputs.import_options();
-    let _shorter = options.symbolic_dims.insert("sequence".to_owned(), LONG_CONTEXT);
-    let target = preset(SmVersion::SM_89).unwrap();
-    let compilation = Compilation::from_graph(imported_with(check, options), target);
-    let mut programs = compilation.optimize().unwrap().decoder_programs().unwrap();
+    let mut programs = decoder_programs(check, LONG_CONTEXT);
     let token = programs.remove(0);
     assert_eq!(programs.len(), 3);
 
