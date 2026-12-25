@@ -50,6 +50,25 @@ impl TensorData {
         }
     }
 
+    /// Whether `other` has the same type and the same bits: a NaN is the same
+    /// as itself, and zeros of different signs are not the same.
+    pub fn same_bits(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::F32(a), Self::F32(b)) => alike(a, b, f32::to_bits),
+            (Self::F16(a), Self::F16(b)) => alike(a, b, F16::to_bits),
+            (Self::Bf16(a), Self::Bf16(b)) => alike(a, b, Bf16::to_bits),
+            (Self::F8E4M3Fn(a), Self::F8E4M3Fn(b)) => alike(a, b, F8E4M3Fn::to_bits),
+            (Self::F8E5M2(a), Self::F8E5M2(b)) => alike(a, b, F8E5M2::to_bits),
+            (Self::I4(a), Self::I4(b)) => a == b,
+            (Self::I8(a), Self::I8(b)) => a == b,
+            (Self::U8(a), Self::U8(b)) => a == b,
+            (Self::I32(a), Self::I32(b)) => a == b,
+            (Self::I64(a), Self::I64(b)) => a == b,
+            (Self::Bool(a), Self::Bool(b)) => a == b,
+            _ => false,
+        }
+    }
+
     /// `count` elements of `dtype` from their little-endian bytes.
     pub fn from_le_bytes(
         dtype: DType,
@@ -80,6 +99,11 @@ impl TensorData {
             DType::Bool => decode_bools(bytes)?.into(),
         })
     }
+}
+
+/// Whether `a` and `b` are as long and each pair has the same `bits`.
+fn alike<T: Copy, B: PartialEq>(a: &[T], b: &[T], bits: impl Fn(T) -> B) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| bits(a) == bits(b))
 }
 
 /// Each `N`-byte element of `bytes`, whole elements, decoded by `element`.
