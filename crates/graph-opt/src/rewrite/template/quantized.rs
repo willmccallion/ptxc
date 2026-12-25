@@ -139,7 +139,7 @@ pub(crate) fn bias_grid(input: &QuantParams, weights: &QuantParams) -> Option<Qu
         Granularity::PerAxis { axis, maps } if axis.index() == 0 => {
             Granularity::PerAxis { axis: *axis, maps: maps.iter().map(on_grid).collect() }
         }
-        Granularity::PerAxis { .. } => return None,
+        Granularity::PerAxis { .. } | Granularity::PerBlock(_) => return None,
     };
     QuantParams::new(QuantDType::I32, granularity).ok()
 }
@@ -167,13 +167,17 @@ fn transposed(params: &QuantParams) -> Option<QuantParams> {
 }
 
 /// The grid of a tensor's transpose by `permutation`, whose maps vary along
-/// the axis their own is moved to.
+/// the axis their own is moved to; `None` for maps that vary by block, whose
+/// order the transpose changes.
 pub(super) fn permuted(params: &QuantParams, permutation: &[Axis]) -> Option<QuantParams> {
-    let Granularity::PerAxis { axis, maps } = params.granularity() else {
-        return Some(params.clone());
+    let granularity = match params.granularity() {
+        Granularity::PerTensor(map) => Granularity::PerTensor(*map),
+        Granularity::PerAxis { axis, maps } => {
+            let moved = Axis::new(permutation.iter().position(|source| source == axis)?);
+            Granularity::PerAxis { axis: moved, maps: maps.clone() }
+        }
+        Granularity::PerBlock(_) => return None,
     };
-    let moved = Axis::new(permutation.iter().position(|source| source == axis)?);
-    let granularity = Granularity::PerAxis { axis: moved, maps: maps.clone() };
     QuantParams::new(params.dtype(), granularity).ok()
 }
 

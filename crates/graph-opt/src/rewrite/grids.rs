@@ -135,12 +135,13 @@ fn is_bias_on_grid(bias: &QuantParams, input: &QuantParams, weights: &QuantParam
     })
 }
 
-/// The maps of a tensor whose first axis is the output channels: one for
-/// all of them, or one per channel.
+/// The maps of a tensor whose first axis is the output channels, if it has
+/// one for all of them, or one per channel.
 fn channel_maps(params: &QuantParams) -> Option<&[Affine]> {
     match params.granularity() {
         Granularity::PerTensor(map) => Some(std::slice::from_ref(map)),
         Granularity::PerAxis { axis, maps } => (axis.index() == 0).then_some(maps.as_slice()),
+        Granularity::PerBlock(_) => None,
     }
 }
 

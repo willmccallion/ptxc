@@ -1,5 +1,5 @@
 use crate::common::{f32_type, shape, tensor_type};
-use ptxc_core::{Axis, DType, Dim, Rank, ZeroPoint};
+use ptxc_core::{Axis, DType, Dim, ElementCount, Rank, ZeroPoint};
 use ptxc_graph::{
     F32Attr, GemmAttrs, MatMulIntegerAttrs, Op, Orientation, TensorType, TypeError, TypeRule,
     ZeroPoints,
@@ -171,8 +171,8 @@ fn matmul_integer_zero_points_vary_by_rows_of_a_and_columns_of_b_in_range() {
         matmul_integer((per_tensor(0), per_tensor(0)), &[f32_type(&[3, 4]), f32_type(&[4, 2])]);
 
     assert_eq!(along_depth, Err(TypeError::QuantAxis(Axis::new(1))));
-    let (axis, dim) = (Axis::new(1), Dim::new(2));
-    assert_eq!(too_few, Err(TypeError::QuantMapCount { axis, dim, maps: 1 }));
+    let (axis, expected) = (Axis::new(1), ElementCount::new(2));
+    assert_eq!(too_few, Err(TypeError::QuantMapCount { axis, expected, maps: 1 }));
     let range =
         |point, dtype| Err(TypeError::ZeroPointRange { zero_point: ZeroPoint::new(point), dtype });
     assert_eq!(negative_u8, range(-1, DType::U8));

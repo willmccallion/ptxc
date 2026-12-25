@@ -23,7 +23,10 @@ pub use index::{Idx, IndexVec};
 pub use int4::I4;
 pub use kernel_name::KernelName;
 pub use layout::{Layout, LayoutError};
-pub use quant::{Affine, Granularity, QuantDType, QuantError, QuantParams, Scale, ZeroPoint};
+pub use quant::{
+    Affine, BlockMaps, BlockSize, Granularity, QuantDType, QuantError, QuantParams, Scale,
+    ZeroPoint,
+};
 pub use shape::{Axis, Dim, Rank, Shape, ShapeError};
 pub use size::{Alignment, BitSize, ByteOffset, ByteSize, ElementCount, SizeError};
 pub use tensor::{HostTensor, TensorData, TensorError};

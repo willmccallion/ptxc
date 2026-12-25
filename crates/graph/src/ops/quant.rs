@@ -3,9 +3,7 @@
 use super::accepts::Accepts;
 use super::conv::{ConvAttrs, check_bias};
 use super::matmul::matmul_shape;
-use super::{
-    TypeError, TypeRule, check_axis, exact_operands, operands_with_optional, require_dtype,
-};
+use super::{TypeError, TypeRule, exact_operands, operands_with_optional, require_dtype};
 use crate::tensor_type::{Layout, TensorType};
 use ptxc_core::float::Overflow;
 use ptxc_core::{Axis, DType, Granularity, QuantDType, QuantParams};
@@ -227,24 +225,28 @@ fn check_quantized_operand(operand: &TensorType, params: &QuantParams) -> Result
 /// Checks that `params` has one map, or maps varying only along `allowed`.
 fn check_varies_only_along(params: &QuantParams, allowed: Option<Axis>) -> Result<(), TypeError> {
     match params.granularity() {
-        Granularity::PerAxis { axis, .. } if Some(*axis) != allowed => {
-            Err(TypeError::QuantAxis(*axis))
-        }
-        _ => Ok(()),
+        Granularity::PerTensor(_) => Ok(()),
+        Granularity::PerAxis { axis, .. } if Some(*axis) == allowed => Ok(()),
+        Granularity::PerAxis { axis, .. } => Err(TypeError::QuantAxis(*axis)),
+        Granularity::PerBlock(_) => Err(TypeError::QuantBlocks),
     }
 }
 
-/// Checks that per-axis parameters name an axis of `operand` and have one
-/// map per element along it.
+/// Checks that parameters varying along an axis name one of `operand`, and
+/// that there is one map for each group of its elements that shares one.
 fn check_params(params: &QuantParams, operand: &TensorType) -> Result<(), TypeError> {
-    let Granularity::PerAxis { axis, maps } = params.granularity() else {
-        return Ok(());
+    let (granularity, shape) = (params.granularity(), operand.shape());
+    let axis = match granularity {
+        Granularity::PerTensor(_) => return Ok(()),
+        Granularity::PerAxis { axis, .. } => *axis,
+        Granularity::PerBlock(blocks) => blocks.axis,
     };
-    check_axis(operand.shape(), *axis)?;
-    let dim = operand.shape().dims()[axis.index()];
-    if usize::try_from(dim.get()) == Ok(maps.len()) {
+    let out_of_range = TypeError::AxisOutOfRange { axis, rank: shape.rank() };
+    let expected = granularity.maps_shape(shape).ok_or(out_of_range)?.element_count();
+    let maps = granularity.maps().len();
+    if usize::try_from(expected.get()) == Ok(maps) {
         Ok(())
     } else {
-        Err(TypeError::QuantMapCount { axis: *axis, dim, maps: maps.len() })
+        Err(TypeError::QuantMapCount { axis, expected, maps })
     }
 }

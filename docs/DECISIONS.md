@@ -4595,3 +4595,29 @@ the old one.
   `ComputeDef` does such an output.
 - **Supersedes:** D5's rejection of `INT4` at import. `UINT4` is still
   rejected.
+
+## D175. Block scales are a third granularity, in one shared list
+
+- **Context:** a 4-bit grid has 15 steps, too few for one scale to serve a
+  whole row of weights. Quantizers give every few dozen neighbours a scale of
+  their own, which ONNX writes as `block_size` (opset 21).
+- **Options:**
+  - blocks of 32, as llama.cpp fixes them;
+  - a reshape to `[rows, blocks, 32]` and a scale for each index of the first
+    two axes, with ops ptxc already has: it needs the axis to divide evenly,
+    and hides from every pass that the result is a dequantized matrix;
+  - a granularity of its own, with a block of any size along any axis.
+- **Choice:** the third, `Granularity::PerBlock`.
+  - Its maps are in ONNX's order: the tensor's shape, with the blocked axis
+    counted in blocks and the last block short where the size does not
+    divide it. `Granularity::maps_shape` gives that shape to the type rule,
+    the importer, the interpreter and lowering.
+  - The maps sit behind one `Arc`. Passes clone a node's attributes, and a
+    model of 4-bit weights has millions of maps.
+  - Lowering reads them as tables (D46), indexed by `floordiv(i, block)`
+    along the blocked axis.
+- **Limit:** quantized products and convolutions refuse block maps, since a
+  scale that changes inside a sum cannot rescale the sum. A rewrite whose op
+  the type rule refuses does not apply, so such a product reads its weights
+  through the dequantization.
+- **Supersedes:** D33's blocked quantization, unsupported at import.

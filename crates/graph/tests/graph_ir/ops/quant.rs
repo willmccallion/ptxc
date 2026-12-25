@@ -1,12 +1,14 @@
 use crate::common::{f32_type, tensor_type};
 use ptxc_core::float::Overflow;
 use ptxc_core::{
-    Affine, Axis, DType, Dim, Granularity, QuantDType, QuantParams, Rank, Scale, ZeroPoint,
+    Affine, Axis, BlockMaps, BlockSize, DType, Dim, ElementCount, Granularity, QuantDType,
+    QuantParams, Rank, Scale, ZeroPoint,
 };
 use ptxc_graph::{
     ConvAttrs, DequantizeAttrs, Dilation, Groups, Padding, QConvAttrs, QMatMulAttrs, QuantizeAttrs,
     QuantizedOutput, Stride, TensorType, TypeError, TypeRule, WindowAxis,
 };
+use std::sync::Arc;
 
 const MAP: Affine = Affine { scale: Scale::new(0.5), zero_point: ZeroPoint::new(0) };
 
@@ -60,12 +62,46 @@ fn per_axis_parameters_need_one_map_per_element_of_their_axis() {
     assert!(quantize(per_axis(QuantDType::I8, 1, 3)).infer(&[&input]).is_ok());
     assert_eq!(
         quantize(per_axis(QuantDType::I8, 1, 2)).infer(&[&input]),
-        Err(TypeError::QuantMapCount { axis: axis(1), dim: Dim::new(3), maps: 2 })
+        Err(TypeError::QuantMapCount { axis: axis(1), expected: ElementCount::new(3), maps: 2 })
     );
     assert!(matches!(
         quantize(per_axis(QuantDType::I8, 2, 3)).infer(&[&input]),
         Err(TypeError::AxisOutOfRange { .. })
     ));
+}
+
+/// Parameters with `count` maps for blocks of `block` along `index`.
+fn per_block(dtype: QuantDType, (index, block): (i64, u64), count: usize) -> QuantParams {
+    let block = BlockSize::new(block).unwrap();
+    let blocks = BlockMaps { axis: axis(index), block, maps: vec![MAP; count] };
+    QuantParams::new(dtype, Granularity::PerBlock(Arc::new(blocks))).unwrap()
+}
+
+#[test]
+fn per_block_parameters_need_one_map_per_block_and_other_index() {
+    let input = f32_type(&[2, 5]);
+    let infer = |place, count| quantize(per_block(QuantDType::I8, place, count)).infer(&[&input]);
+    let needs = |index, expected| {
+        let expected = ElementCount::new(expected);
+        Err(TypeError::QuantMapCount { axis: axis(index), expected, maps: 7 })
+    };
+
+    assert_eq!(infer((1, 2), 6), Ok(vec![tensor_type(DType::I8, &[2, 5])]));
+    assert_eq!(infer((0, 2), 5), Ok(vec![tensor_type(DType::I8, &[2, 5])]));
+    assert_eq!(infer((1, 2), 7), needs(1, 6));
+    assert_eq!(infer((0, 2), 7), needs(0, 5));
+    assert!(matches!(infer((2, 2), 6), Err(TypeError::AxisOutOfRange { .. })));
+}
+
+#[test]
+fn a_quantized_product_takes_no_block_maps() {
+    let a = tensor_type(DType::U8, &[2, 3]);
+    let b = tensor_type(DType::I8, &[3, 4]);
+    let by_column = qmatmul(per_block(QuantDType::I8, (1, 2), 6), per_tensor(QuantDType::U8));
+    let onto_blocks = qmatmul(per_tensor(QuantDType::I8), per_block(QuantDType::U8, (1, 2), 4));
+
+    assert_eq!(by_column.infer(&[&a, &b]), Err(TypeError::QuantBlocks));
+    assert_eq!(onto_blocks.infer(&[&a, &b]), Err(TypeError::QuantBlocks));
 }
 
 #[test]

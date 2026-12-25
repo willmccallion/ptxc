@@ -7,7 +7,7 @@ use crate::builders::{
 };
 use ptxc_onnx::Unsupported;
 use ptxc_onnx_proto::tensor_proto::DataType;
-use ptxc_onnx_proto::{AttributeProto, TensorProto};
+use ptxc_onnx_proto::{AttributeProto, ModelProto, TensorProto};
 
 fn quantize(params: Vec<TensorProto>, attrs: Vec<AttributeProto>) -> String {
     let names = input_names("x", &params);
@@ -72,16 +72,71 @@ fn scale_and_zero_point_types_set_the_parameters() {
     ]);
 }
 
+/// A `DequantizeLinear` of the `i8[3, 5]` input `x` on `scales`, in blocks of
+/// `block_size` along axis 1.
+fn blocked(scales: TensorProto, block_size: i64) -> ModelProto {
+    let attrs = vec![int("block_size", block_size)];
+    let node = node("DequantizeLinear", &["x", "s"], &["y"], attrs);
+    model(vec![node], vec![fixed("x", DataType::Int8, &[3, 5])], vec![scales], vec![])
+}
+
 #[test]
-fn nonzero_fp8_zero_points_and_blocked_scales_are_unsupported() {
+fn a_block_size_gives_each_block_along_the_axis_its_scale() {
+    let scales = f32_tensor("s", &[3, 2], &[0.5, 1.0, 1.5, 2.0, 2.5, 3.0]);
+    let one = f32_tensor("s", &[], &[0.5]);
+
+    let by_block = op_line(&blocked(scales, 3));
+    let per_tensor = op_line(&blocked(one, 3));
+
+    let maps = "[[0.5, 0], [1.0, 0], [1.5, 0], [2.0, 0], [2.5, 0], [3.0, 0]]";
+    assert!(
+        by_block.starts_with(&format!("dequantize<params=[i8, 1, 3, {maps}], output=f32>")),
+        "{by_block}"
+    );
+    assert!(
+        per_tensor.starts_with("dequantize<params=[i8, [0.5, 0]], output=f32>"),
+        "{per_tensor}"
+    );
+}
+
+#[test]
+fn a_one_element_axis_is_still_blocked_when_a_block_size_is_given() {
+    let node = node(
+        "QuantizeLinear",
+        &["x", "s"],
+        &["y"],
+        vec![int("axis", 0), int("block_size", 8), int("output_dtype", DataType::Int4 as i64)],
+    );
+    let scale = f32_tensor("s", &[1], &[0.5]);
+
+    let line = op_line(&model(vec![node], vec![fixed("x", FLOAT, &[4])], vec![scale], vec![]));
+
+    assert!(line.starts_with("quantize<params=[i4, 0, 8, [[0.5, 0]]]>"), "{line}");
+}
+
+#[test]
+fn scales_that_are_not_one_for_each_block_are_invalid() {
+    let too_many = blocked(f32_tensor("s", &[3, 3], &[1.0; 9]), 3);
+    let transposed = blocked(f32_tensor("s", &[2, 3], &[1.0; 6]), 3);
+    let negative = blocked(f32_tensor("s", &[3, 2], &[1.0; 6]), -3);
+
+    let problem = |model| import(model).unwrap_err().to_string();
+    for model in [&too_many, &transposed] {
+        assert!(problem(model).contains("one element for each block"), "{}", problem(model));
+    }
+    assert!(problem(&negative).contains("block_size"), "{}", problem(&negative));
+}
+
+#[test]
+fn nonzero_fp8_zero_points_and_scales_along_several_axes_are_unsupported() {
     let fp8 = model(
         vec![node("QuantizeLinear", &["x", "s", "z"], &["y"], vec![])],
         vec![fixed("x", FLOAT, &[2])],
         vec![f32_tensor("s", &[], &[0.5]), typed("z", DataType::Float8e4m3fn, &[], &[0x38])],
         vec![],
     );
-    let blocked = model(
-        vec![node("QuantizeLinear", &["x", "s"], &["y"], vec![int("block_size", 2)])],
+    let by_element = model(
+        vec![node("QuantizeLinear", &["x", "s"], &["y"], vec![])],
         vec![fixed("x", FLOAT, &[2, 4])],
         vec![f32_tensor("s", &[2, 2], &[1.0; 4])],
         vec![],
@@ -95,10 +150,10 @@ fn nonzero_fp8_zero_points_and_blocked_scales_are_unsupported() {
         })
     );
     assert_eq!(
-        import(&blocked).unwrap_err().unsupported(),
+        import(&by_element).unwrap_err().unsupported(),
         Some(&Unsupported::Attribute {
             op: "QuantizeLinear".to_owned(),
-            attribute: "block_size".to_owned()
+            attribute: "scales varying along several axes".to_owned()
         })
     );
 }

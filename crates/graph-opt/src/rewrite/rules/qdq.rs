@@ -315,6 +315,40 @@ graph(%x: u8[1, 1, 2, 2], %w: i8[1, 1, 1, 1], %b: i32[1]) {{
         assert_eq!(applied(&fp8_conv("")), ["fp8-dequantized-conv"]);
     }
 
+    #[test]
+    fn a_grid_with_a_map_for_each_block_is_left_as_it_is() {
+        let product = "\
+graph(%a: u8[2, 4], %b: i8[4, 2]) {
+  %0 = dequantize<params=[u8, [0.05, 128]], output=f32> %a : f32[2, 4]
+  %1 = dequantize<params=[i8, 0, 2, [[0.5, 0], [0.5, 0], [0.5, 0], [0.5, 0]]], output=f32> %b : f32[4, 2]
+  %2 = matmul %0, %1 : f32[2, 2]
+  return %2
+}
+";
+        let weights = "\
+graph(%x: f32[2, 4]) {
+  %w = const i8[4, 2] [1, 2, 3, 4, 5, 6, 7, 8]
+  %0 = dequantize<params=[i8, 1, 2, [[0.5, 0], [0.5, 0], [0.5, 0], [0.5, 0]]], output=f32> %w : f32[4, 2]
+  %1 = matmul %x, %0 : f32[2, 2]
+  %2 = transpose<permutation=[1, 0]> %0 : f32[2, 4]
+  return %1, %2
+}
+";
+        let conv = "\
+graph(%x: u8[1, 1, 2, 2], %w: i8[1, 1, 1, 1], %b: f32[1]) {
+  %0 = dequantize<params=[u8, [0.5, 128]], output=f32> %x : f32[1, 1, 2, 2]
+  %1 = dequantize<params=[i8, 0, 2, [[0.25, 0]]], output=f32> %w : f32[1, 1, 1, 1]
+  %2 = conv<groups=1, axes=[[1, 1, 0, 0], [1, 1, 0, 0]]> %0, %1, %b : f32[1, 1, 2, 2]
+  %3 = quantize<params=[u8, [0.5, 128]]> %2 : u8[1, 1, 2, 2]
+  return %3
+}
+";
+
+        for graph in [product, weights, conv] {
+            assert_eq!(applied(graph), Vec::<&str>::new(), "{graph}");
+        }
+    }
+
     /// An FP8 convolution of dequantized operands into f32, plus `operand`.
     fn fp8_conv(operand: &str) -> String {
         format!(

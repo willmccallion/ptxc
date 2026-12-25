@@ -1,11 +1,13 @@
-//! Quantization parameters: `Scale`, `ZeroPoint` and per-tensor or per-axis
-//! `QuantParams`, as ONNX's `QuantizeLinear` and `DequantizeLinear` take them.
+//! Quantization parameters: `Scale`, `ZeroPoint` and per-tensor, per-axis or
+//! per-block `QuantParams`, as ONNX's `QuantizeLinear` and `DequantizeLinear` take them.
 
 use crate::dtype::DType;
 use crate::int4::I4;
-use crate::shape::Axis;
+use crate::shape::{Axis, Dim, Shape};
 use std::hash::{Hash, Hasher};
+use std::num::NonZeroU64;
 use std::ops::RangeInclusive;
+use std::sync::Arc;
 use thiserror::Error;
 
 /// Quantization parameters that ptxc does not accept.
@@ -123,6 +125,33 @@ pub struct Affine {
     pub zero_point: ZeroPoint,
 }
 
+/// How many neighbours along an axis share an affine map, as ONNX's
+/// `block_size`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct BlockSize(NonZeroU64);
+
+impl BlockSize {
+    /// A block of `elements`, or `None` if there are none.
+    pub const fn new(elements: u64) -> Option<Self> {
+        match NonZeroU64::new(elements) {
+            Some(elements) => Some(Self(elements)),
+            None => None,
+        }
+    }
+
+    /// The elements in a block.
+    pub const fn get(self) -> u64 {
+        self.0.get()
+    }
+
+    /// The blocks an axis of extent `dim` divides into, the last holding
+    /// what is left.
+    #[must_use]
+    pub const fn blocks_in(self, dim: Dim) -> Dim {
+        Dim::new(dim.get().div_ceil(self.get()))
+    }
+}
+
 /// Which elements share an affine map.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub enum Granularity {
@@ -135,14 +164,48 @@ pub enum Granularity {
         /// One map per index along `axis`.
         maps: Vec<Affine>,
     },
+    /// One map per block along an axis, and per index along every other, as
+    /// ONNX's blocked quantization. Passes clone a node's attributes, and a
+    /// matrix of 4-bit weights has a map for every few dozen elements, so
+    /// clones share them.
+    PerBlock(Arc<BlockMaps>),
+}
+
+/// The maps of a tensor quantized in blocks.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct BlockMaps {
+    /// The axis divided into blocks.
+    pub axis: Axis,
+    /// The elements in a block.
+    pub block: BlockSize,
+    /// One map per block, in row-major order over
+    /// [`Granularity::maps_shape`].
+    pub maps: Vec<Affine>,
 }
 
 impl Granularity {
     /// The maps, in the order of the elements they are for.
-    pub const fn maps(&self) -> &[Affine] {
+    pub fn maps(&self) -> &[Affine] {
         match self {
             Self::PerTensor(map) => std::slice::from_ref(map),
-            Self::PerAxis { maps, .. } => maps.as_slice(),
+            Self::PerAxis { maps, .. } => maps,
+            Self::PerBlock(blocks) => &blocks.maps,
+        }
+    }
+
+    /// The shape the maps of a tensor of `shape` fill, as ONNX shapes a
+    /// scale: a scalar, a vector along the axis, or `shape` with the axis
+    /// counted in blocks. `None` if the tensor has no such axis.
+    pub fn maps_shape(&self, shape: &Shape) -> Option<Shape> {
+        match self {
+            Self::PerTensor(_) => Some(Shape::scalar()),
+            Self::PerAxis { axis, .. } => shape.dim(*axis).map(Shape::vector),
+            Self::PerBlock(blocks) => {
+                let mut dims = shape.dims().to_vec();
+                let blocked = dims.get_mut(blocks.axis.index())?;
+                *blocked = blocks.block.blocks_in(*blocked);
+                Shape::new(dims).ok()
+            }
         }
     }
 }

@@ -1,4 +1,4 @@
-//! Quantization onto every grid type, per tensor and per axis, and the
+//! Quantization onto every grid type, per tensor, axis and block, and the
 //! quantized products.
 //!
 //! A product of integer operands sums exactly and compares within one step,
@@ -11,12 +11,14 @@ use proptest::prelude::*;
 use proptest::sample::select;
 use ptxc_core::float::Overflow;
 use ptxc_core::{
-    Affine, Axis, DType, Granularity, HostTensor, QuantDType, QuantParams, Scale, ZeroPoint,
+    Affine, Axis, BlockMaps, BlockSize, DType, Dim, Granularity, HostTensor, QuantDType,
+    QuantParams, Scale, ZeroPoint,
 };
 use ptxc_graph::{
     ConvAttrs, DequantizeAttrs, Dilation, Groups, Op, Padding, QConvAttrs, QMatMulAttrs,
     QuantizeAttrs, QuantizedOutput, Stride, WindowAxis,
 };
+use std::sync::Arc;
 
 /// The grids a kernel can quantize onto: 4-bit ones it only reads (D174).
 const GRIDS: [QuantDType; 4] =
@@ -54,13 +56,33 @@ fn params(dtype: QuantDType, along: Option<(usize, u64)>) -> BoxedStrategy<Quant
     }
 }
 
-/// Per tensor, or per axis along a random axis of `dims`.
+/// A map for each block of `block` along `axis` of `dims`, and for each index
+/// along the others.
+fn block_params(
+    dtype: QuantDType,
+    dims: &[u64],
+    (axis, block): (usize, u64),
+) -> impl Strategy<Value = QuantParams> + use<> {
+    let block = BlockSize::new(block).unwrap();
+    let mut blocks = dims.to_vec();
+    blocks[axis] = block.blocks_in(Dim::new(dims[axis])).get();
+    let count = usize::try_from(blocks.iter().product::<u64>()).unwrap();
+    vec(affine(dtype), count).prop_map(move |maps| {
+        let granularity =
+            Granularity::PerBlock(Arc::new(BlockMaps { axis: Axis::new(axis), block, maps }));
+        QuantParams::new(dtype, granularity).unwrap()
+    })
+}
+
+/// Per tensor, or along a random axis of `dims` per element or per block of
+/// up to four.
 fn params_for(dtype: QuantDType, dims: &[u64]) -> BoxedStrategy<QuantParams> {
-    let dims = dims.to_vec();
     let rank = dims.len();
+    let (by_axis, by_block) = (dims.to_vec(), dims.to_vec());
     prop_oneof![
         params(dtype, None),
-        (0..rank).prop_flat_map(move |axis| params(dtype, Some((axis, dims[axis])))),
+        (0..rank).prop_flat_map(move |axis| params(dtype, Some((axis, by_axis[axis])))),
+        (0..rank, 1_u64..=4).prop_flat_map(move |place| block_params(dtype, &by_block, place)),
     ]
     .boxed()
 }
@@ -69,7 +91,8 @@ fn overflow() -> impl Strategy<Value = Overflow> {
     prop_oneof![Just(Overflow::Saturate), Just(Overflow::NonFinite)]
 }
 
-/// `QuantizeLinear` to every quantized type a kernel writes, per tensor and per axis.
+/// `QuantizeLinear` to every quantized type a kernel writes, per tensor, axis and
+/// block.
 pub fn quantize_cases() -> impl Strategy<Value = (Op, Vec<HostTensor>)> {
     (select(GRIDS.to_vec()), select(FLOATS.to_vec()), axis_dims(), overflow())
         .prop_flat_map(|(grid, dtype, dims, overflow)| {
@@ -81,7 +104,7 @@ pub fn quantize_cases() -> impl Strategy<Value = (Op, Vec<HostTensor>)> {
         })
 }
 
-/// `DequantizeLinear` from every quantized type, per tensor and per axis.
+/// `DequantizeLinear` from every quantized type, per tensor, axis and block.
 pub fn dequantize_cases() -> impl Strategy<Value = (Op, Vec<HostTensor>)> {
     let grids = [GRIDS.to_vec(), vec![QuantDType::I4, QuantDType::I32]].concat();
     (select(grids), select(FLOATS.to_vec()), axis_dims())
