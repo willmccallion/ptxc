@@ -212,3 +212,27 @@ fn only_full_attention_in_the_heads_layout_takes_its_mask_as_causality() {
         assert_eq!(report, PassReport { changed: false }, "{text}");
     }
 }
+
+#[test]
+fn a_mask_that_layers_share_is_judged_by_each_ones_lengths() {
+    let text = "\
+graph(%x: f16[1, 1, 1, 4], %y: f16[1, 1, 2, 4]) {
+  %0 = const f16[1, 1, 1, 1] [0.0]
+  %1 = attention<layout=heads, mask=additive, causality=full, past=absent, present=absent, nonpad_lengths=absent, scale=0.5, precision=f32> %x, %x, %x, %0 : f16[1, 1, 1, 4]
+  %2 = attention<layout=heads, mask=additive, causality=full, past=absent, present=absent, nonpad_lengths=absent, scale=0.5, precision=f32> %x, %x, %x, %0 : f16[1, 1, 1, 4]
+  %3 = attention<layout=heads, mask=additive, causality=full, past=absent, present=absent, nonpad_lengths=absent, scale=0.5, precision=f32> %y, %y, %y, %0 : f16[1, 1, 2, 4]
+  return %1, %2, %3
+}
+";
+    let mut shared = graph(text);
+
+    let _report = CausalAttention.run(&mut shared).unwrap();
+
+    let printed = ptxc_graph::text::print(&shared);
+    let layers: Vec<&str> = printed.lines().filter(|line| line.contains("= attention")).collect();
+    assert_eq!(layers.len(), 3, "{printed}");
+    for layer in layers {
+        let reads_one_position = layer.contains("%x");
+        assert_eq!(layer.contains("causality=causal"), reads_one_position, "{printed}");
+    }
+}
