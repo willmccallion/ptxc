@@ -1,6 +1,6 @@
 //! Cases for quantization, resize and attention.
 
-use super::{f, per_axis, per_tensor, window};
+use super::{f, per_axis, per_block, per_tensor, window};
 use crate::common::{f32_type, tensor_type};
 use ptxc_core::float::Overflow;
 use ptxc_core::{DType, Dim, QuantDType};
@@ -41,6 +41,13 @@ fn grids() -> Vec<(Op, Vec<TensorType>)> {
                 output: DType::F16,
             }),
             vec![tensor_type(DType::I32, &[4])],
+        ),
+        (
+            Op::Dequantize(DequantizeAttrs {
+                params: per_block(QuantDType::I4, (1, 32), 6),
+                output: DType::Bf16,
+            }),
+            vec![tensor_type(DType::I4, &[2, 65])],
         ),
     ]
 }

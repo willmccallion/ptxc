@@ -2,7 +2,7 @@
 
 use super::attention::HeadCount;
 use super::conv::Groups;
-use ptxc_core::{Axis, DType, Dim, Rank, Shape, ShapeError, ZeroPoint};
+use ptxc_core::{Axis, DType, Dim, ElementCount, Rank, Shape, ShapeError, ZeroPoint};
 use thiserror::Error;
 
 /// A number of operands.
@@ -116,14 +116,14 @@ pub enum TypeError {
     /// Copy-based padding of an axis with no elements to copy.
     #[error("axis {} is empty, so only constant padding can grow it", .0.index())]
     PaddedEmptyAxis(Axis),
-    /// Per-axis quantization parameters without one map per element along
-    /// their axis.
-    #[error("axis {} has {} elements but {maps} quantization maps", .axis.index(), .dim.get())]
+    /// Quantization parameters without one map for each element along their
+    /// axis, or for each block.
+    #[error("axis {} needs {} quantization maps but has {maps}", .axis.index(), .expected.get())]
     QuantMapCount {
         /// The quantized axis.
         axis: Axis,
-        /// Its extent.
-        dim: Dim,
+        /// The maps the tensor's shape needs.
+        expected: ElementCount,
         /// The number of maps.
         maps: usize,
     },
@@ -139,6 +139,10 @@ pub enum TypeError {
     /// one map: an axis its arithmetic sums over, or a result's.
     #[error("quantization maps may not vary along axis {}", .0.index())]
     QuantAxis(Axis),
+    /// A quantized product's operand or result with a map for each block,
+    /// which its sums cannot be rescaled by.
+    #[error("a quantized product takes no maps that vary by block")]
+    QuantBlocks,
     /// Attention's per-sample valid key counts used with a KV cache, which
     /// ONNX does not allow.
     #[error("nonpad_kv_seqlen cannot be used with past or present key and value")]

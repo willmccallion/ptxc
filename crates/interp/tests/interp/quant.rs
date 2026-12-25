@@ -31,6 +31,21 @@ fn per_axis_quantization_uses_each_index_map() {
 }
 
 #[test]
+fn per_block_grids_repeat_each_map_over_its_block_and_shorten_the_last() {
+    let quantize = "quantize<params=[i8, 1, 2, [[1.0, 0], [0.5, 0], [1.0, 9], [0.25, 0]]]>";
+    let x = f32s(&[2, 3], &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    let dequantize =
+        "dequantize<params=[i4, 0, 2, [[1.0, 0], [2.0, 1], [0.5, 0], [4.0, 0]]], output=f32>";
+    let y = op("cast<to=i4>", "i4[3, 2]", &[f32s(&[3, 2], &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0])]);
+
+    let along_the_last = op(quantize, "i8[2, 3]", &[x]);
+    let along_the_first = op(dequantize, "f32[3, 2]", &[y]);
+
+    assert_exact(&along_the_last, &[2, 3], &[1, 2, 6, 13, 14, 24]);
+    assert_close(&along_the_first, &[3, 2], &[1.0, 2.0, 3.0, 6.0, 2.5, 24.0]);
+}
+
+#[test]
 fn fp8_quantization_casts_the_quotient_as_saturate_says() {
     let x = || f32s(&[2], &[3.0, 2000.0]);
 

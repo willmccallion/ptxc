@@ -7,7 +7,7 @@ use super::{
     TypeError, TypeRule, check_axis, exact_operands, operands_with_optional, require_dtype,
 };
 use crate::tensor_type::{Layout, TensorType};
-use ptxc_core::{Axis, DType, Dim, Rank, Shape, ZeroPoint};
+use ptxc_core::{Axis, DType, Dim, ElementCount, Rank, Shape, ZeroPoint};
 use std::ops::RangeInclusive;
 
 /// Whether a `Gemm` operand is used as given or transposed, from ONNX's
@@ -110,7 +110,8 @@ fn check_zero_points(
             check_axis(operand.shape(), *axis)?;
             let dim = operand.shape().dims()[axis.index()];
             if usize::try_from(dim.get()) != Ok(points.len()) {
-                return Err(TypeError::QuantMapCount { axis: *axis, dim, maps: points.len() });
+                let expected = ElementCount::new(dim.get());
+                return Err(TypeError::QuantMapCount { axis: *axis, expected, maps: points.len() });
             }
             points.as_slice()
         }

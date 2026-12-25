@@ -17,7 +17,7 @@ pub(crate) enum ScaledAxis {
 }
 
 /// The scales of the dequantization giving `dequantized`, in its type;
-/// `None` if they vary along another axis than `along`, a zero point is not
+/// `None` if they vary along another axis than `along` or by block, a zero point is not
 /// zero, or the type rounds a scale.
 pub(super) fn scales(graph: &Graph, dequantized: ValueId, along: ScaledAxis) -> Option<HostTensor> {
     let ty = graph.value(dequantized).ty();
@@ -26,7 +26,9 @@ pub(super) fn scales(graph: &Graph, dequantized: ValueId, along: ScaledAxis) -> 
         (Granularity::PerTensor(map), ScaledAxis::Last) => {
             (std::slice::from_ref(map), Shape::scalar())
         }
-        (Granularity::PerTensor(_), ScaledAxis::First) => return None,
+        (Granularity::PerTensor(_), ScaledAxis::First) | (Granularity::PerBlock(_), _) => {
+            return None;
+        }
         (Granularity::PerAxis { axis, maps }, along) => {
             (maps.as_slice(), broadcast_shape(*axis, rank, along, maps.len())?)
         }

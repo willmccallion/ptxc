@@ -69,7 +69,7 @@ pub enum Malformed {
     #[error("an op received fewer operands than its type rule requires")]
     Operands,
     /// A quantized op's grid varies along an axis its arithmetic sums over,
-    /// which ONNX's quantized ops never allow.
+    /// or by block, which ONNX's quantized ops never allow.
     #[error("a quantized op's grid varies along an axis it sums over")]
     Granularity,
     /// An op's attributes reach outside its operand.

@@ -6,8 +6,11 @@ mod special;
 pub(super) use everyday::{activation, compute, elementwise, reduce_and_norm, shape_ops};
 pub(super) use special::{attention, quantization, resize};
 
-use ptxc_core::{Affine, Axis, Granularity, QuantDType, QuantParams, Scale, ZeroPoint};
+use ptxc_core::{
+    Affine, Axis, BlockMaps, BlockSize, Granularity, QuantDType, QuantParams, Scale, ZeroPoint,
+};
 use ptxc_graph::{Dilation, F32Attr, Padding, Stride, WindowAxis};
+use std::sync::Arc;
 
 /// Float attribute values that are easy to lose: a NaN with a payload,
 /// negative zero, a tiny value and infinity.
@@ -40,4 +43,13 @@ pub(super) fn per_tensor(dtype: QuantDType) -> QuantParams {
 pub(super) fn per_axis(dtype: QuantDType, axis: usize, count: usize) -> QuantParams {
     let map = Affine { scale: Scale::new(0.25), zero_point: ZeroPoint::new(1) };
     params(dtype, Granularity::PerAxis { axis: Axis::new(axis), maps: vec![map; count] })
+}
+
+/// `count` maps for blocks of `block` along `axis`, no two alike.
+pub(super) fn per_block(dtype: QuantDType, (axis, block): (usize, u64), count: i32) -> QuantParams {
+    let maps = (0..count)
+        .map(|map| Affine { scale: Scale::new(0.25), zero_point: ZeroPoint::new(map) })
+        .collect();
+    let block = BlockSize::new(block).unwrap();
+    params(dtype, Granularity::PerBlock(Arc::new(BlockMaps { axis: Axis::new(axis), block, maps })))
 }

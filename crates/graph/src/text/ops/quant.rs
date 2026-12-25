@@ -1,5 +1,6 @@
 //! Text for quantization ops. Parameters are `[u8, [scale, zero_point]]`
-//! per tensor, or `[i8, axis, [[scale, zero_point], ...]]` per axis.
+//! per tensor, `[i8, axis, [[scale, zero_point], ...]]` per axis, or
+//! `[i4, axis, block, [[scale, zero_point], ...]]` per block.
 
 use super::OpText;
 use super::window::{conv_attrs, decode_conv};
@@ -7,7 +8,10 @@ use crate::ops::{DequantizeAttrs, Op, QConvAttrs, QMatMulAttrs, QuantizeAttrs, Q
 use crate::text::attr::{Attr, AttrValue, Attrs, TextWord, text_words};
 use crate::text::error::ParseError;
 use ptxc_core::float::Overflow;
-use ptxc_core::{Affine, Granularity, QuantDType, QuantParams, Scale, ZeroPoint};
+use ptxc_core::{
+    Affine, BlockMaps, BlockSize, Granularity, QuantDType, QuantParams, Scale, ZeroPoint,
+};
+use std::sync::Arc;
 
 text_words! {
     QuantDType {
@@ -32,6 +36,12 @@ fn params_value(params: &QuantParams) -> AttrValue {
             dtype,
             AttrValue::int(axis.index()),
             AttrValue::list(maps.iter().copied(), affine_value),
+        ]),
+        Granularity::PerBlock(blocks) => AttrValue::List(vec![
+            dtype,
+            AttrValue::int(blocks.axis.index()),
+            AttrValue::int(blocks.block.get()),
+            AttrValue::list(blocks.maps.iter().copied(), affine_value),
         ]),
     }
 }
@@ -140,14 +150,23 @@ fn decode_params(attr: &Attr) -> Result<QuantParams, ParseError> {
     let items = attr.items()?;
     let granularity = match items.as_slice() {
         [_, map] => Granularity::PerTensor(decode_affine(map)?),
-        [_, axis, maps] => Granularity::PerAxis {
+        [_, axis, maps] => Granularity::PerAxis { axis: axis.axis()?, maps: decode_maps(maps)? },
+        [_, axis, block, maps] => Granularity::PerBlock(Arc::new(BlockMaps {
             axis: axis.axis()?,
-            maps: maps.items()?.iter().map(decode_affine).collect::<Result<_, _>>()?,
-        },
-        _ => return Err(attr.bad("expected [dtype, map] or [dtype, axis, maps]")),
+            block: BlockSize::new(block.u64()?).ok_or_else(|| block.bad("a block is not empty"))?,
+            maps: decode_maps(maps)?,
+        })),
+        _ => {
+            let forms = "expected [dtype, map], [dtype, axis, maps] or [dtype, axis, block, maps]";
+            return Err(attr.bad(forms));
+        }
     };
     let dtype = items[0].enumerated()?;
     QuantParams::new(dtype, granularity).map_err(|_| attr.bad("a zero point is out of range"))
+}
+
+fn decode_maps(maps: &Attr) -> Result<Vec<Affine>, ParseError> {
+    maps.items()?.iter().map(decode_affine).collect()
 }
 
 fn decode_affine(map: &Attr) -> Result<Affine, ParseError> {

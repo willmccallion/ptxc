@@ -48,7 +48,7 @@ impl Multipliers {
                 let multipliers = maps.iter().map(|b| multiplier(*a, *b, *y)).collect();
                 Self::table(group, multipliers, Varying::B)
             }
-            (Granularity::PerAxis { .. }, Granularity::PerAxis { .. }) => Self::Device,
+            _ => Self::Device,
         }
     }
 

@@ -12,17 +12,25 @@ use crate::compose::{add, div, f32, max, min, mul, sub, unary};
 use crate::error::LowerError;
 use crate::precision::{convert, promote};
 use crate::stage::{Binding, LoweredGroup, TableId};
-use ptxc_core::{DType, Granularity, HostTensor, QuantParams};
+use ptxc_core::{Axis, BlockSize, DType, Granularity, HostTensor, QuantParams};
 use ptxc_graph::{
     DequantizeAttrs, QConvAttrs, QMatMulAttrs, QuantizeAttrs, QuantizedOutput, ValueId,
 };
 use ptxc_loop::{ExprId, ReduceOp, Scalar, TensorExpr, UnaryOp};
 
 /// Where a grid's scale and zero point come from: one map, inlined as
-/// constants, or a map per index along an axis, read from tables.
+/// constants, or a map per index along some axes, read from tables.
 enum Maps {
     Single { scale: f32, zero_point: i64 },
-    Tables { scale: TableId, zero_point: TableId, axis: usize },
+    Tables { scale: TableId, zero_point: TableId, axes: Vec<TableAxis> },
+}
+
+/// An axis of a grid's tables: the tensor's axis it follows, by element or
+/// by block.
+#[derive(Clone, Copy)]
+struct TableAxis {
+    axis: Axis,
+    block: Option<BlockSize>,
 }
 
 /// One element's map: its f32 scale and `i32` zero point.
@@ -32,22 +40,41 @@ pub(super) struct Map {
 }
 
 impl Maps {
-    /// `params`' maps, as tables in `group` if they vary along an axis.
-    fn of(group: &mut GroupBuilder<'_>, params: &QuantParams) -> Self {
-        match params.granularity() {
+    /// The maps of `params`, the grid `value` is on, as tables in `group` if
+    /// there are several.
+    fn of(
+        cx: &NodeContext<'_>,
+        group: &mut GroupBuilder<'_>,
+        (params, value): (&QuantParams, ValueId),
+    ) -> Result<Self, LowerError> {
+        let granularity = params.granularity();
+        let shape = cx.graph.value(value).ty().shape();
+        let axes = match granularity {
             Granularity::PerTensor(map) => {
-                Self::Single { scale: map.scale.get(), zero_point: i64::from(map.zero_point.get()) }
+                let (scale, zero_point) = (map.scale.get(), i64::from(map.zero_point.get()));
+                return Ok(Self::Single { scale, zero_point });
             }
-            Granularity::PerAxis { axis, maps } => {
-                let scales: Vec<f32> = maps.iter().map(|map| map.scale.get()).collect();
-                let zero_points: Vec<i32> = maps.iter().map(|map| map.zero_point.get()).collect();
-                Self::Tables {
-                    scale: group.table(HostTensor::vector(scales.into())),
-                    zero_point: group.table(HostTensor::vector(zero_points.into())),
-                    axis: axis.index(),
-                }
+            Granularity::PerAxis { axis, .. } => vec![TableAxis { axis: *axis, block: None }],
+            Granularity::PerBlock(blocks) => {
+                let block_of = |axis| (axis == blocks.axis).then_some(blocks.block);
+                let axes = shape.rank().axes();
+                axes.map(|axis| TableAxis { axis, block: block_of(axis) }).collect()
             }
-        }
+        };
+        let maps = granularity.maps();
+        let scales: Vec<f32> = maps.iter().map(|map| map.scale.get()).collect();
+        let zero_points: Vec<i32> = maps.iter().map(|map| map.zero_point.get()).collect();
+        let misfit = || LowerError::Operands(cx.id);
+        let maps_shape = granularity.maps_shape(shape).ok_or_else(misfit)?;
+        let mut table = |elements| -> Result<TableId, LowerError> {
+            let tensor = HostTensor::new(maps_shape.clone(), elements).map_err(|_| misfit())?;
+            Ok(group.table(tensor))
+        };
+        Ok(Self::Tables {
+            scale: table(scales.into())?,
+            zero_point: table(zero_points.into())?,
+            axes,
+        })
     }
 
     /// The zero point of a single map, which a padded tap of a quantized
@@ -59,26 +86,38 @@ impl Maps {
         }
     }
 
-    /// The map of the element whose index along the varying axis is
-    /// `along(axis)`; a single map needs none.
+    /// The map of the element whose index along each axis the maps vary
+    /// along is `along(axis)`; a single map needs none.
     fn at(
         &self,
         stage: &mut StageBuilder<'_>,
-        along: impl FnOnce(usize) -> Option<ExprId>,
+        along: impl Fn(Axis) -> Option<ExprId>,
     ) -> Option<Map> {
-        Some(match *self {
+        Some(match self {
             Self::Single { scale, zero_point } => Map {
-                scale: f32(scale),
-                zero_point: TensorExpr::Const(Scalar::int(DType::I32, zero_point)?),
+                scale: f32(*scale),
+                zero_point: TensorExpr::Const(Scalar::int(DType::I32, *zero_point)?),
             },
-            Self::Tables { scale, zero_point, axis } => {
-                let index = along(axis)?;
+            Self::Tables { scale, zero_point, axes } => {
+                let index = axes
+                    .iter()
+                    .map(|table| table.index(stage, along(table.axis)?))
+                    .collect::<Option<Vec<ExprId>>>()?;
                 Map {
-                    scale: stage.load(Binding::Table(scale), vec![index]).expr,
-                    zero_point: stage.load(Binding::Table(zero_point), vec![index]).expr,
+                    scale: stage.load(Binding::Table(*scale), index.clone()).expr,
+                    zero_point: stage.load(Binding::Table(*zero_point), index).expr,
                 }
             }
         })
+    }
+}
+
+impl TableAxis {
+    /// The table's index at `element` along the tensor's axis.
+    fn index(self, stage: &mut StageBuilder<'_>, element: ExprId) -> Option<ExprId> {
+        let Some(block) = self.block else { return Some(element) };
+        let block = stage.constant(i64::try_from(block.get()).ok()?);
+        Some(stage.exprs().floor_div(element, block))
     }
 }
 
@@ -120,12 +159,12 @@ pub(super) fn quantize(
     let Some(output) = cx.needed_output() else { return Ok(LoweredGroup::default()) };
     let dtype = attrs.params().dtype().dtype();
     let mut group = cx.group();
-    let maps = Maps::of(&mut group, attrs.params());
+    let maps = Maps::of(cx, &mut group, (attrs.params(), output))?;
     let mut stage = group.stage(cx.name(), cx.graph.value(output).ty().shape());
     let x = stage.broadcast(input);
     let spatial = stage.spatial().to_vec();
     let map = maps
-        .at(&mut stage, |axis| spatial.get(axis).copied())
+        .at(&mut stage, |axis| spatial.get(axis.index()).copied())
         .ok_or(LowerError::Operands(cx.id))?;
     let quotient = div(convert(x.expr, x.dtype, DType::F32), map.scale);
     let result = if dtype.is_float() {
@@ -158,12 +197,12 @@ pub(super) fn dequantize(
     let [input] = cx.values()?;
     let Some(output) = cx.needed_output() else { return Ok(LoweredGroup::default()) };
     let mut group = cx.group();
-    let maps = Maps::of(&mut group, &attrs.params);
+    let maps = Maps::of(cx, &mut group, (&attrs.params, input))?;
     let mut stage = group.stage(cx.name(), cx.graph.value(output).ty().shape());
     let x = stage.broadcast(input);
     let spatial = stage.spatial().to_vec();
     let map = maps
-        .at(&mut stage, |axis| spatial.get(axis).copied())
+        .at(&mut stage, |axis| spatial.get(axis.index()).copied())
         .ok_or(LowerError::Operands(cx.id))?;
     let real = if x.dtype.is_float() {
         convert(x.expr, x.dtype, DType::F32)
@@ -191,10 +230,11 @@ pub(super) fn qmatmul(
     let Some(output) = cx.needed_output() else { return Ok(LoweredGroup::default()) };
     let dtype = cx.graph.value(output).ty().dtype();
     let mut group = cx.group();
-    let (a_maps, b_maps) = (Maps::of(&mut group, &attrs.a), Maps::of(&mut group, &attrs.b));
+    let (a_maps, b_maps) =
+        (Maps::of(cx, &mut group, (&attrs.a, lhs))?, Maps::of(cx, &mut group, (&attrs.b, rhs))?);
     let y_maps = match &attrs.output {
         QuantizedOutput::Quantized(params) => Some((
-            Maps::of(&mut group, params),
+            Maps::of(cx, &mut group, (params, output))?,
             Multipliers::of(&mut group, [&attrs.a, &attrs.b, params]),
         )),
         QuantizedOutput::Float(_) => None,
@@ -264,11 +304,13 @@ pub(super) fn qconv(cx: &NodeContext<'_>, attrs: &QConvAttrs) -> Result<LoweredG
     let dtype = cx.graph.value(output).ty().dtype();
     let geometry = geometry(cx, &attrs.conv, [input, weights, output])?;
     let mut group = cx.group();
-    let (x_maps, w_maps) =
-        (Maps::of(&mut group, &attrs.input), Maps::of(&mut group, &attrs.weights));
+    let (x_maps, w_maps) = (
+        Maps::of(cx, &mut group, (&attrs.input, input))?,
+        Maps::of(cx, &mut group, (&attrs.weights, weights))?,
+    );
     let y_maps = match &attrs.output {
         QuantizedOutput::Quantized(params) => Some((
-            Maps::of(&mut group, params),
+            Maps::of(cx, &mut group, (params, output))?,
             Multipliers::of(&mut group, [&attrs.input, &attrs.weights, params]),
         )),
         QuantizedOutput::Float(_) => None,

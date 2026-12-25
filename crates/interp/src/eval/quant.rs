@@ -11,30 +11,43 @@ use crate::numeric::{
     widen,
 };
 use ptxc_core::float::Overflow;
-use ptxc_core::{Affine, DType, Granularity, HostTensor, QuantParams, TensorData};
+use ptxc_core::{Affine, DType, Granularity, HostTensor, QuantParams, Shape, TensorData};
 use ptxc_graph::{
     DequantizeAttrs, QConvAttrs, QMatMulAttrs, QuantizeAttrs, QuantizedOutput, TensorType,
 };
-
-/// The affine map of the element at `index`.
-fn map_at(params: &QuantParams, index: &[usize]) -> Affine {
-    match params.granularity() {
-        Granularity::PerTensor(map) => *map,
-        Granularity::PerAxis { axis, maps } => maps[index[axis.index()]],
-    }
-}
 
 /// The single map of a per-tensor grid.
 fn per_tensor(params: &QuantParams) -> Result<Affine, InterpError> {
     match params.granularity() {
         Granularity::PerTensor(map) => Ok(*map),
-        Granularity::PerAxis { .. } => Err(Malformed::Granularity.into()),
+        Granularity::PerAxis { .. } | Granularity::PerBlock(_) => {
+            Err(Malformed::Granularity.into())
+        }
     }
 }
 
-/// The map of each element of a tensor of `extents`, in row-major order.
-fn maps(params: &QuantParams, extents: &Extents) -> Vec<Affine> {
-    extents.indices().map(|index| map_at(params, &index)).collect()
+/// The map of each element of a tensor of `shape`, in row-major order.
+fn maps(params: &QuantParams, shape: &Shape) -> Result<Vec<Affine>, InterpError> {
+    let extents = Extents::of(shape)?;
+    let granularity = params.granularity();
+    Ok(match granularity {
+        Granularity::PerTensor(map) => vec![*map; extents.count()],
+        Granularity::PerAxis { axis, maps } => {
+            extents.indices().map(|index| maps[index[axis.index()]]).collect()
+        }
+        Granularity::PerBlock(blocks) => {
+            let grid = granularity.maps_shape(shape).ok_or(Malformed::Granularity)?;
+            let grid = Extents::of(&grid)?;
+            let elements = blocks.block.get();
+            let block =
+                usize::try_from(elements).map_err(|_| InterpError::TooLarge { elements })?;
+            let map_at = |mut index: Vec<usize>| {
+                index[blocks.axis.index()] /= block;
+                blocks.maps[grid.offset(&index)]
+            };
+            extents.indices().map(map_at).collect()
+        }
+    })
 }
 
 const fn is_fp8(dtype: DType) -> bool {
@@ -55,7 +68,7 @@ pub(super) fn quantize(
 ) -> Result<TensorData, InterpError> {
     let input = first(operands)?;
     let values = floats(input.data())?;
-    let maps = maps(attrs.params(), &Extents::of(input.shape())?);
+    let maps = maps(attrs.params(), input.shape())?;
     let dtype = attrs.params().dtype().dtype();
     let quotients: Vec<f32> =
         values.iter().zip(&maps).map(|(&x, map)| x / map.scale.get()).collect();
@@ -77,7 +90,7 @@ pub(super) fn dequantize(
     operands: &[&HostTensor],
 ) -> Result<TensorData, InterpError> {
     let input = first(operands)?;
-    let maps = maps(&attrs.params, &Extents::of(input.shape())?);
+    let maps = maps(&attrs.params, input.shape())?;
     let products: Vec<f32> = match widen(input.data()) {
         Elements::Int(values) => values
             .iter()
@@ -94,7 +107,7 @@ pub(super) fn dequantize(
 
 /// A quantized operand's elements minus their zero points, exactly.
 fn centered(tensor: &HostTensor, params: &QuantParams) -> Result<Vec<i64>, InterpError> {
-    let maps = maps(params, &Extents::of(tensor.shape())?);
+    let maps = maps(params, tensor.shape())?;
     match widen(tensor.data()) {
         Elements::Int(values) => Ok(values
             .iter()
@@ -115,10 +128,11 @@ fn requantize(sum: i64, a: Affine, b: Affine, y: Affine) -> f64 {
 
 /// The map for each of `extent` indices along the one axis a grid may vary
 /// along, which the op's type rule fixes.
-fn maps_along(params: &QuantParams, extent: usize) -> Vec<Affine> {
+fn maps_along(params: &QuantParams, extent: usize) -> Result<Vec<Affine>, InterpError> {
     match params.granularity() {
-        Granularity::PerTensor(map) => vec![*map; extent],
-        Granularity::PerAxis { maps, .. } => maps.clone(),
+        Granularity::PerTensor(map) => Ok(vec![*map; extent]),
+        Granularity::PerAxis { maps, .. } => Ok(maps.clone()),
+        Granularity::PerBlock(_) => Err(Malformed::Granularity.into()),
     }
 }
 
@@ -135,7 +149,7 @@ pub(super) fn qmatmul(
     let (lhs_extents, rhs_extents) = (Extents::of(lhs.shape())?, Extents::of(rhs.shape())?);
     let batched = Batched::of(&lhs_extents, &rhs_extents);
     let (row_count, column_count) = (batched.rows, batched.columns);
-    let (rows, columns) = (maps_along(&attrs.a, row_count), maps_along(&attrs.b, column_count));
+    let (rows, columns) = (maps_along(&attrs.a, row_count)?, maps_along(&attrs.b, column_count)?);
     let maps_at =
         |flat: usize| (rows[flat / column_count % row_count], columns[flat % column_count]);
     match &attrs.output {
@@ -196,7 +210,7 @@ pub(super) fn qconv(
     let convolution = Convolution::of(&attrs.conv.axes, attrs.conv.groups.get(), x, w, output)?;
     let (channels, count) = (convolution.output().strides()[1], convolution.output().dims()[1]);
     let input = per_tensor(&attrs.input)?;
-    let weights = maps_along(&attrs.weights, count);
+    let weights = maps_along(&attrs.weights, count)?;
     let channel = |flat: usize| flat / channels % count;
     match &attrs.output {
         QuantizedOutput::Quantized(grid) => {

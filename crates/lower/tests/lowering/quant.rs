@@ -1,13 +1,17 @@
 use crate::elementwise::lowered;
 use crate::{stages, tensor_type};
 use ptxc_core::float::Overflow;
-use ptxc_core::{Affine, Axis, DType, Granularity, QuantDType, QuantParams, Scale, ZeroPoint};
+use ptxc_core::{
+    Affine, Axis, BlockMaps, BlockSize, DType, Granularity, QuantDType, QuantParams, Scale,
+    ZeroPoint,
+};
 use ptxc_graph::{
     ConvAttrs, DequantizeAttrs, Dilation, GraphBuilder, Groups, Op, Padding, QConvAttrs,
     QMatMulAttrs, QuantizeAttrs, QuantizedOutput, Stride, WindowAxis,
 };
 use ptxc_loop::print_compute;
 use ptxc_testkit::golden;
+use std::sync::Arc;
 
 const fn affine(scale: f32, zero_point: i32) -> Affine {
     Affine { scale: Scale::new(scale), zero_point: ZeroPoint::new(zero_point) }
@@ -48,6 +52,19 @@ fn quantizing_divides_rounds_shifts_and_saturates() {
     ];
 
     golden::check("quant/quantize.txt", &definitions.join("\n")).unwrap();
+}
+
+#[test]
+fn per_block_maps_become_tables_read_by_block() {
+    let maps = [affine(0.5, 1), affine(0.25, 2)].repeat(3);
+    let block = BlockSize::new(32).unwrap();
+    let blocks = Granularity::PerBlock(Arc::new(BlockMaps { axis: Axis::new(1), block, maps }));
+    let per_block = QuantParams::new(QuantDType::I4, blocks).unwrap();
+    let attrs = DequantizeAttrs { params: per_block, output: DType::Bf16 };
+
+    let definition = lowered(Op::Dequantize(attrs), &[(DType::I4, &[3, 40])]);
+
+    golden::check("quant/per_block.txt", &definition).unwrap();
 }
 
 #[test]

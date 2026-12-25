@@ -1,7 +1,9 @@
 use ptxc_core::{
-    Affine, Axis, Granularity, QuantDType, QuantError, QuantParams, Rank, Scale, ZeroPoint,
+    Affine, Axis, BlockMaps, BlockSize, Dim, Granularity, QuantDType, QuantError, QuantParams,
+    Rank, Scale, Shape, ZeroPoint,
 };
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 const fn affine(zero_point: i32) -> Affine {
     Affine { scale: Scale::new(0.5), zero_point: ZeroPoint::new(zero_point) }
@@ -117,4 +119,42 @@ fn params_are_symmetric_only_if_every_zero_point_is_0() {
     assert!(!per_tensor(QuantDType::U8, 128).unwrap().is_symmetric());
     assert!(per_axis([0, 0]).is_symmetric());
     assert!(!per_axis([0, 1]).is_symmetric());
+}
+
+fn per_block(axis: usize, block: u64, zero_points: &[i32]) -> Granularity {
+    let maps = zero_points.iter().map(|&zero_point| affine(zero_point)).collect();
+    let block = BlockSize::new(block).unwrap();
+    Granularity::PerBlock(Arc::new(BlockMaps { axis: Axis::new(axis), block, maps }))
+}
+
+#[test]
+fn a_block_is_not_empty_and_the_last_of_an_axis_may_be_short() {
+    let blocks = |extent| BlockSize::new(32).unwrap().blocks_in(Dim::new(extent)).get();
+
+    assert_eq!(BlockSize::new(0), None);
+    assert_eq!(BlockSize::new(32).map(BlockSize::get), Some(32));
+    assert_eq!([0, 1, 32, 33, 64].map(blocks), [0, 1, 1, 2, 2]);
+}
+
+#[test]
+fn per_block_rejects_any_out_of_range_zero_point() {
+    let params =
+        |zero_points: &[i32]| QuantParams::new(QuantDType::I4, per_block(0, 2, zero_points));
+
+    assert!(params(&[0, 7]).is_ok());
+    assert_eq!(params(&[0, 8]), Err(out_of_range(QuantDType::I4, 8)));
+}
+
+#[test]
+fn maps_fill_the_shape_onnx_gives_a_scale() {
+    let shape = |dims: &[u64]| Shape::new(dims.iter().copied().map(Dim::new).collect()).unwrap();
+    let tensor = shape(&[3, 65]);
+    let per_axis = |axis| Granularity::PerAxis { axis: Axis::new(axis), maps: vec![affine(0)] };
+
+    assert_eq!(Granularity::PerTensor(affine(0)).maps_shape(&tensor), Some(Shape::scalar()));
+    assert_eq!(per_axis(1).maps_shape(&tensor), Some(shape(&[65])));
+    assert_eq!(per_axis(2).maps_shape(&tensor), None);
+    assert_eq!(per_block(1, 32, &[]).maps_shape(&tensor), Some(shape(&[3, 3])));
+    assert_eq!(per_block(0, 2, &[]).maps_shape(&tensor), Some(shape(&[2, 65])));
+    assert_eq!(per_block(2, 2, &[]).maps_shape(&tensor), None);
 }

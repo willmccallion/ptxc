@@ -8,12 +8,14 @@ use crate::lowered::{Lowered, Operand};
 use crate::tensor::dtype_from_onnx;
 use ptxc_core::float::Overflow;
 use ptxc_core::{
-    Affine, DType, Granularity, HostTensor, QuantDType, QuantParams, Scale, TensorData, ZeroPoint,
+    Affine, BlockMaps, BlockSize, DType, Granularity, HostTensor, QuantDType, QuantParams, Scale,
+    Shape, TensorData, ZeroPoint,
 };
 use ptxc_graph::{
     ConvAttrs, DequantizeAttrs, Groups, Op, QConvAttrs, QMatMulAttrs, QuantizeAttrs,
     QuantizedOutput,
 };
+use std::sync::Arc;
 
 pub(super) fn lower(
     op: &str,
@@ -44,28 +46,28 @@ fn quant_dtype(dtype: DType) -> Result<QuantDType, ImportError> {
     })
 }
 
-/// Rejects ONNX's blocked quantization (`block_size`, opset 21), which ptxc
-/// does not support.
-fn no_blocks(context: &mut NodeContext<'_>) -> Result<(), ImportError> {
-    if context.attrs.int_or("block_size", 0)? == 0 {
-        Ok(())
-    } else {
-        Err(context.attrs.unsupported("block_size"))
-    }
-}
-
-/// Where per-axis parameters apply: an ONNX axis, possibly negative, of the
-/// node's input `data`.
+/// Where per-axis or per-block parameters apply: an ONNX axis, possibly
+/// negative, of the node's input `data`, and the size of the blocks it is
+/// divided into, if it is.
 #[derive(Clone, Copy)]
 struct PerAxis {
     axis: i64,
     data: usize,
+    block: Option<BlockSize>,
+}
+
+impl PerAxis {
+    /// Per element of `axis` of `data`.
+    const fn elements(axis: i64, data: usize) -> Self {
+        Self { axis, data, block: None }
+    }
 }
 
 /// Parameters from a scale input and an optional zero-point input: a scalar
-/// scale, or a 1-D one with one element, is per tensor; a longer 1-D one is
-/// per element of `per_axis`'s axis, which is only resolved then (ONNX's
-/// default axis need not exist for a scalar).
+/// scale, or one element in an unblocked 1-D one, is per tensor; a longer
+/// 1-D one is per element of `per_axis`'s axis, and any other per block of
+/// it. The axis is only resolved then (ONNX's default one need not exist for
+/// a scalar).
 fn params(
     context: &NodeContext<'_>,
     dtype: QuantDType,
@@ -90,23 +92,45 @@ fn params(
             zero_point: ZeroPoint::new(zero),
         })
         .collect();
-    let scale_rank = context.ty(scale_input)?.shape().rank();
-    let granularity = match (scale_rank.get(), per_axis) {
+    let scale_shape = context.ty(scale_input)?.shape();
+    let granularity = match (scale_shape.rank().get(), per_axis) {
         (0, _) => Granularity::PerTensor(maps[0]),
+        (_, Some(PerAxis { axis, data, block: Some(block) })) => {
+            blocked(context, (axis, data, block), maps, scale_shape)?
+        }
         (1, _) if maps.len() == 1 => Granularity::PerTensor(maps[0]),
-        (1, Some(PerAxis { axis, data })) => {
+        (1, Some(PerAxis { axis, data, block: None })) => {
             let axis = context.axis(axis, context.ty(data)?.shape().rank())?;
             Granularity::PerAxis { axis, maps }
         }
         _ => {
             return Err(Unsupported::Attribute {
                 op: context.op_type().to_owned(),
-                attribute: "blocked scales".to_owned(),
+                attribute: "scales varying along several axes".to_owned(),
             }
             .into());
         }
     };
     QuantParams::new(dtype, granularity).map_err(|error| invalid(error.to_string()))
+}
+
+/// One of `maps` for each `block` along `axis` of the input `data`, whose
+/// scales have the shape `scales`: the data's, with that axis counted in
+/// blocks.
+fn blocked(
+    context: &NodeContext<'_>,
+    (axis, data, block): (i64, usize, BlockSize),
+    maps: Vec<Affine>,
+    scales: &Shape,
+) -> Result<Granularity, ImportError> {
+    let shape = context.ty(data)?.shape();
+    let axis = context.axis(axis, shape.rank())?;
+    let granularity = Granularity::PerBlock(Arc::new(BlockMaps { axis, block, maps }));
+    if granularity.maps_shape(shape).as_ref() == Some(scales) {
+        Ok(granularity)
+    } else {
+        Err(invalid("the scale does not have one element for each block"))
+    }
 }
 
 /// Scales as `f32`; f16 and bf16 scales widen exactly.
@@ -154,16 +178,19 @@ fn output_zero_dtype(context: &NodeContext<'_>) -> Result<DType, ImportError> {
     if context.has_input(7) { Ok(context.ty(7)?.dtype()) } else { Ok(DType::U8) }
 }
 
-/// `QuantizeLinear` and `DequantizeLinear`'s `axis` (default 1) of input 0.
+/// `QuantizeLinear` and `DequantizeLinear`'s `axis` (default 1) of input 0,
+/// and their `block_size`, 0 for no blocks.
 fn axis_attr(context: &mut NodeContext<'_>) -> Result<PerAxis, ImportError> {
-    Ok(PerAxis { axis: context.attrs.int_or("axis", 1)?, data: 0 })
+    let axis = context.attrs.int_or("axis", 1)?;
+    let elements = u64::try_from(context.attrs.int_or("block_size", 0)?)
+        .map_err(|_| invalid("block_size must not be negative"))?;
+    Ok(PerAxis { axis, data: 0, block: BlockSize::new(elements) })
 }
 
 /// `QuantizeLinear`. The quantized type is the zero point's, else
 /// `output_dtype`'s, else ONNX's default `u8`. `precision` other than the
 /// default (the scale's type) is not supported.
 fn quantize(context: &mut NodeContext<'_>) -> Result<Lowered, ImportError> {
-    no_blocks(context)?;
     if context.attrs.int_or("precision", 0)? != 0 {
         return Err(context.attrs.unsupported("precision"));
     }
@@ -187,7 +214,6 @@ fn quantize(context: &mut NodeContext<'_>) -> Result<Lowered, ImportError> {
 
 /// `DequantizeLinear`: to `output_dtype` if set, else the scale's type.
 fn dequantize(context: &mut NodeContext<'_>) -> Result<Lowered, ImportError> {
-    no_blocks(context)?;
     let axis = axis_attr(context)?;
     let output_dtype = context.attrs.int_or("output_dtype", 0)?;
     let output = if output_dtype == 0 {
@@ -204,8 +230,8 @@ fn dequantize(context: &mut NodeContext<'_>) -> Result<Lowered, ImportError> {
 fn qmatmul(context: &NodeContext<'_>) -> Result<Lowered, ImportError> {
     let a_rank = context.ty(0)?.shape().rank();
     let b_rank = context.ty(3)?.shape().rank();
-    let row = (a_rank.get() >= 2).then_some(PerAxis { axis: -2, data: 0 });
-    let column = (b_rank.get() >= 1).then_some(PerAxis { axis: -1, data: 3 });
+    let row = (a_rank.get() >= 2).then_some(PerAxis::elements(-2, 0));
+    let column = (b_rank.get() >= 1).then_some(PerAxis::elements(-1, 3));
     let attrs = QMatMulAttrs {
         a: params(context, quant_dtype(context.ty(0)?.dtype())?, 1, 2, row)?,
         b: params(context, quant_dtype(context.ty(3)?.dtype())?, 4, 5, column)?,
@@ -242,7 +268,7 @@ fn qconv(context: &mut NodeContext<'_>) -> Result<Lowered, ImportError> {
             quant_dtype(context.ty(3)?.dtype())?,
             4,
             5,
-            Some(PerAxis { axis: 0, data: 3 }),
+            Some(PerAxis::elements(0, 3)),
         )?,
         output: QuantizedOutput::Quantized(params(
             context,
