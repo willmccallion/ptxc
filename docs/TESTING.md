@@ -321,6 +321,16 @@ uv run --project baselines ptxc-baselines wikitext --model qwen3 --split train -
 cargo run --release -p ptxc-cli -- quantize data/models/qwen3-bf16/model.onnx --weights-only int4 --calibration data/inputs/wikitext-2-train-qwen3-window1024-128-batch1 --dim batch=1 --dim sequence=1024 -o data/models/qwen3-bf16-int4/model.onnx
 ```
 
+`--method smooth-quant` quantizes the same matrices to int8, and what they
+multiply too, where int8 holds it (D182, D183). It takes the same calibration
+data as int4 weights and runs it twice on the GPU. Its tests check the grids
+by hand, the measured errors, and the command's own steps on the interpreter;
+a gpu-feature test runs the command:
+
+```
+cargo run --release -p ptxc-cli -- quantize data/models/qwen3-bf16/model.onnx --method smooth-quant --calibration data/inputs/wikitext-2-train-qwen3-window1024-128-batch1 --dim batch=1 --dim sequence=1024 -o data/models/qwen3-bf16-smooth-int8/model.onnx
+```
+
 `ptxc check-quantized resnet50|bert-sst2 --model A --reference B` runs
 two QDQ files of the same classifier, such as ptxc's and ONNX Runtime's
 calibrations, on its labelled set in f32 inputs, and passes if their

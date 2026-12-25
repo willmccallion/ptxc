@@ -1,24 +1,30 @@
 //! `ptxc quantize`: a float model's activations observed on GPU 0 over the
-//! calibration batches, and the QDQ model their thresholds give (D153), or
-//! the model with only its weights quantized, to int8, which takes neither
-//! (D170), or to int4, rounded for what they multiply in the batches (D176).
+//! calibration batches, and the QDQ model their thresholds give (D153); the
+//! model with its weight matrices and what they multiply in int8 (D182); or
+//! with only its weights quantized, to int8, which needs no batches (D170),
+//! or to int4, rounded for what they multiply in the batches (D176).
 
 mod calibrate;
-mod moments;
+mod gathering;
 mod observe;
+mod smooth;
 
-use crate::args::{QuantizeArgs, WeightType};
+use crate::args::{QuantizeArgs, ThresholdMethod, WeightType};
 use crate::ui;
 use anyhow::{Context, bail, ensure};
 use calibrate::calibrate;
-use moments::moments_graph;
+use gathering::Gathering;
 use observe::{Observer, load_on_gpu};
 use prost::Message;
 use ptxc_core::Evaluate;
-use ptxc_graph::Graph;
+use ptxc_graph::{Graph, ValueName};
 use ptxc_onnx::ImportOptions;
 use ptxc_onnx_proto::ModelProto;
-use ptxc_quantize::{Sites, WeightGrids, quantized_model, weights_only_model};
+use ptxc_quantize::{
+    InputMoments, Sites, WeightGrids, multiplied_values, output_moments, quantized_model,
+    weights_only_model,
+};
+use smooth::smooth_quantized;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -28,16 +34,17 @@ pub(crate) fn run(args: &QuantizeArgs) -> anyhow::Result<ExitCode> {
     ui::section("Quantize");
     ui::header("Model", &args.model.display().to_string());
     let model = read_model(&args.model)?;
-    let quantized = match (args.weights_only, &args.calibration) {
-        (Some(WeightType::Int8), None) => int8_weights(args, &model),
-        (Some(WeightType::Int4), Some(calibration)) => {
+    let quantized = match (args.weights_only, &args.calibration, args.method.threshold()) {
+        (Some(WeightType::Int8), None, _) => int8_weights(args, &model),
+        (Some(WeightType::Int4), Some(calibration), _) => {
             int4_weights(args, &model, calibration, load_on_gpu)
         }
-        (None, Some(calibration)) => calibrated(args, &model, calibration),
-        (Some(WeightType::Int8), Some(_)) => {
+        (None, Some(calibration), Some(method)) => calibrated(args, &model, calibration, method),
+        (None, Some(calibration), None) => smooth_quantized(args, &model, calibration, load_on_gpu),
+        (Some(WeightType::Int8), Some(_), _) => {
             bail!("--calibration cannot be used with --weights-only int8")
         }
-        (Some(WeightType::Int4) | None, None) => bail!("--calibration is required"),
+        (Some(WeightType::Int4) | None, None, _) => bail!("--calibration is required"),
     }
     .with_context(|| format!("quantizing {}", args.model.display()))?;
     std::fs::write(&args.out, quantized.encode_to_vec())
@@ -65,8 +72,12 @@ where
     E: Evaluate<Error: Send + Sync + 'static>,
 {
     let batches = calibration_batches(calibration)?;
-    let (graph, outputs) = moments_graph(model, &import_options(args))?;
-    let moments = outputs.gather(&mut load(graph)?, &batches)?;
+    let multiplied = multiplied_values(model)?;
+    let moments =
+        Gathering::of((model, &import_options(args)), multiplied, |graph, value, name| {
+            output_moments(graph, value, ValueName::new(format!("{}_moments", name.as_str())))
+        })?
+        .run(load, &batches, (InputMoments::new, InputMoments::add))?;
     let quantized = weights_only_model(model, WeightGrids::Int4(&moments), args.model.parent())?;
     ui::stat("Weights only", WeightType::Int4.name());
     ui::stat("Calibration batches", &batches.len().to_string());
@@ -79,12 +90,13 @@ fn calibrated(
     args: &QuantizeArgs,
     model: &ModelProto,
     calibration: &Path,
+    method: ThresholdMethod,
 ) -> anyhow::Result<ModelProto> {
     let sites = Sites::of(model)?;
     let options = import_options(args);
     let batches = calibration_batches(calibration)?;
     let observer = Observer::new(model, &sites, &options)?;
-    let thresholds = calibrate(&observer, &batches, args.method)?;
+    let thresholds = calibrate(&observer, &batches, method)?;
     let quantized = quantized_model(model, &sites, &thresholds, options.model_dir.as_deref())?;
     ui::stat("Method", args.method.name());
     ui::stat("Calibration batches", &batches.len().to_string());
@@ -133,7 +145,7 @@ fn calibration_batches(directory: &Path) -> anyhow::Result<Vec<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::observe::compile;
-    use super::{import_options, int4_weights};
+    use super::{import_options, int4_weights, smooth_quantized};
     use crate::args::{Method, QuantizeArgs, WeightType};
     use prost::Message;
     use ptxc_core::{Dim, Evaluate, HostTensor, Shape, TensorData};
@@ -146,7 +158,9 @@ mod tests {
         GraphProto, ModelProto, NodeProto, OperatorSetIdProto, TensorShapeProto, TypeProto,
         ValueInfoProto,
     };
-    use ptxc_quantize::{InputMoments, WeightGrids, weights_only_model};
+    use ptxc_quantize::{
+        InputMoments, InputPeaks, WeightGrids, input_grids, smoothed_model, weights_only_model,
+    };
     use std::collections::HashMap;
     use std::path::{Path, PathBuf};
 
@@ -210,6 +224,18 @@ mod tests {
         }
     }
 
+    /// The input sets `rows`, a part each, in a new directory.
+    fn calibration(rows: &[[f32; 4]]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        for (part, x) in rows.iter().enumerate() {
+            let part = dir.path().join(format!("part-{part}"));
+            std::fs::create_dir(&part).unwrap();
+            let x = matrix(1, 4, x.to_vec());
+            std::fs::write(part.join("input_0.pb"), tensor_to_bytes(&x, "x").unwrap()).unwrap();
+        }
+        dir
+    }
+
     fn int4_args(batch: u64) -> QuantizeArgs {
         QuantizeArgs {
             model: PathBuf::from("product.onnx"),
@@ -223,13 +249,7 @@ mod tests {
 
     #[test]
     fn int4_weights_are_rounded_for_what_they_multiply_in_every_batch() {
-        let dir = tempfile::tempdir().unwrap();
-        for (part, x) in [[2.0, 2.0, 0.0, 0.0], [0.0, 0.0, 3.0, 3.0]].into_iter().enumerate() {
-            let part = dir.path().join(format!("part-{part}"));
-            std::fs::create_dir(&part).unwrap();
-            let x = matrix(1, 4, x.to_vec());
-            std::fs::write(part.join("input_0.pb"), tensor_to_bytes(&x, "x").unwrap()).unwrap();
-        }
+        let dir = calibration(&[[2.0, 2.0, 0.0, 0.0], [0.0, 0.0, 3.0, 3.0]]);
 
         let quantized =
             int4_weights(&int4_args(1), &product(), dir.path(), Interpreted::load).unwrap();
@@ -241,6 +261,40 @@ mod tests {
         let moments =
             HashMap::from([(ValueName::new("x".to_owned()), InputMoments::new(sums).unwrap())]);
         let expected = weights_only_model(&product(), WeightGrids::Int4(&moments), None).unwrap();
+        assert_eq!(quantized.encode_to_vec(), expected.encode_to_vec());
+    }
+
+    /// `product()` quantized by `SmoothQuant` for `rows`.
+    fn smooth(rows: &[[f32; 4]]) -> ModelProto {
+        let args = QuantizeArgs { weights_only: None, method: Method::SmoothQuant, ..int4_args(1) };
+        let calibration = calibration(rows);
+        smooth_quantized(&args, &product(), calibration.path(), Interpreted::load).unwrap()
+    }
+
+    /// `product()` in int8 for inputs that reach `peaks`.
+    fn smoothed_for(peaks: [f32; 4]) -> ModelProto {
+        let peaks = HostTensor::vector(TensorData::F32(peaks.to_vec()));
+        let peaks =
+            HashMap::from([(ValueName::new("x".to_owned()), InputPeaks::new(peaks).unwrap())]);
+        let grids = input_grids(&product(), &peaks, None).unwrap();
+        smoothed_model(&product(), &grids, None).unwrap()
+    }
+
+    #[test]
+    fn inputs_are_smoothed_for_the_most_they_reach_in_any_batch() {
+        let quantized = smooth(&[[2.0, -1.0, 0.0, 4.0], [-1.0, 3.0, 5.0, 4.0]]);
+
+        let expected = smoothed_for([2.0, 3.0, 5.0, 4.0]);
+        assert_eq!(quantized.encode_to_vec(), expected.encode_to_vec());
+    }
+
+    #[test]
+    fn an_input_that_int8_rounds_away_in_most_batches_stays_in_float() {
+        let small = [0.001; 4];
+
+        let quantized = smooth(&[[1000.0; 4], small, small]);
+
+        let expected = weights_only_model(&product(), WeightGrids::Int8, None).unwrap();
         assert_eq!(quantized.encode_to_vec(), expected.encode_to_vec());
     }
 

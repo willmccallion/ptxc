@@ -78,7 +78,7 @@ fn int8_weights_take_no_calibration_data() {
 
 #[test]
 fn all_but_int8_weights_need_calibration_data() {
-    for mode in [&[][..], &["--weights-only", "int4"]] {
+    for mode in [&[][..], &["--weights-only", "int4"], &["--method", "smooth-quant"]] {
         assert!(complaint(mode).contains("--calibration <DIR>"), "{mode:?}");
     }
 }
@@ -91,10 +91,12 @@ fn int4_weights_take_no_method_of_picking_thresholds() {
 }
 
 #[test]
-fn int4_weights_report_a_missing_calibration_set_before_using_the_gpu() {
-    let stderr = complaint(&["--weights-only", "int4", "--calibration", "no-such-set"]);
+fn a_missing_calibration_set_is_reported_before_using_the_gpu() {
+    for mode in [["--weights-only", "int4"], ["--method", "smooth-quant"]] {
+        let stderr = complaint(&[&mode[..], &["--calibration", "no-such-set"]].concat());
 
-    assert!(stderr.contains("reading no-such-set"), "{stderr}");
+        assert!(stderr.contains("reading no-such-set"), "{mode:?}: {stderr}");
+    }
 }
 
 #[cfg(feature = "gpu")]
@@ -104,6 +106,7 @@ mod gpu {
     use ptxc_core::{DType, Dim, HostTensor, Shape, TensorData};
     use ptxc_onnx::{tensor_from_proto, tensor_to_bytes};
     use ptxc_onnx_proto::ModelProto;
+    use std::collections::HashMap;
     use std::path::Path;
     use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -189,19 +192,20 @@ mod gpu {
         assert!(compiled.status.success(), "{}", String::from_utf8_lossy(&compiled.stderr));
     }
 
-    #[test]
-    fn int4_weights_are_rounded_for_the_batches_they_multiply() {
+    /// The initializers of the batched MLP quantized with `options` for its
+    /// calibration batch.
+    fn quantized_with(options: [&str; 2]) -> HashMap<String, HostTensor> {
         let _gpu = gpu();
         let dir = tempfile::tempdir().unwrap();
         let model = crate::batched_with_external_weights(dir.path());
         let calibration = calibration_set(dir.path());
-        let out = dir.path().join("mlp-int4.onnx");
+        let out = dir.path().join("mlp-quantized.onnx");
 
         let output = ptxc(&[
             "quantize".as_ref(),
             model.as_os_str(),
-            "--weights-only".as_ref(),
-            "int4".as_ref(),
+            options[0].as_ref(),
+            options[1].as_ref(),
             "--calibration".as_ref(),
             calibration.as_os_str(),
             "--dim".as_ref(),
@@ -211,8 +215,27 @@ mod gpu {
         ]);
 
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-        let quantized = initializers(&out);
+        initializers(&out)
+    }
+
+    #[test]
+    fn int4_weights_are_rounded_for_the_batches_they_multiply() {
+        let quantized = quantized_with(["--weights-only", "int4"]);
+
         assert_eq!(quantized["w1_quantized"].dtype(), DType::I4);
+    }
+
+    #[test]
+    fn smoothed_products_read_an_input_on_a_scale_for_each_of_its_columns() {
+        let quantized = quantized_with(["--method", "smooth-quant"]);
+
+        assert_eq!(quantized["x_scale"].shape().dims(), [Dim::new(4)]);
+        assert_eq!(quantized["x_smoothed_scale"].shape().dims(), []);
+        assert_eq!(quantized["w1_quantized"].dtype(), DType::I8);
+        let TensorData::F32(scales) = quantized["x_scale"].data() else { panic!("not f32") };
+        let peaks = [2.0, 12.7, 4.0, 3.0];
+        let is_unclipped = |(scale, peak): (&f32, f32)| scale * 127.0 >= peak * 0.999_999;
+        assert!(scales.iter().zip(peaks).all(is_unclipped), "{scales:?}");
     }
 
     #[test]
@@ -301,7 +324,7 @@ mod gpu {
     }
 
     /// Every initializer of `model`, by name.
-    fn initializers(model: &Path) -> std::collections::HashMap<String, HostTensor> {
+    fn initializers(model: &Path) -> HashMap<String, HostTensor> {
         let proto = ModelProto::decode(std::fs::read(model).unwrap().as_slice()).unwrap();
         let graph = proto.graph.unwrap();
         graph

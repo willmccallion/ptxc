@@ -3,7 +3,7 @@
 //! range the first found.
 
 use super::observe::{Observer, read_batch};
-use crate::args::Method;
+use crate::args::ThresholdMethod;
 use anyhow::Context;
 use ptxc_quantize::{Calibrator, Entropy, LeastError, MinMax, Percentile, Threshold, Thresholds};
 use std::path::PathBuf;
@@ -12,17 +12,21 @@ use std::path::PathBuf;
 pub(super) fn calibrate(
     observer: &Observer,
     batches: &[PathBuf],
-    method: Method,
+    method: ThresholdMethod,
 ) -> anyhow::Result<Thresholds> {
     let count = observer.activations().len();
     let ranges = pass(observer, batches, vec![MinMax::default(); count])?;
     let thresholds = match method {
-        Method::MinMax => ranges,
-        Method::Percentile => {
+        ThresholdMethod::MinMax => ranges,
+        ThresholdMethod::Percentile => {
             pass(observer, batches, ranges.into_iter().map(Percentile::new).collect())?
         }
-        Method::Entropy => pass(observer, batches, ranges.into_iter().map(Entropy::new).collect())?,
-        Method::Mse => pass(observer, batches, ranges.into_iter().map(LeastError::new).collect())?,
+        ThresholdMethod::Entropy => {
+            pass(observer, batches, ranges.into_iter().map(Entropy::new).collect())?
+        }
+        ThresholdMethod::Mse => {
+            pass(observer, batches, ranges.into_iter().map(LeastError::new).collect())?
+        }
     };
     Ok(observer.activations().iter().cloned().zip(thresholds).collect())
 }
