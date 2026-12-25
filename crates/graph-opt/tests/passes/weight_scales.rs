@@ -210,6 +210,27 @@ graph(%x: f32[2, 1, 3]) {
 }
 
 #[test]
+fn a_transpose_reorders_the_block_scales_of_its_weights() {
+    let text = "\
+graph(%x: f32[2, 3]) {
+  %0 = const i4[4, 3] [5, -7, 3, -5, 1, 4, 7, -2, -6, 7, 2, -1]
+  %1 = dequantize<params=[i4, 0, 2, [[0.5, 0], [0.25, 0], [2.0, 0], [4.0, 0], [0.125, 0], [1.0, 0]]], output=f32> %0 : f32[4, 3]
+  %2 = transpose<permutation=[1, 0]> %1 : f32[3, 4]
+  %3 = matmul %x, %2 : f32[2, 4]
+  return %3
+}
+";
+
+    let (after, _) = run(&FoldQdq, text);
+
+    let transposed = "[i4, 1, 2, [[0.5, 0], [4.0, 0], [0.25, 0], [0.125, 0], [2.0, 0], [1.0, 0]]]";
+    assert!(after.contains(transposed), "{after}");
+    assert!(after.contains("transpose<permutation=[1, 0]> %0"), "{after}");
+    let x = f32s(&[2, 3]);
+    assert_matches_unfolded(&after, text, &[x], Tolerance::Exact);
+}
+
+#[test]
 fn a_transpose_of_values_dequantized_at_run_time_stays_after_them() {
     assert_unchanged(
         "\

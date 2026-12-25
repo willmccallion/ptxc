@@ -3,6 +3,7 @@
 
 use crate::dtype::DType;
 use crate::int4::I4;
+use crate::layout::transposed_elements;
 use crate::shape::{Axis, Dim, Shape};
 use std::hash::{Hash, Hasher};
 use std::num::NonZeroU64;
@@ -208,6 +209,25 @@ impl Granularity {
             }
         }
     }
+
+    /// The maps of the transpose by `permutation` of a tensor of `shape`,
+    /// each moved with the elements it is for; `None` if the tensor has no
+    /// such axis, or another number of blocks than there are maps.
+    pub fn transposed(&self, shape: &Shape, permutation: &[Axis]) -> Option<Self> {
+        let moved =
+            |axis: Axis| permutation.iter().position(|&source| source == axis).map(Axis::new);
+        Some(match self {
+            Self::PerTensor(map) => Self::PerTensor(*map),
+            Self::PerAxis { axis, maps } => {
+                Self::PerAxis { axis: moved(*axis)?, maps: maps.clone() }
+            }
+            Self::PerBlock(blocks) => {
+                let maps = transposed_elements(&blocks.maps, &self.maps_shape(shape)?, permutation);
+                let axis = moved(blocks.axis)?;
+                Self::PerBlock(Arc::new(BlockMaps { axis, block: blocks.block, maps: maps? }))
+            }
+        })
+    }
 }
 
 /// How a tensor is quantized: its quantized type and its affine maps.
@@ -236,6 +256,13 @@ impl QuantParams {
     /// Which elements share an affine map, and the maps.
     pub const fn granularity(&self) -> &Granularity {
         &self.granularity
+    }
+
+    /// The parameters of the transpose by `permutation` of a tensor of
+    /// `shape`, as [`Granularity::transposed`] moves their maps.
+    pub fn transposed(&self, shape: &Shape, permutation: &[Axis]) -> Option<Self> {
+        let granularity = self.granularity.transposed(shape, permutation)?;
+        Some(Self { dtype: self.dtype, granularity })
     }
 
     /// Whether every zero point is 0, so quantized zero is real zero.

@@ -316,7 +316,7 @@ graph(%x: u8[1, 1, 2, 2], %w: i8[1, 1, 1, 1], %b: i32[1]) {{
     }
 
     #[test]
-    fn a_grid_with_a_map_for_each_block_is_left_as_it_is() {
+    fn no_product_or_convolution_takes_a_grid_with_a_map_for_each_block() {
         let product = "\
 graph(%a: u8[2, 4], %b: i8[4, 2]) {
   %0 = dequantize<params=[u8, [0.05, 128]], output=f32> %a : f32[2, 4]
@@ -330,8 +330,7 @@ graph(%x: f32[2, 4]) {
   %w = const i8[4, 2] [1, 2, 3, 4, 5, 6, 7, 8]
   %0 = dequantize<params=[i8, 1, 2, [[0.5, 0], [0.5, 0], [0.5, 0], [0.5, 0]]], output=f32> %w : f32[4, 2]
   %1 = matmul %x, %0 : f32[2, 2]
-  %2 = transpose<permutation=[1, 0]> %0 : f32[2, 4]
-  return %1, %2
+  return %1
 }
 ";
         let conv = "\

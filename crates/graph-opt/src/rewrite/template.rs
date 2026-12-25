@@ -15,10 +15,10 @@ use ptxc_graph::{
 };
 use ptxc_interp::evaluate_op;
 
+use quantized::bias_grid;
 pub(crate) use quantized::{
     ProductOperand, QuantizedTemplate, accumulator_scale, dequantized_params, quantized_params,
 };
-use quantized::{bias_grid, permuted};
 pub(crate) use replacement::Replacement;
 pub(crate) use scales::ScaledAxis;
 
@@ -254,7 +254,8 @@ fn dequantized_transposed(
     else {
         return None;
     };
-    let params = permuted(&attrs.params, &transpose.permutation)?;
+    let shape = graph.value(*bindings.get(dequantized)?).ty().shape();
+    let params = attrs.params.transposed(shape, &transpose.permutation)?;
     Some(Op::Dequantize(DequantizeAttrs { params, output: attrs.output }))
 }
 

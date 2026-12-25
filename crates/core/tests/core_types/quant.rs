@@ -158,3 +158,43 @@ fn maps_fill_the_shape_onnx_gives_a_scale() {
     assert_eq!(per_block(0, 2, &[]).maps_shape(&tensor), Some(shape(&[2, 65])));
     assert_eq!(per_block(2, 2, &[]).maps_shape(&tensor), None);
 }
+
+#[test]
+fn a_transpose_moves_each_map_with_its_elements() {
+    let tensor = Shape::new([2, 3, 4].map(Dim::new).to_vec()).unwrap();
+    let last_first = [2, 0, 1].map(Axis::new);
+    let per_axis =
+        |axis| Granularity::PerAxis { axis: Axis::new(axis), maps: [1, 2, 3].map(affine).to_vec() };
+    let transposed = |maps: &Granularity| maps.transposed(&tensor, &last_first);
+
+    let whole = Granularity::PerTensor(affine(1));
+    assert_eq!(transposed(&whole), Some(whole));
+    assert_eq!(transposed(&per_axis(1)), Some(per_axis(2)));
+    assert_eq!(transposed(&per_axis(3)), None);
+    // Maps [2, 2, 4], blocks of 2 along the axis of 3, become [4, 2, 2].
+    let blocks = per_block(1, 2, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    let moved = per_block(2, 2, &[0, 4, 8, 12, 1, 5, 9, 13, 2, 6, 10, 14, 3, 7, 11, 15]);
+    assert_eq!(transposed(&blocks), Some(moved));
+}
+
+#[test]
+fn a_transpose_needs_a_map_for_every_block() {
+    let matrix = Shape::new([4, 3].map(Dim::new).to_vec()).unwrap();
+    let swapped = [1, 0].map(Axis::new);
+    let transposed = |maps: &[i32]| per_block(0, 2, maps).transposed(&matrix, &swapped);
+
+    assert!(transposed(&[0; 6]).is_some());
+    assert_eq!(transposed(&[0; 5]), None);
+    assert_eq!(transposed(&[0; 7]), None);
+    assert_eq!(per_block(2, 2, &[0; 6]).transposed(&matrix, &swapped), None);
+}
+
+#[test]
+fn transposed_params_keep_their_type() {
+    let matrix = Shape::new([2, 3].map(Dim::new).to_vec()).unwrap();
+    let on = |axis, maps: &[i32]| QuantParams::new(QuantDType::I4, per_block(axis, 2, maps));
+
+    let transposed = on(0, &[1, 2, 3]).unwrap().transposed(&matrix, &[1, 0].map(Axis::new));
+
+    assert_eq!(transposed, on(1, &[1, 2, 3]).ok());
+}
