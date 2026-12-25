@@ -1,9 +1,8 @@
 //! A dequantization's scales as a constant of their own.
 
-use super::float_tensor;
 use super::quantized::dequantized_params;
 use ptxc_core::float::{Bf16, F16};
-use ptxc_core::{Affine, Axis, DType, Dim, Granularity, HostTensor, Shape, ZeroPoint};
+use ptxc_core::{Affine, Axis, DType, Dim, Granularity, HostTensor, Shape, TensorData, ZeroPoint};
 use ptxc_graph::{Graph, ValueId};
 
 /// The axis of a dequantized value its scales vary along, and so the shape
@@ -38,8 +37,8 @@ pub(super) fn scales(graph: &Graph, dequantized: ValueId, along: ScaledAxis) -> 
     if !maps.iter().all(is_exact) {
         return None;
     }
-    let scales: Vec<f32> = maps.iter().map(|map| map.scale.get()).collect();
-    float_tensor(ty.dtype(), shape, &scales)
+    let scales = maps.iter().map(|map| map.scale.get()).collect();
+    HostTensor::new(shape, TensorData::rounded(ty.dtype(), scales)?).ok()
 }
 
 /// The shape of `count` scales varying along `axis` of a value of `rank`

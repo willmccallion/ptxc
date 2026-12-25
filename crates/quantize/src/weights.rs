@@ -81,12 +81,8 @@ pub(crate) fn floats(weights: &HostTensor) -> Result<Vec<f32>, QuantizeError> {
 }
 
 /// `values` in the float type `dtype`, each rounded to the nearest it holds.
-pub(crate) fn floats_as(dtype: DType, values: Vec<f32>) -> TensorData {
-    match dtype {
-        DType::F16 => TensorData::F16(values.into_iter().map(F16::from_f32).collect()),
-        DType::Bf16 => TensorData::Bf16(values.into_iter().map(Bf16::from_f32).collect()),
-        _ => TensorData::F32(values),
-    }
+pub(crate) fn floats_as(dtype: DType, values: Vec<f32>) -> Result<TensorData, QuantizeError> {
+    TensorData::rounded(dtype, values).ok_or(QuantizeError::NotFloat(dtype))
 }
 
 /// The largest magnitude in each channel along `axis` of `weights`.

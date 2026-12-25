@@ -67,6 +67,20 @@ tensor_data!(
     Bool(bool),
 );
 
+impl TensorData {
+    /// `values`, each rounded to the nearest the float type `dtype` holds;
+    /// `None` for a type that is not f32, f16 or bf16.
+    #[must_use]
+    pub fn rounded(dtype: DType, values: Vec<f32>) -> Option<Self> {
+        Some(match dtype {
+            DType::F32 => Self::F32(values),
+            DType::F16 => Self::F16(values.into_iter().map(F16::from_f32).collect()),
+            DType::Bf16 => Self::Bf16(values.into_iter().map(Bf16::from_f32).collect()),
+            _ => return None,
+        })
+    }
+}
+
 /// Runs `$body` with `$elements` bound to the typed `Vec` inside a
 /// `TensorData` (or a reference to one), whatever its element type.
 ///

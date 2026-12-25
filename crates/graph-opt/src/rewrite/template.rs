@@ -6,7 +6,7 @@ mod scales;
 
 use super::pattern::{Bindings, Capture};
 use crate::attention::{constant_scalar, fused_attention};
-use ptxc_core::float::{Bf16, F16, Overflow};
+use ptxc_core::float::Overflow;
 use ptxc_core::{Axis, DType, Dim, HostTensor, Shape, TensorData};
 use ptxc_graph::{
     AttentionAttrs, AttentionLayout, AttentionMask, CastAttrs, DequantizeAttrs, Graph,
@@ -143,8 +143,8 @@ impl Template {
             Self::Epsilon { of, like } => {
                 let Op::BatchNorm(attrs) = producer_op(graph, bindings, of)? else { return None };
                 let dtype = graph.value(*bindings.get(like)?).ty().dtype();
-                float_tensor(dtype, Shape::scalar(), &[attrs.epsilon.get()])
-                    .map(Replacement::Constant)
+                let epsilon = TensorData::rounded(dtype, vec![attrs.epsilon.get()])?;
+                HostTensor::new(Shape::scalar(), epsilon).ok().map(Replacement::Constant)
             }
             Self::BiasOnGrid { bias, input, weights } => {
                 bias_on_grid(graph, bindings, [bias, input, weights]).map(Replacement::Constant)
@@ -263,17 +263,4 @@ fn dequantized_transposed(
 fn producer_op<'g>(graph: &'g Graph, bindings: &Bindings, capture: &Capture) -> Option<&'g Op> {
     let node = graph.producer(*bindings.get(capture)?)?;
     Some(graph.node(node)?.op())
-}
-
-/// `values`, each rounded to the float type `dtype`, as a tensor of
-/// `shape`.
-fn float_tensor(dtype: DType, shape: Shape, values: &[f32]) -> Option<HostTensor> {
-    let values = values.iter().copied();
-    let data: TensorData = match dtype {
-        DType::F32 => values.collect::<Vec<_>>().into(),
-        DType::F16 => values.map(F16::from_f32).collect::<Vec<_>>().into(),
-        DType::Bf16 => values.map(Bf16::from_f32).collect::<Vec<_>>().into(),
-        _ => return None,
-    };
-    HostTensor::new(shape, data).ok()
 }

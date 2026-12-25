@@ -210,7 +210,7 @@ fn grid_initializers(
     dequantized: DType,
 ) -> Result<[TensorProto; 2], QuantizeError> {
     let maps = params.granularity().maps();
-    let scales = floats_as(dequantized, maps.iter().map(|map| map.scale.get()).collect());
+    let scales = floats_as(dequantized, maps.iter().map(|map| map.scale.get()).collect())?;
     let zero_points = match params.dtype() {
         QuantDType::I4 => TensorData::I4(vec![I4::default(); maps.len()]),
         _ => TensorData::I8(vec![0; maps.len()]),
