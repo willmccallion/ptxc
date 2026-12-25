@@ -4754,3 +4754,17 @@ the old one.
   access the hardware merges best, and a block of 32 weights is four lanes.
 - **Limit:** the word is not a knob. One more would change the points that
   tuning records hold for this rule, for a choice with one good answer.
+
+## D181. Int4 weights may cost Qwen3 5% of its perplexity
+
+- **Context:** D173 holds a weights-only model within 1% of the float
+  model's perplexity, a bound chosen for int8. Int4 costs more however well
+  it is rounded (D176).
+- **Options:** the 1% of int8, which no int4 rounding tried here meets; no
+  bound, only a published number; or a bound of its own.
+- **Choice:** 5%, on the text and windows of D173. The weights are rounded
+  for 128 windows spread over WikiText-2's training split, so none of the
+  text scored is text they were rounded for.
+- **Reason:** GPTQ cost 3 to 4% in trials and rounding each weight to its
+  nearest step 14%, so 5% catches a quantizer that stopped making up for its
+  misses. As in D173, it is not a claim about the loss.

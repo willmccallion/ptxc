@@ -13,9 +13,10 @@ use ptxc_interp::evaluate_op;
 use ptxc_onnx::{ImportOptions, import_model};
 use ptxc_runtime::{Decoder, Executor, LoadedProgram, load_together};
 use ptxc_target::{SmVersion, preset};
+use ptxc_testkit::data::Export;
 use ptxc_testkit::models::{
-    BERT_BASE_F16, GPT2_F16, ModelCheck, QWEN3, QWEN3_BF16, QWEN3_BF16_INT8, QWEN3_F32_INT8,
-    RESNET50_F16,
+    BERT_BASE_F16, GPT2_F16, ModelCheck, QWEN3, QWEN3_BF16, QWEN3_BF16_INT4, QWEN3_BF16_INT8,
+    QWEN3_F32_INT8, RESNET50_F16,
 };
 use ptxc_testkit::quantized::{
     BERT_BASE_FP8_ACCURACY, BERT_BASE_INT8_ACCURACY, QuantizedCheck, RESNET50_FP8_ACCURACY,
@@ -152,12 +153,23 @@ fn each_of_qwen3s_prompt_programs_matches_pytorch_and_leaves_a_cache_tokens_go_o
     decoder_programs_match(&QWEN3_BF16, &reference.inputs[0], &reference.outputs[0]);
 }
 
-/// Weights dequantized to bf16 beforehand run as PyTorch's bf16 model does,
-/// in kernels its reference checks.
 #[test]
 #[ignore = "needs bf16 Qwen3 with int8 weights and its input set"]
 fn each_of_qwen3s_programs_on_int8_weights_matches_the_weights_dequantized_first() {
-    let check = ModelCheck { export: QWEN3_BF16_INT8, ..QWEN3_BF16 };
+    decoder_programs_match_dequantized_weights(QWEN3_BF16_INT8);
+}
+
+#[test]
+#[ignore = "needs bf16 Qwen3 with int4 weights and its input set"]
+fn each_of_qwen3s_programs_on_int4_weights_matches_the_weights_dequantized_first() {
+    decoder_programs_match_dequantized_weights(QWEN3_BF16_INT4);
+}
+
+/// The programs of `export`, a weights-only bf16 Qwen3, against its weights
+/// dequantized to bf16 beforehand, which run as PyTorch's bf16 model does, in
+/// kernels its reference checks.
+fn decoder_programs_match_dequantized_weights(export: Export) {
+    let check = ModelCheck { export, ..QWEN3_BF16 };
     let directory = check.inputs.directory().unwrap_or_else(|error| panic!("{error}"));
     let inputs = read_inputs(&directory).unwrap();
     let expected = run_program(weights_dequantized(imported(&check)), &inputs).remove(0);
