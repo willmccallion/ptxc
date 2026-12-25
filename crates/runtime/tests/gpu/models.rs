@@ -16,7 +16,7 @@ use ptxc_target::{SmVersion, preset};
 use ptxc_testkit::data::Export;
 use ptxc_testkit::models::{
     BERT_BASE_F16, GPT2_F16, ModelCheck, QWEN3, QWEN3_BF16, QWEN3_BF16_INT4, QWEN3_BF16_INT8,
-    QWEN3_F32_INT8, RESNET50_F16,
+    QWEN3_BF16_SMOOTH_INT8, QWEN3_F32_INT8, RESNET50_F16,
 };
 use ptxc_testkit::quantized::{
     BERT_BASE_FP8_ACCURACY, BERT_BASE_INT8_ACCURACY, QuantizedCheck, RESNET50_FP8_ACCURACY,
@@ -165,9 +165,15 @@ fn each_of_qwen3s_programs_on_int4_weights_matches_the_weights_dequantized_first
     decoder_programs_match_dequantized_weights(QWEN3_BF16_INT4);
 }
 
-/// The programs of `export`, a weights-only bf16 Qwen3, against its weights
-/// dequantized to bf16 beforehand, which run as PyTorch's bf16 model does, in
-/// kernels its reference checks.
+#[test]
+#[ignore = "needs bf16 Qwen3 with int8 products and its input set"]
+fn each_of_qwen3s_programs_on_int8_products_matches_the_weights_dequantized_first() {
+    decoder_programs_match_dequantized_weights(QWEN3_BF16_SMOOTH_INT8);
+}
+
+/// The programs of `export`, a bf16 Qwen3 of quantized weights, against those
+/// weights dequantized to bf16 beforehand, which run as PyTorch's bf16 model
+/// does, in kernels its reference checks.
 fn decoder_programs_match_dequantized_weights(export: Export) {
     let check = ModelCheck { export, ..QWEN3_BF16 };
     let directory = check.inputs.directory().unwrap_or_else(|error| panic!("{error}"));
@@ -184,8 +190,9 @@ fn weights_dequantized(mut graph: Graph) -> Graph {
         if !matches!(contents.op(), Op::Dequantize(_)) {
             continue;
         }
-        let operands: Vec<&HostTensor> =
-            contents.operands().iter().filter_map(|&operand| constant(&graph, operand)).collect();
+        let operands: Option<Vec<&HostTensor>> =
+            contents.operands().iter().map(|&operand| constant(&graph, operand)).collect();
+        let Some(operands) = operands else { continue };
         let output = *contents.outputs().iter().next().unwrap();
         let types = [graph.value(output).ty()];
         let dequantized = evaluate_op(contents.op(), &operands, &types).unwrap().remove(0);
