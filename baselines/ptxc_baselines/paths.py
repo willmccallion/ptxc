@@ -17,6 +17,12 @@ INPUTS = DATA / "inputs"
 #: Cached reference outputs, keyed by model, input set and tool.
 REFERENCE = DATA / "reference"
 
+#: Language models' tokenizers, each with a text it read and its tokens.
+TOKENIZERS = DATA / "tokenizers"
+
+#: The small tokenizer and the cases `ptxc-tokenizer`'s tests keep.
+TOKENIZER_GOLDEN = ROOT / "crates" / "tokenizer" / "tests" / "golden"
+
 #: The ImageNet validation images D25 lists, under their original names,
 #: which `ptxc-baselines imagenet-val` extracts from `IMAGENET_1K` (D89).
 IMAGENET_VAL = DATA / "datasets" / "imagenet-val"

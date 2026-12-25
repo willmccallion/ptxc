@@ -19,6 +19,7 @@ from . import (
     reference,
     render_tables,
     sst2,
+    tokenizer,
     torch_reference,
     wikitext,
 )
@@ -85,6 +86,14 @@ def parse(argv: list[str]) -> argparse.Namespace:
         "--count", type=int, help="evenly spaced windows to take; all of them by default"
     )
     text.add_argument("--batch", type=int, default=4, help="the windows in each part")
+    reader = commands.add_parser(
+        "tokenizer",
+        help="write a language model's tokenizer, and WikiText-2's test split as it reads it",
+    )
+    reader.add_argument("--model", default="qwen3", choices=["qwen3"])
+    commands.add_parser(
+        "tokenizer-golden", help="rewrite the small tokenizer and cases `ptxc-tokenizer` tests"
+    )
     sentiment = commands.add_parser(
         "sst2", help="make an input set of SST-2's sentences for the fine-tuned BERT, in parts"
     )
@@ -275,6 +284,18 @@ def run_wikitext(args: argparse.Namespace) -> Path:
     return out
 
 
+def run_tokenizer(args: argparse.Namespace) -> Path:
+    parquet = paths.WIKITEXT_2_TEST
+    if not parquet.is_file():
+        sys.exit(f"{parquet} does not exist: run `cargo xtask fetch wikitext2`")
+    return tokenizer.write_whole(args.model, parquet)
+
+
+def run_tokenizer_golden(_: argparse.Namespace) -> Path:
+    tokenizer.write_golden(paths.TOKENIZER_GOLDEN)
+    return paths.TOKENIZER_GOLDEN
+
+
 def run_random(args: argparse.Namespace) -> Path:
     out = paths.INPUTS / f"{args.model}-batch{args.batch}-sequence{args.sequence}-seed{args.seed}"
     tensors = inputs.random_inputs(args.model, args.batch, args.sequence, args.seed)
@@ -373,6 +394,8 @@ COMMANDS = {
     "imagenet-val": run_imagenet_val,
     "sst2": run_sst2,
     "wikitext": run_wikitext,
+    "tokenizer": run_tokenizer,
+    "tokenizer-golden": run_tokenizer_golden,
     "random": run_random,
     "reference": run_reference,
     "fuzz-reference": run_fuzz_reference,

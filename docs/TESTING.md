@@ -50,6 +50,7 @@ crates/<crate>/tests/fixtures/   small hand-written inputs (graph IR text, tiny 
 data/onnx/<tag>/node/            ONNX backend node tests (gitignored, fetched)
 data/models/<name>/              exported ONNX models (gitignored, produced by baselines/)
 data/datasets/                   ImageNet validation subset, ImageNetV2 (D35), WikiText-2 (gitignored)
+data/tokenizers/<name>/          a language model's tokenizer, and WikiText-2 as it reads it (gitignored, produced by baselines/)
 data/inputs/<set>/               input sets: input_k.pb and input_set.json (gitignored, produced by baselines/)
 data/reference/                  cached reference outputs (gitignored)
 data/fuzz/                       shrunk failing cases (gitignored; promoted to fixtures by hand)
@@ -248,6 +249,15 @@ uv run --project baselines ptxc-baselines reference --tool torch --model qwen3-b
 The same bf16 reference checks the model's cached forms (D161): the sequence
 read in prompt runs, full and short of full, and single tokens, each run's
 logits against PyTorch's after that position of the whole sequence.
+
+Its tokenizer (D184) is checked against Hugging Face's on WikiText-2's test
+split; `tokenizer-golden` rewrites the small one that `cargo test` reads:
+
+```
+uv run --project baselines ptxc-baselines tokenizer --model qwen3
+uv run --project baselines ptxc-baselines tokenizer-golden
+cargo test --release -p ptxc-tokenizer -- --ignored
+```
 
 Its int8-weights form that computes in f32 (D170, D171) is held to ONNX
 Runtime's logits on the same file. ONNX Runtime's CPU has no bf16

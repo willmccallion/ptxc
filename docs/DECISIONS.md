@@ -4822,3 +4822,28 @@ the old one.
 - **Accuracy:** the model is held within int8 weights' 1% of the float
   model's perplexity (D173), a bound set before it was measured on the test
   split.
+
+## D184. ptxc reads a model's tokenizer itself, and scans for its pattern
+
+- **Context:** `ptxc chat` turns text into tokens and back. Python lives only
+  in `baselines/`, so it cannot be Hugging Face's `tokenizers` for Python.
+- **Options:**
+  - the `tokenizers` crate: every kind of tokenizer, with a C regex library
+    and a large tree of dependencies, for the one kind ptxc's language model
+    uses;
+  - a tokenizer of ptxc's own, for byte-level BPE.
+- **Choice:** the second, as `ptxc-tokenizer`. It reads the `tokenizer.json`
+  a model comes with, and refuses a file whose parts are of another kind
+  rather than read it nearly right.
+  - **Splitting:** the pattern in the file is compared with the one ptxc
+    knows, and text is split by a scan that finds the same pieces. A general
+    regex engine would have to look ahead for this one pattern.
+  - **Unicode's tables,** for NFC and for which characters are letters and
+    numbers, come from two small crates.
+  - **Added tokens** such as `<|im_end|>` are not looked for in text:
+    `tokenizers` finds them, so there a message can end its own turn. The
+    code that lays out a conversation asks for them by name.
+- **Proof:** the tokens of WikiText-2's test split are Hugging Face's, every
+  one, and the text decoded from them is the split's. A small tokenizer cut
+  from Qwen3's covers each way the pattern gives way to the next in the
+  tests that need no download.

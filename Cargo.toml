@@ -15,6 +15,7 @@ members = [
     "crates/program",
     "crates/compiler",
     "crates/quantize",
+    "crates/tokenizer",
     "crates/cuda",
     "crates/runtime",
     "crates/autotune",
@@ -53,6 +54,8 @@ sha2 = "0.11.1"
 tar = "0.4.46"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
+unicode-normalization = "0.1.25"
+unicode-properties = "0.1.5"
 # Without the default `gzip` feature, so the server sends the archive's own bytes.
 ureq = { version = "3.5.2", default-features = false, features = ["rustls"] }
 yansi = { version = "1.0.1", features = ["detect-tty", "detect-env"] }
@@ -72,6 +75,7 @@ ptxc-cost-model = { path = "crates/cost-model" }
 ptxc-program = { path = "crates/program" }
 ptxc-compiler = { path = "crates/compiler" }
 ptxc-quantize = { path = "crates/quantize" }
+ptxc-tokenizer = { path = "crates/tokenizer" }
 ptxc-cuda = { path = "crates/cuda" }
 ptxc-runtime = { path = "crates/runtime" }
 ptxc-autotune = { path = "crates/autotune" }

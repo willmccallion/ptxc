@@ -269,7 +269,7 @@ structures and the crate boundaries.
 
 | Path | Contents |
 |---|---|
-| `crates/` | The Rust workspace: 21 crates, IRs independent of the CUDA runtime |
+| `crates/` | The Rust workspace: 23 crates, IRs independent of the CUDA runtime |
 | `baselines/` | Python (uv): model export, reference outputs, baseline benchmarks |
 | `bench/results/` | Benchmark results as JSON, committed at milestones |
 | `docs/` | Architecture, roadmap, testing, benchmarking, decisions |
