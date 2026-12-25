@@ -5,7 +5,7 @@
 use crate::device::device;
 use crate::models::decoder_programs;
 use ptxc_core::float::Bf16;
-use ptxc_core::{Dim, HostTensor, TensorData, TokenId};
+use ptxc_core::{Dim, HostTensor, TensorData, TokenId, argmax};
 use ptxc_runtime::Decoder;
 use ptxc_testkit::compare::{Tolerance, compare};
 use ptxc_testkit::models::QWEN3_BF16;
@@ -45,7 +45,7 @@ fn check_reply(model: &mut Decoder, onnx: &Path, part: &Path) {
     let mut logits = model.read_whole(&token_ids(&inputs(part).unwrap()[0])).unwrap();
     for (at, (&token, theirs)) in taken.iter().zip(taken_by.chunks_exact(vocabulary)).enumerate() {
         let pytorch = usize::try_from(token.get()).unwrap();
-        let ptxc = likeliest(logits_of(&logits));
+        let ptxc = argmax(logits_of(&logits)).unwrap();
         let difference = Difference { at, pytorch, ptxc, logits: [theirs[pytorch], theirs[ptxc]] };
         assert!(is_near_tie(difference.logits), "{}: {difference:?}", part.display());
         logits = model.read(&[token]).unwrap();
@@ -65,12 +65,6 @@ fn token_ids(tensor: &HostTensor) -> Vec<TokenId> {
 fn logits_of(tensor: &HostTensor) -> &[Bf16] {
     let TensorData::Bf16(logits) = tensor.data() else { panic!("the logits are bf16") };
     logits
-}
-
-/// The token of the highest of `logits`, the first of equal ones.
-fn likeliest(logits: &[Bf16]) -> usize {
-    let score = |token: usize| logits[token].to_f64();
-    (0..logits.len()).rev().max_by(|&a, &b| score(a).total_cmp(&score(b))).unwrap()
 }
 
 #[test]

@@ -1,5 +1,6 @@
 //! Shared vocabulary: data types, float formats, shapes, sizes, typed indices, host tensors, kernel names, time, token ids and the Evaluate trait.
 
+mod argmax;
 pub mod arith;
 pub mod convert;
 mod dtype;
@@ -18,6 +19,7 @@ mod tensor_bytes;
 mod time;
 mod token;
 
+pub use argmax::argmax;
 pub use dtype::{ByteDType, DType};
 pub use evaluate::Evaluate;
 pub use index::{Idx, IndexVec};

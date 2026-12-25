@@ -1,7 +1,7 @@
 //! Scoring a classifier's outputs: the class each image is predicted to be,
 //! from its row of scores, and the class it truly is.
 
-use ptxc_core::{DType, HostTensor, Idx, TensorData};
+use ptxc_core::{DType, HostTensor, Idx, TensorData, argmax};
 use std::fmt;
 use std::num::NonZeroUsize;
 
@@ -138,23 +138,11 @@ pub(crate) fn top_classes(
     scores
         .chunks_exact(row_length)
         .enumerate()
-        .map(|(image, row)| top_class(row).ok_or(ScoreError::NotANumber { image }))
+        .map(|(image, row)| {
+            let position = argmax(row).ok_or(ScoreError::NotANumber { image })?;
+            Ok(ClassId::new(position))
+        })
         .collect()
-}
-
-/// The position of the first of `row`'s highest scores; `None` if any score
-/// is NaN, which compares neither above nor below the others.
-fn top_class(row: &[f32]) -> Option<ClassId> {
-    let mut best: Option<(usize, f32)> = None;
-    for (position, &score) in row.iter().enumerate() {
-        if score.is_nan() {
-            return None;
-        }
-        if best.is_none_or(|(_, highest)| score > highest) {
-            best = Some((position, score));
-        }
-    }
-    best.map(|(position, _)| ClassId::new(position))
 }
 
 #[cfg(test)]
