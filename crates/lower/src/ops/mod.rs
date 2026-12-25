@@ -10,6 +10,7 @@ mod matmul_integer;
 mod norm;
 mod pool;
 mod quant;
+mod quant_maps;
 mod quant_requantize;
 mod quant_sum;
 mod reduce;

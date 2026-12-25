@@ -1,6 +1,7 @@
 //! Requantizing a quantized product's exact sum onto its output grid.
 
-use super::quant::{Map, on_grid, round};
+use super::quant::{on_grid, round};
+use super::quant_maps::Map;
 use crate::builder::{GroupBuilder, StageBuilder};
 use crate::compose::{div, f32, mul};
 use crate::precision::convert;
