@@ -30,6 +30,10 @@ exclude_re = [
     # test `a_candidate_computing_something_else_is_rejected_before_it_is_timed`
     # catches this, and CI has no GPU.
     "autotune/src/measure/gpu\\.rs:[0-9]+:[0-9]+: replace GpuMeasurer::outputs -> Result<.*> with Ok\\(vec!\\[\\]\\)",
+    # `ptxc conformance --backend gpu` runs a node test on the GPU; its
+    # gpu-feature test `the_gpu_backend_passes_a_node_test_its_kernels_compute`
+    # catches this, and CI has no GPU.
+    "cli/src/commands/runner\\.rs:[0-9]+:[0-9]+: replace on_gpu -> anyhow::Result<.*> with Ok\\(vec!\\[\\]\\)",
     # At equality the raise's ratio is one, so `<=` leaves the scale as is.
     "quantize/src/bias\\.rs:[0-9]+:[0-9]+: replace < with <= in raise_for_bias",
     # A level's sum negated negates the whole squeezed histogram, which its
