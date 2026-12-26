@@ -10,7 +10,7 @@ use crate::pipeline::stages_for;
 use ptxc_core::ByteSize;
 use ptxc_loop::{
     IterVarId, LoopId, LoopKind, Open, Primitive, Schedule, ScheduleError, SplitFactor, StageCount,
-    Swizzle, TensorParamId, ThreadAxis,
+    Swizzle, TensorParamId, ThreadAxis, WARP_LANES,
 };
 use ptxc_target::Target;
 
@@ -53,6 +53,32 @@ pub(super) fn parts<const PARTS: usize>(
         factors.iter().map(|&factor| SplitFactor::new(factor)).collect();
     let split = schedule.split(id, factors.ok_or(ScheduleError::EmptySplit)?)?;
     <[LoopId; PARTS]>::try_from(split).map_err(|_| ScheduleError::EmptySplit)
+}
+
+/// The loops of an axis whose elements a warp's lanes read side by side.
+pub(super) struct LaneLoops {
+    /// Each lane's steps, in turn.
+    pub(super) step: LoopId,
+    /// The warp's lanes.
+    pub(super) lane: LoopId,
+    /// The run of elements a lane reads in a step, where it reads one.
+    pub(super) element: Option<LoopId>,
+}
+
+/// `id` split over a warp's lanes, each taking a `run` of elements in a
+/// step, or one.
+pub(super) fn lane_loops(
+    schedule: &mut Schedule<Open>,
+    id: LoopId,
+    run: Option<u64>,
+) -> Result<LaneLoops, ScheduleError> {
+    let lanes = u64::from(WARP_LANES);
+    let Some(run) = run else {
+        let [step, lane] = parts(schedule, id, &[lanes])?;
+        return Ok(LaneLoops { step, lane, element: None });
+    };
+    let [step, lane, element] = parts(schedule, id, &[lanes, run])?;
+    Ok(LaneLoops { step, lane, element: Some(element) })
 }
 
 /// The loop of `axis` alone, as every axis has in the default nest.
