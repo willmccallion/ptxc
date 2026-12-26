@@ -134,7 +134,7 @@ impl Lowerer<'_, '_> {
         if let Some(shared) = self.shared_tile_of(tensor) {
             return CopiedFrom::Shared(shared);
         }
-        let widened = self.compute.widened_read(tensor).cloned();
+        let widened = self.compute.register_read(tensor).cloned();
         let own = self.compute.inputs()[tensor].dtype;
         let read = widened.as_ref().map_or(own, |read| self.compute.dtype_of(read));
         let held = ByteDType::holding(read);

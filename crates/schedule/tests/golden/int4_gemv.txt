@@ -8,15 +8,15 @@ kernel product(%a: bf16[1024] read, %b: i8[49152] read, %s: bf16[3072] read, %ou
       for %i in 1 unroll {
         %acc[%i] = 0.0:f32
       }
-      alloc %a_local: bf16[8] local {
-        alloc %b_local: bf16[8] local {
+      alloc %a_local: f32[8] local {
+        alloc %b_local: f32[8] local {
           for %k.0 in 4 {
             alloc %a_bytes: bf16[8] local {
               for %a_run in 8 vectorize {
                 %a_bytes[0 * 8 + %a_run] = %a[%k.1 * 8 + %k.0 * 256 + %a_run]
               }
               for %a_run in 8 unroll {
-                %a_local[0 + %a_run] = %a_bytes[0 * 8 + %a_run]
+                %a_local[0 + %a_run] = cast<f32>(%a_bytes[0 * 8 + %a_run])
               }
             }
             alloc %b_bytes: i8[4] local {
@@ -26,13 +26,13 @@ kernel product(%a: bf16[1024] read, %b: i8[49152] read, %s: bf16[3072] read, %ou
                 }
                 %s_run[0 + 0] = %s[%j.1 * 32 + %j.0 * 128 + %k.0 * 8 + floordiv(%k.1 * 8, 32)]
                 for %b_run in 8 unroll {
-                  %b_local[0 + %b_run] = cast<bf16>(mul(cast<f32>(int4(%b_bytes[floordiv(%b_run, 2)], floormod(%b_run, 2))), cast<f32>(%s_run[0])))
+                  %b_local[0 + %b_run] = cast<f32>(cast<bf16>(mul(cast<f32>(int4(%b_bytes[floordiv(%b_run, 2)], floormod(%b_run, 2))), cast<f32>(%s_run[0]))))
                 }
               }
             }
             for %k.2 in 8 unroll {
               for %i in 1 unroll {
-                %acc[%i] = fma(cast<f32>(%a_local[%i * 8 + %k.2]), cast<f32>(%b_local[%k.2]), %acc[%i])
+                %acc[%i] = fma(%a_local[%i * 8 + %k.2], %b_local[%k.2], %acc[%i])
               }
             }
           }
