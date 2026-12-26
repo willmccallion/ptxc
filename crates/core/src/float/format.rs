@@ -47,6 +47,12 @@ pub(crate) struct FloatFormat {
 /// The bits an `f64` spends on its fraction.
 const F64_FRACTION_BITS: u32 = 52;
 
+/// The bits an `f32` spends on its fraction.
+const F32_FRACTION_BITS: u32 = 23;
+
+/// What an `f32` adds to an exponent to store it.
+const F32_BIAS: i32 = 127;
+
 /// The exponent of an `f64`'s least significant fraction bit when its
 /// biased exponent field is 1 or 0.
 const F64_MIN_QUANTUM_EXPONENT: i32 = -1074;
@@ -97,8 +103,31 @@ impl FloatFormat {
 
     /// Decodes an encoding to an `f32`, which holds every value of every
     /// format exactly.
-    pub(crate) fn decode_f32(self, bits: u16) -> f32 {
-        self.decode(bits) as f32
+    ///
+    /// The fields are moved to where an `f32` has them, and the product by
+    /// a power of two corrects the exponent's bias, for subnormals too. A
+    /// format of the same bias is the top bits of an `f32` as it is.
+    pub(crate) const fn decode_f32(self, bits: u16) -> f32 {
+        if self.bias == F32_BIAS {
+            return f32::from_bits((bits as u32) << (F32_FRACTION_BITS - self.mantissa_bits));
+        }
+        let magnitude = (bits & !self.sign_bit()) as u32;
+        let moved = magnitude << (F32_FRACTION_BITS - self.mantissa_bits);
+        let value = if self.is_special(magnitude) {
+            f32::from_bits(f32::INFINITY.to_bits() | moved)
+        } else {
+            f32::from_bits(moved) * pow2(F32_BIAS - self.bias) as f32
+        };
+        if bits & self.sign_bit() == 0 { value } else { -value }
+    }
+
+    /// Whether `magnitude`, an encoding without its sign, is an infinity or
+    /// a NaN.
+    const fn is_special(self, magnitude: u32) -> bool {
+        match self.specials {
+            Specials::Ieee => magnitude >= self.exponent_all_ones() << self.mantissa_bits,
+            Specials::NanOnly => magnitude == self.nan() as u32,
+        }
     }
 
     /// Rounds a finite non-negative value to the format's grid; `None` when

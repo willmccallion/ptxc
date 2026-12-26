@@ -28,8 +28,8 @@ macro_rules! narrow_float {
             }
 
             /// The exact value; every value of this format is an `f32`.
-            pub fn to_f32(self) -> f32 {
-                $format.decode_f32(self.0.into())
+            pub const fn to_f32(self) -> f32 {
+                $format.decode_f32(self.0 as u16)
             }
 
             fn encode(value: f64, overflow: Overflow) -> Self {

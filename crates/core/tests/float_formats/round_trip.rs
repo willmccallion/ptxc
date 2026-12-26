@@ -49,7 +49,8 @@ fn to_f32_is_the_exact_value_of_every_encoding() {
         for bits in all_encodings(codec) {
             let exact = (codec.decode)(bits);
             let as_f32 = f64::from((codec.decode_f32)(bits));
-            let agrees = as_f32 == exact || (as_f32.is_nan() && exact.is_nan());
+            let same_value = as_f32 == exact || (as_f32.is_nan() && exact.is_nan());
+            let agrees = same_value && as_f32.is_sign_negative() == exact.is_sign_negative();
             assert!(agrees, "{} {bits:#x}: to_f32 gives {as_f32}, exact is {exact}", codec.name);
         }
     }
