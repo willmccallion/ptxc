@@ -6,13 +6,13 @@
 //! elements that share bytes a lane reads a whole word in each step (D180).
 
 use super::fused;
-use super::matmul_loops::{GemmLoops, parts, product_loops};
+use super::matmul_loops::{GemmLoops, LaneLoops, lane_loops, parts, product_loops};
 use super::matmul_shape::{Product, operand_axes, product};
 use crate::rule::{RuleError, ScheduleRule, values};
 use crate::space::{Knob, Point, SearchSpace};
 use ptxc_core::{ByteDType, Rank};
 use ptxc_loop::{
-    ComputeDef, IterVarId, LoopId, Open, Primitive, Schedule, ScheduleError, ThreadAxis, WARP_LANES,
+    ComputeDef, IterVarId, Open, Primitive, Schedule, ScheduleError, ThreadAxis, WARP_LANES,
 };
 use ptxc_target::Target;
 use std::sync::Arc;
@@ -107,31 +107,6 @@ fn shared_word(compute: &ComputeDef, found: Product) -> Option<u64> {
     (ByteDType::new(dtype).is_none() && fits).then_some(word)
 }
 
-/// The loops over a column's depth.
-struct DepthLoops {
-    /// Each lane's steps, in turn.
-    step: LoopId,
-    /// The warp's lanes.
-    lane: LoopId,
-    /// The elements a lane reads in a step, where they are more than one.
-    element: Option<LoopId>,
-}
-
-/// `depth` split over a warp's lanes, each taking a `word` of elements in a
-/// step, or one.
-fn depth_loops(
-    schedule: &mut Schedule<Open>,
-    depth: LoopId,
-    word: Option<u64>,
-) -> Result<DepthLoops, ScheduleError> {
-    let Some(word) = word else {
-        let [step, lane] = parts(schedule, depth, &[LANES])?;
-        return Ok(DepthLoops { step, lane, element: None });
-    };
-    let [step, lane, element] = parts(schedule, depth, &[LANES, word])?;
-    Ok(DepthLoops { step, lane, element: Some(element) })
-}
-
 /// `loops` as warps over columns: the batch loops and blocks of `warps`
 /// columns over `blockIdx.x`, a column's warp on `threadIdx.y`, its lanes
 /// over the depth on `threadIdx.x`, and the rows unrolled inside the
@@ -145,7 +120,7 @@ fn warp_per_column(
     word: Option<u64>,
 ) -> Result<(), ScheduleError> {
     let [column_block, column_warp] = parts(schedule, loops.column, &[warps])?;
-    let DepthLoops { step, lane, element } = depth_loops(schedule, loops.depth, word)?;
+    let LaneLoops { step, lane, element } = lane_loops(schedule, loops.depth, word)?;
     let unrolled: Vec<_> = element.into_iter().chain([loops.row]).collect();
     let mut order = loops.batch.clone();
     order.extend([column_block, column_warp, step, lane]);
