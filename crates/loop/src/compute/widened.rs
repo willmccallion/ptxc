@@ -1,6 +1,6 @@
-//! What a staged tile may hold in place of its input's elements: the float
-//! each is read as (D172, D177), as Halide's `compute_at` stores a stage's
-//! values where a loop needs them.
+//! What a staged tile or registers may hold in place of an input's elements:
+//! the float each is read as (D172, D177, D179), as Halide's `compute_at`
+//! stores a stage's values where a loop needs them.
 
 use super::{ComputeDef, IndexVar, IterVarId, TensorExpr, TensorParamId};
 use crate::compute::BinaryOp;
@@ -18,13 +18,38 @@ impl ComputeDef {
         if !matches!(input.dtype, DType::I4 | DType::I8 | DType::U8) {
             return None;
         }
+        self.agreed_float(self.reads_of(tensor).map(|read| self.unwidened(read)))
+    }
+
+    /// The float registers hold for each element of `tensor`: its
+    /// `widened_read` with the casts that widen it, where every load has
+    /// them, and likewise of 16-bit floats. A register is 32 bits wide, so
+    /// narrower elements would be packed into it and unpacked at each use.
+    pub(crate) fn register_read(&self, tensor: TensorParamId) -> Option<&TensorExpr> {
+        let stored = self.inputs().get(tensor)?.dtype;
+        let is_narrow =
+            matches!(stored, DType::I4 | DType::I8 | DType::U8 | DType::F16 | DType::Bf16);
+        let whole = is_narrow.then(|| self.agreed_float(self.reads_of(tensor)))?;
+        whole.or_else(|| self.widened_read(tensor))
+    }
+
+    /// The float all of `reads` are, if they are one.
+    fn agreed_float<'e>(
+        &self,
+        mut reads: impl Iterator<Item = &'e TensorExpr>,
+    ) -> Option<&'e TensorExpr> {
+        let first = reads.next()?;
+        let is_float = matches!(self.dtype_of(first), DType::F16 | DType::Bf16 | DType::F32);
+        (is_float && reads.all(|read| read == first)).then_some(first)
+    }
+
+    /// What each load of `tensor` is read as.
+    fn reads_of(&self, tensor: TensorParamId) -> impl Iterator<Item = &TensorExpr> {
         let mut reads = Vec::new();
         for output in self.outputs() {
             self.collect_reads(&output.expr, tensor, &mut reads);
         }
-        let first = *reads.first()?;
-        let is_float = matches!(self.dtype_of(first), DType::F16 | DType::Bf16 | DType::F32);
-        (is_float && reads.iter().all(|&read| read == first)).then_some(first)
+        reads.into_iter()
     }
 
     /// The type of `tensor`'s `widened_read`.
@@ -40,7 +65,7 @@ impl ComputeDef {
         reads: &mut Vec<&'e TensorExpr>,
     ) {
         if self.is_value_of_element(expr, tensor) {
-            reads.push(self.unwidened(expr));
+            reads.push(expr);
             return;
         }
         for operand in expr.operands() {

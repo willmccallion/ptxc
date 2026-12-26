@@ -7,6 +7,7 @@ use crate::compute_build::{binary, load, shape};
 use crate::interp::{floats, ints, run_default, tensor};
 use crate::lower::lower;
 use crate::schedule_support::open;
+use crate::widened::{cast, reading};
 use proptest::prelude::*;
 use proptest::sample::select;
 use ptxc_core::{DType, Dim};
@@ -122,6 +123,46 @@ fn an_input_read_as_it_is_is_held_as_it_is() {
     assert_eq!(ints(&actual[0]), ints(&expected[0]));
     let text = print_kernel(&kernel);
     assert!(text.contains("%a_local: i32["), "{text}");
+}
+
+/// The type registers hold `x` of `compute` in, which reads it over one axis,
+/// after checking that holding it leaves the output as it was.
+fn held_type(compute: ComputeDef) -> String {
+    let compute = Arc::new(compute);
+    let (mut schedule, nest) = open(&compute);
+    let parts = schedule.split(nest[0], vec![SplitFactor::new(4).unwrap()]).unwrap();
+    schedule.apply(Primitive::CacheLocal { tensor: a(), at: parts[0] }).unwrap();
+    let kernel = print_kernel(&lower(schedule.clone()));
+    assert!(is_exact(&compute, schedule), "{kernel}");
+
+    let (_, declared) = kernel.split_once("%x_local: ").unwrap();
+    declared.split('[').next().unwrap().to_owned()
+}
+
+#[test]
+fn registers_hold_narrow_elements_cast_as_every_read_casts_them() {
+    let held = [DType::I4, DType::I8, DType::U8, DType::F16, DType::Bf16, DType::I32]
+        .map(|stored| held_type(reading(stored, |_, x, i| cast(DType::F32, load(x, &[i])))));
+
+    assert_eq!(held, ["f32", "f32", "f32", "f32", "f32", "i32"]);
+}
+
+#[test]
+fn registers_hold_the_type_reads_share_where_only_some_widen_it() {
+    let read_both_ways = |stored| {
+        reading(stored, |_, x, i| {
+            let element = || match stored {
+                DType::Bf16 => load(x, &[i]),
+                _ => cast(DType::Bf16, load(x, &[i])),
+            };
+            let doubled = binary(BinaryOp::Add, element(), element());
+            binary(BinaryOp::Add, cast(DType::F32, element()), cast(DType::F32, doubled))
+        })
+    };
+
+    let held = [DType::I8, DType::Bf16].map(|stored| held_type(read_both_ways(stored)));
+
+    assert_eq!(held, ["bf16", "bf16"]);
 }
 
 /// `out[i] = x[i - offset]` over `i` in `[0, 12)`, `x` an `i32` tensor of

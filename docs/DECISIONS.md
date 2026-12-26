@@ -4726,6 +4726,10 @@ the old one.
     moves one element at a time and checks each one's bounds.
   - A stage of a chain does not take it, since what it reads may be another
     stage's region, which has no layout to load a run from.
+  - Where every read casts an element to `f32`, the registers hold the `f32`,
+    of `f16` and `bf16` inputs too. A shared tile holds the narrower type, to
+    spend fewer bytes; a register is 32 bits either way, and two elements
+    packed into one were unpacked and converted again at each use.
 - **Reason:** the schedule says how many elements a thread takes and where, so
   the tuner and the rules can weigh it, and the runs of a widened tile's fill
   are the same code. Merging loads in codegen would have to rediscover that the

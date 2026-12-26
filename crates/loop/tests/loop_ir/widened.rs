@@ -21,12 +21,12 @@ use ptxc_testkit::tensorized::{
 };
 use std::sync::Arc;
 
-fn cast(to: DType, value: TensorExpr) -> TensorExpr {
+pub(crate) fn cast(to: DType, value: TensorExpr) -> TensorExpr {
     TensorExpr::Cast { to, overflow: Overflow::Saturate, value: Box::new(value) }
 }
 
 /// `out[i]` over 8 elements: what `body` reads at `i` from `x`, of `dtype`.
-fn reading(
+pub(crate) fn reading(
     dtype: DType,
     body: impl FnOnce(&mut ComputeBuilder, TensorParamId, ExprId) -> TensorExpr,
 ) -> ComputeDef {
