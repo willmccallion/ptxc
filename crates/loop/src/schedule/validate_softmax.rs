@@ -1,7 +1,7 @@
 //! Checks a softmax sum's nest has a shape lowering builds its one pass
 //! over: a thread's, every loop over its keys serial and outside its
-//! product's loops and the spatial loops inside them, with nothing staged
-//! (D112); the same with its keys shared between a block's warps (D162); or
+//! product's loops and the spatial loops inside them, with nothing staged in
+//! shared memory (D112); the same with its keys shared between a block's warps (D162); or
 //! a warp's, tensorized (D115).
 
 use super::error::ScheduleError;
@@ -17,9 +17,8 @@ use thiserror::Error;
 /// A softmax sum's nest that lowering does not build.
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum SoftmaxSumError {
-    /// An input staged in shared memory or registers in a nest that is
-    /// not tensorized, or held in registers in one that is.
-    #[error("a softmax sum's inputs are staged only in shared memory, for a tensorized nest")]
+    /// An input staged in shared memory in a nest that is not tensorized.
+    #[error("a softmax sum's inputs are staged in shared memory only for a tensorized nest")]
     Staged,
     /// A guard in a tensorized nest, whose tiles must be whole.
     #[error("a tensorized softmax sum's tiles must divide its extents")]
@@ -103,9 +102,6 @@ pub(super) fn check_softmax_sum(
         check_unshared(tree)?;
     }
     check_vectorized(tree)?;
-    if !tree.local_caches.is_empty() {
-        return Err(SoftmaxSumError::Staged.into());
-    }
     if let Some(tile) = tree.tensorized {
         let operands = (*axis, logit.as_ref(), value.as_ref());
         return Ok(Some(check_tensorized_softmax((compute, tree, tile), tiles, operands)?));
