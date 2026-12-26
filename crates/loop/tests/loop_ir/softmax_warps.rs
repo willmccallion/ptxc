@@ -28,8 +28,12 @@ struct Nest {
 }
 
 fn split(schedule: &mut Schedule<Open>, loop_: LoopId, factor: u64) -> [LoopId; 2] {
-    let parts = schedule.split(loop_, vec![SplitFactor::new(factor).unwrap()]).unwrap();
-    [parts[0], parts[1]]
+    split_by(schedule, loop_, &[factor]).try_into().unwrap()
+}
+
+fn split_by(schedule: &mut Schedule<Open>, loop_: LoopId, factors: &[u64]) -> Vec<LoopId> {
+    let factors = factors.iter().map(|&factor| SplitFactor::new(factor).unwrap());
+    schedule.split(loop_, factors.collect()).unwrap()
 }
 
 fn bind(
@@ -76,6 +80,36 @@ fn tiled(compute: &Arc<ComputeDef>, warps: u64, tile: u64) -> Schedule<Open> {
     schedule
 }
 
+/// As `tiled`, a lane taking runs of `run` elements of the depth and of the
+/// values, which it holds in registers with the keys', and the whole of its
+/// query held once outside the keys, in a key loop of one iteration.
+fn held(compute: &Arc<ComputeDef>, [warps, tile, run]: [u64; 3]) -> Schedule<Open> {
+    let mut schedule = Schedule::new(Arc::clone(compute));
+    let [row, element, key, depth]: [LoopId; 4] = schedule.loops().nest().try_into().unwrap();
+    let keys = compute.iter_vars().iter().map(|axis| axis.extent.get()).nth(2).unwrap();
+    let steps = keys.div_ceil(warps).div_ceil(tile);
+    let keys = split_by(&mut schedule, key, &[steps, tile, warps]);
+    let depths = split_by(&mut schedule, depth, &[32, run]);
+    let elements = split_by(&mut schedule, element, &[32, run]);
+    let order = [&[row], &keys[..], &depths, &elements].concat();
+    schedule.apply(Primitive::Reorder { order }).unwrap();
+    for (loop_, axis) in [
+        (keys[3], ThreadAxis::ThreadY),
+        (depths[1], ThreadAxis::ThreadX),
+        (elements[1], ThreadAxis::ThreadX),
+    ] {
+        bind(&mut schedule, loop_, axis).unwrap();
+    }
+    for loop_ in [keys[2], depths[0], depths[2], elements[0], elements[2]] {
+        schedule.apply(Primitive::Unroll { loop_ }).unwrap();
+    }
+    let inputs = compute.inputs().iter_enumerated().map(|(tensor, _)| tensor);
+    for (tensor, at) in inputs.zip([keys[0], depths[0], elements[0]]) {
+        schedule.apply(Primitive::CacheLocal { tensor, at }).unwrap();
+    }
+    schedule
+}
+
 /// Fails unless `schedule`, of `attention` over `extents`, computes the f64
 /// softmax sum.
 fn check(schedule: Schedule<Open>, inputs: &AttentionInputs, extents: Extents) {
@@ -97,6 +131,29 @@ fn warps_sharing_the_keys_compute_the_softmax_sum() {
     check(schedule, &AttentionInputs::new(EXTENTS, None), EXTENTS);
 
     golden::check("lower/softmax_warps.txt", &ptxc_loop::print_kernel(&kernel)).unwrap();
+}
+
+#[test]
+fn lanes_hold_runs_of_the_keys_and_values_and_their_query_across_the_keys() {
+    let extents = Extents { rows: 1, keys: 8, depth: 128, width: 128 };
+    let schedule = held(&attention(extents, false), [2, 2, 4]);
+    let kernel = schedule.clone().validate(&target()).unwrap().lower();
+
+    check(schedule, &AttentionInputs::new(extents, None), extents);
+
+    golden::check("lower/softmax_warps_held.txt", &ptxc_loop::print_kernel(&kernel)).unwrap();
+}
+
+#[test]
+fn a_thread_per_row_holds_the_values_of_a_key() {
+    let compute = attention(EXTENTS, false);
+    let values = compute.inputs().iter_enumerated().nth(2).unwrap().0;
+    let mut schedule = Schedule::new(compute);
+    let [row, element, key, depth]: [LoopId; 4] = schedule.loops().nest().try_into().unwrap();
+    schedule.apply(Primitive::Reorder { order: vec![row, key, depth, element] }).unwrap();
+    schedule.apply(Primitive::CacheLocal { tensor: values, at: key }).unwrap();
+
+    check(schedule, &AttentionInputs::new(EXTENTS, None), EXTENTS);
 }
 
 /// The guard an uneven split puts on the keys reads only their loops, so it
@@ -238,6 +295,24 @@ proptest::proptest! {
         let compute = attention(extents, false);
 
         check(tiled(&compute, warps, tile), &AttentionInputs::new(extents, None), extents);
+    }
+
+    /// As above, the inputs held in registers in runs, whole or not.
+    #[test]
+    fn holding_the_inputs_in_registers_keeps_the_softmax_sum(
+        extents in (1_u64..=3, 1_u64..=9, 1_u64..=140, 1_u64..=140)
+            .prop_map(|(rows, keys, depth, width)| Extents { rows, keys, depth, width }),
+        warps in 1_u64..=5,
+        tile in 1_u64..=3,
+        run in 1_u64..=4,
+    ) {
+        let compute = attention(extents, false);
+
+        check(
+            held(&compute, [warps, tile, run]),
+            &AttentionInputs::new(extents, None),
+            extents,
+        );
     }
 }
 
