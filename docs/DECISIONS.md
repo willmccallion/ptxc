@@ -4890,3 +4890,23 @@ the old one.
 - **Rejected:** requiring equal tokens, which PyTorch does not meet against
   itself; comparing the replies as text up to their first difference, which
   leaves the rest unchecked.
+
+## D187. A lane of shared attention holds its query and loads runs of each key
+
+- **Context:** in `key_warps` (D162) a lane read one element a load, a bf16
+  key's depth and value's elements 32 apart, and read its share of the query
+  again for every tile of keys. The kernel is bound by its instructions, and
+  most of them were those loads, their addresses and their casts.
+- **Choice:** a lane's share of the depth and of the elements is adjacent
+  elements, copied into registers in loads of up to 16 bytes (D179). For
+  Qwen3's heads a share is one load of 8 bytes. The query's is held across
+  all the keys.
+  - **It applies to attention alone:** a query and a key multiplied over one
+    axis, each loaded once, with adjacent elements adjacent in memory. Any
+    other softmax sum, or one whose shares are uneven, keeps one element a
+    load.
+  - **`CacheLocal` is allowed in a softmax sum,** which refused it when
+    registers could only hold a shared tile. On tensor cores it stays refused:
+    an `mma` reads its fragments from the tile.
+- **Limit:** the share is not a knob, for D180's reason: tuning records hold
+  this rule's points, and the fewest loads are the good answer.

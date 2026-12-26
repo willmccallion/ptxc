@@ -369,22 +369,41 @@ fn a_softmax_sum_matches_bit_for_bit_with_hidden_keys() {
         match_interpreter_exactly(&kernel, &inputs.tensors(extents), context).unwrap();
 }
 
-/// The keys shared between warps by default for a few rows, read as far as
-/// a count given at run time: none, part of a warp's tile, and all.
-#[test]
-fn a_softmax_sum_shared_between_warps_matches_at_any_filled_length() {
-    let extents = Attention { rows: 3, keys: 133, depth: 72, width: 40 };
-    let compute = keyed_attention(extents, (false, Keys::Filled), DType::F32);
+/// Checks attention over `extents` on `inputs` of `dtype`, its keys shared
+/// between warps by default, read as far as a count given at run time: none,
+/// part of a warp's tile, and all.
+fn check_filled_lengths(extents: Attention, dtype: DType, inputs: &[HostTensor]) {
+    let compute = keyed_attention(extents, (false, Keys::Filled), dtype);
     let schedule = ptxc_schedule::default_schedule(compute, &crate::device::target()).unwrap();
     let kernel = schedule.lower();
     assert_eq!(kernel.launch().block[1].get(), 32, "a warp a key");
 
     for filled in [0_i64, 1, 45, 133] {
-        let mut inputs = AttentionInputs::new(extents, None).tensors(extents);
+        let mut inputs = inputs.to_vec();
         inputs.push(HostTensor::vector(vec![filled].into()));
 
-        let context = format!("{filled} keys filled");
+        let context = format!("{filled} keys of {extents:?} filled");
         let _interpreted = match_interpreter(&kernel, &inputs, &context).unwrap();
+    }
+}
+
+#[test]
+fn a_softmax_sum_shared_between_warps_matches_at_any_filled_length() {
+    let extents = Attention { rows: 3, keys: 133, depth: 72, width: 40 };
+    let inputs = AttentionInputs::new(extents, None).tensors(extents);
+
+    check_filled_lengths(extents, DType::F32, &inputs);
+}
+
+#[test]
+fn a_softmax_sum_whose_lanes_hold_its_operands_matches_at_any_filled_length() {
+    // Lanes of 4 elements and of 6, which take several loads.
+    for (depth, width) in [(128, 192), (192, 128)] {
+        let extents = Attention { rows: 3, keys: 133, depth, width };
+        let inputs = AttentionInputs::new(extents, None);
+
+        check_filled_lengths(extents, DType::F32, &inputs.tensors(extents));
+        check_filled_lengths(extents, DType::F16, &inputs.half_tensors(extents));
     }
 }
 
