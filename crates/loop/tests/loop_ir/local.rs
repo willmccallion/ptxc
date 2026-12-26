@@ -89,6 +89,32 @@ fn holding_operands_in_registers_keeps_an_overhanging_product() {
     agrees_with_default(&compute, schedule, &operands(extents));
 }
 
+/// The step's last iteration, alone past the depth's end, runs apart from
+/// the loop, so it makes a copy of its own.
+#[test]
+fn a_last_step_run_apart_copies_what_is_held_at_its_loop() {
+    let extents = [3, 5, 22];
+    let compute = matmul(extents);
+    let held_at_step = |hold_lhs: fn(&mut Schedule<Open>, LoopId)| {
+        let (mut schedule, nest) = open(&compute);
+        let k = schedule.split(nest[2], vec![SplitFactor::new(4).unwrap()]).unwrap();
+        hold_lhs(&mut schedule, k[0]);
+        hold(&mut schedule, b(), k[0]);
+        schedule
+    };
+
+    let serial = held_at_step(|schedule, step| hold(schedule, a(), step));
+    let pipelined = held_at_step(|schedule, step| {
+        stage(schedule, a(), step);
+        let stages = StageCount::new(2).unwrap();
+        schedule.apply(Primitive::Pipeline { loop_: step, stages }).unwrap();
+    });
+
+    for schedule in [serial, pipelined] {
+        agrees_with_default(&compute, schedule, &operands(extents));
+    }
+}
+
 /// Whether `tensor`'s copy into registers is a vectorized loop in the
 /// kernel `schedule` lowers to.
 fn copies_vectorized(schedule: Schedule<Open>, tensor: &str) -> bool {
