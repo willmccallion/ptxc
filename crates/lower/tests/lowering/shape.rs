@@ -3,8 +3,8 @@ use crate::{add_one, stages, tensor_type};
 use ptxc_core::{Axis, DType, Dim, Shape};
 use ptxc_graph::{
     AxisPadding, DiagonalOffset, GraphBuilder, Op, PadAttrs, PadMode, Padding, RepeatCount,
-    SliceAttrs, SliceAxis, SliceStep, SplitAttrs, TileAttrs, TransposeAttrs, TriangularPart,
-    TriluAttrs, UnaryOp,
+    SliceAttrs, SliceAxis, SliceStep, SplitAttrs, TensorType, TileAttrs, TransposeAttrs,
+    TriangularPart, TriluAttrs, UnaryOp,
 };
 use ptxc_graph::{Layout, Partitioned};
 use ptxc_loop::print_compute;
@@ -31,28 +31,63 @@ fn channels_last_reshape() -> String {
     stages(graph).unwrap().iter().map(|stage| print_compute(stage.compute())).collect()
 }
 
-#[test]
-fn a_reshape_between_row_major_tensors_is_a_view_with_no_stages() {
+/// Whether `op` on an input of type `ty` lowers to a view of that input,
+/// with no stages, rather than to stages alone.
+fn is_view(op: Op, ty: TensorType) -> bool {
     let mut builder = GraphBuilder::new();
-    let x = builder.add_input(tensor_type(DType::F32, &[2, 3]));
-    let target = Shape::new(vec![Dim::new(3), Dim::new(2)]).unwrap();
-    let out = add_one(&mut builder, Op::Reshape(target), &[x]);
+    let x = builder.add_input(ty);
+    let out = add_one(&mut builder, op, &[x]);
     let graph = builder.finish(vec![out]).unwrap();
     let partitioned = Partitioned::one_node_per_group(graph).unwrap();
-
     let groups = lower(&partitioned).unwrap();
+    let group = groups.iter().next().unwrap();
+    let view = group.as_view().map(|view| (view.input(), view.output()));
+    assert_eq!(view.is_some(), group.stages().is_empty());
+    assert!(view.is_none_or(|ends| ends == (x, out)));
+    view.is_some()
+}
 
-    let view = groups.iter().next().unwrap().as_view().unwrap();
-    assert_eq!((view.input(), view.output()), (x, out));
-    assert!(groups.iter().all(|group| group.stages().is_empty()));
+fn transpose(permutation: &[usize]) -> Op {
+    let permutation = permutation.iter().copied().map(Axis::new).collect();
+    Op::Transpose(TransposeAttrs { permutation })
+}
+
+#[test]
+fn a_reshape_between_row_major_tensors_is_a_view_with_no_stages() {
+    let target = Shape::new(vec![Dim::new(3), Dim::new(2)]).unwrap();
+
+    assert!(is_view(Op::Reshape(target), tensor_type(DType::F32, &[2, 3])));
+}
+
+#[test]
+fn a_transpose_that_moves_only_axes_of_length_1_is_a_view() {
+    let one_token = tensor_type(DType::Bf16, &[1, 1, 16, 128]);
+    let unit_moved_far = tensor_type(DType::F32, &[1, 3, 3]);
+
+    assert!(is_view(transpose(&[0, 2, 1, 3]), one_token));
+    assert!(is_view(transpose(&[1, 2, 0]), unit_moved_far));
+}
+
+#[test]
+fn a_transpose_that_reorders_longer_axes_runs_though_others_have_length_1() {
+    assert!(!is_view(transpose(&[0, 2, 1]), tensor_type(DType::F32, &[1, 3, 3])));
+    assert!(!is_view(transpose(&[2, 1, 0]), tensor_type(DType::F32, &[2, 1, 2])));
+}
+
+#[test]
+fn a_transpose_is_a_view_by_the_order_its_input_is_stored_in() {
+    let channels_last =
+        |dims: &[u64]| tensor_type(DType::F32, dims).with_layout(Layout::ChannelsLast);
+
+    assert!(is_view(transpose(&[0, 2, 3, 1]), channels_last(&[2, 3, 4, 5])));
+    assert!(!is_view(transpose(&[0, 1, 3, 2]), channels_last(&[2, 3, 4, 1])));
 }
 
 #[test]
 fn views_and_permutations_read_through_index_arithmetic() {
-    let permutation = [2, 0, 1].map(Axis::new).to_vec();
     let definitions = [
         channels_last_reshape(),
-        lowered(Op::Transpose(TransposeAttrs { permutation }), &[(DType::I8, &[2, 3, 4])]),
+        lowered(transpose(&[2, 0, 1]), &[(DType::I8, &[2, 3, 4])]),
         lowered(
             Op::Expand(Shape::new(vec![Dim::new(2), Dim::new(1)]).unwrap()),
             &[(DType::Bool, &[3])],

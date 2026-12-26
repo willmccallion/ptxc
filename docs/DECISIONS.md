@@ -4910,3 +4910,17 @@ the old one.
     an `mma` reads its fragments from the tile.
 - **Limit:** the share is not a knob, for D180's reason: tuning records hold
   this rule's points, and the fewest loads are the good answer.
+
+## D188. A transpose that moves only axes of length 1 shares its input's buffer
+
+- **Context:** a decoder reading one token still ran the transposes that
+  split and merge attention's heads. Their sequence axis has length 1 there,
+  so each kernel copied its input in the same order.
+- **Choice:** a group that is one transpose lowers to a view, as a reshape
+  does (D131), where the axes longer than 1 are stored in the same order
+  before and after. The order is that of the tensors' layouts, so a
+  transpose of a channels-last tensor to its stored order is a view too.
+- **Rejected:** rewriting such a transpose to a reshape in the graph, as
+  XLA's algebraic simplifier makes it a bitcast. Fusion inlines a transpose
+  into the reads of elementwise ops and never a reshape (D82), so the
+  rewrite would take apart the groups that hold one.

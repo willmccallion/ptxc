@@ -84,8 +84,9 @@ impl Stage {
 /// A value that is another's bytes read with a new shape.
 ///
 /// A reshape of a row-major tensor to a row-major tensor moves no element,
-/// so its output shares its input's buffer, as XLA's buffer assignment
-/// shares a bitcast's buffer with its operand.
+/// nor does a transpose that moves only axes of length 1, so the output
+/// shares its input's buffer, as XLA's buffer assignment shares a bitcast's
+/// buffer with its operand.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct View {
     input: ValueId,

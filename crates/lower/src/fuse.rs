@@ -5,7 +5,7 @@
 use crate::error::LowerError;
 use crate::ops::{NodeContext, lower_node};
 use crate::stage::{Binding, IntermediateId, LoweredGroup, Stage, TableId};
-use ptxc_core::{HostTensor, Idx, IndexVec, Layout};
+use ptxc_core::{Axis, Dim, HostTensor, Idx, IndexVec, Layout};
 use ptxc_graph::{FusedGroup, Graph, GroupId, NodeId, Op, TensorType, ValueId};
 use ptxc_loop::{InlineError, Inlined, InlinedInput, TensorParamId, inline};
 use std::collections::{HashMap, HashSet};
@@ -33,9 +33,9 @@ pub(crate) fn lower_group(
     Ok(merged.finish())
 }
 
-/// The input and output of `group` if it is one reshape between tensors
-/// each stored in row-major order: the same elements in the same order, so
-/// its output is its input's bytes.
+/// The input and output of `group` if it is one reshape or transpose that
+/// stores the same elements in the same order, so its output is its input's
+/// bytes.
 fn viewed(graph: &Graph, group: &FusedGroup) -> Option<(ValueId, ValueId)> {
     let &[node] = group.nodes() else { return None };
     let node = graph.node(node)?;
@@ -44,13 +44,35 @@ fn viewed(graph: &Graph, group: &FusedGroup) -> Option<(ValueId, ValueId)> {
     else {
         return None;
     };
-    let row_major = |value: ValueId| {
-        let ty = graph.value(value).ty();
-        let rank = ty.shape().rank();
-        ty.layout().memory_order(rank).into_iter().eq(rank.axes())
+    let (read, written) = (graph.value(input).ty(), graph.value(output).ty());
+    let keeps_order = match node.op() {
+        Op::Reshape(_) => is_row_major(read) && is_row_major(written),
+        Op::Transpose(attrs) => keeps_stored_order(&attrs.permutation, read, written),
+        _ => false,
     };
-    (matches!(node.op(), Op::Reshape(_)) && row_major(input) && row_major(output))
-        .then_some((input, output))
+    keeps_order.then_some((input, output))
+}
+
+fn is_row_major(ty: &TensorType) -> bool {
+    let rank = ty.shape().rank();
+    ty.layout().memory_order(rank).into_iter().eq(rank.axes())
+}
+
+/// Whether the transpose of `read` by `permutation` to `written` stores
+/// every element where it was: the axes longer than 1 come in one order in
+/// both, as for the transposes XLA's algebraic simplifier makes bitcasts.
+fn keeps_stored_order(permutation: &[Axis], read: &TensorType, written: &TensorType) -> bool {
+    let read_axes = stored_axes(read).into_iter();
+    read_axes.eq(stored_axes(written).into_iter().map(|axis| permutation[axis.index()]))
+}
+
+/// `ty`'s axes that order its elements, all but those of length 1, from the
+/// one varying slowest in memory.
+fn stored_axes(ty: &TensorType) -> Vec<Axis> {
+    let dims = ty.shape().dims();
+    let mut axes = ty.layout().memory_order(ty.shape().rank());
+    axes.retain(|axis| dims[axis.index()] != Dim::new(1));
+    axes
 }
 
 /// `lowered`, node `node`'s stages, each storing the graph values it reads
