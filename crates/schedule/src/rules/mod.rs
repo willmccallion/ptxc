@@ -1,5 +1,6 @@
 //! The schedule rules, one per kernel family.
 
+pub(crate) mod attention_shape;
 pub(crate) mod conv_implicit_gemm;
 pub(crate) mod elementwise;
 pub(crate) mod flash;
