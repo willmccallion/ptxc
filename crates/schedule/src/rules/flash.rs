@@ -6,14 +6,15 @@
 //! tensorized with the scores in registers. The staged tiles are swizzled,
 //! as FlashAttention-2's are.
 
+use super::attention_shape::{AttentionShape, attention_shape};
 use super::matmul_loops::{own_loop, parts, pipeline_step, swizzle_tiles};
 use super::{bind, fused};
 use crate::rule::{RuleError, ScheduleRule, values};
 use crate::space::{Knob, Point, SearchSpace};
 use ptxc_core::{ByteDType, ByteSize, DType};
 use ptxc_loop::{
-    BinaryOp, ComputeDef, IndexVar, IterVarId, LoopId, Open, Primitive, ReduceOp, Schedule,
-    ScheduleError, StageCount, TensorExpr, TensorParamId, ThreadAxis,
+    ComputeDef, IterKind, IterVarId, LoopId, Open, Primitive, Schedule, ScheduleError, StageCount,
+    TensorParamId, ThreadAxis,
 };
 use ptxc_target::{MmaInstruction, Target};
 use std::sync::Arc;
@@ -199,10 +200,8 @@ fn flash(
     schedule.apply(Primitive::Tensorize { m, n, k, instruction: found.instruction })
 }
 
-/// `compute` as attention this rule schedules: a softmax sum whose logit
-/// sums the product of a load of Q and a load of K over one axis, and
-/// whose value is a load of V, all of one half-precision type `target`
-/// has an `m16n8k16` for with an f32 sum.
+/// `compute` as attention this rule schedules: its operands all of one
+/// half-precision type `target` has an `m16n8k16` for with an f32 sum.
 ///
 /// Each axis is found by what reads it, not where: the query is the one
 /// spatial axis Q reads and K does not, the elements the one V reads and Q
@@ -210,40 +209,27 @@ fn flash(
 /// indexed in any order, and a head and its element may share one index,
 /// as packed attention reads `head * size + element`.
 fn attention(compute: &ComputeDef, target: &Target) -> Option<Attention> {
-    let reduction = compute.outputs().first()?.expr.reduction()?;
-    let TensorExpr::SoftmaxSum { axis: key, logit, value, .. } = reduction else { return None };
-    let TensorExpr::Reduce { op: ReduceOp::Sum, axes, body } = logit.reduction()? else {
-        return None;
-    };
-    let [depth] = axes[..] else { return None };
-    let TensorExpr::Binary(BinaryOp::Mul, first, second) = body.as_ref() else { return None };
-    let (first, second, values) = (load(first)?, load(second)?, load(value)?);
-    let dtype = compute.inputs()[first.0].dtype;
-    let same = [second.0, values.0].iter().all(|&tensor| compute.inputs()[tensor].dtype == dtype);
+    let AttentionShape { queries, keys, values, key, depth } = attention_shape(compute)?;
+    let dtype = compute.inputs()[queries.tensor].dtype;
+    let same = [&keys, &values].iter().all(|read| compute.inputs()[read.tensor].dtype == dtype);
     let instruction = half_mma(target, dtype).filter(|_| same)?;
-    let reads_key = |index: &[ptxc_loop::ExprId]| axes_of(compute, index).contains(key);
-    let (queries, keys) = if reads_key(&second.1) { (first, second) } else { (second, first) };
-    let (query_axes, key_axes) = (axes_of(compute, &queries.1), axes_of(compute, &keys.1));
-    let query =
-        only(query_axes.iter().copied().filter(|axis| !key_axes.contains(axis) && *axis != depth))?;
-    let value_axes = axes_of(compute, &values.1);
-    let elements =
-        only(value_axes.into_iter().filter(|axis| axis != key && !query_axes.contains(axis)))?;
+    let is_query = |axis: &IterVarId| !keys.axes.contains(axis) && *axis != depth;
+    let query = only(queries.axes.iter().copied().filter(is_query))?;
+    let is_element = |axis: &IterVarId| *axis != key && !queries.axes.contains(axis);
+    let elements = only(values.axes.iter().copied().filter(is_element))?;
     let spatial = compute.iter_vars().iter_enumerated();
     let batch = spatial
-        .filter(|(axis, iter)| {
-            iter.kind == ptxc_loop::IterKind::Spatial && ![query, elements].contains(axis)
-        })
+        .filter(|(axis, iter)| iter.kind == IterKind::Spatial && ![query, elements].contains(axis))
         .map(|(axis, _)| axis)
         .collect();
     Some(Attention {
-        queries: queries.0,
-        keys: keys.0,
-        values: values.0,
+        queries: queries.tensor,
+        keys: keys.tensor,
+        values: values.tensor,
         batch,
         query,
         elements,
-        key: *key,
+        key,
         depth,
         instruction,
     })
@@ -253,30 +239,6 @@ fn attention(compute: &ComputeDef, target: &Target) -> Option<Attention> {
 fn only(mut axes: impl Iterator<Item = IterVarId>) -> Option<IterVarId> {
     let axis = axes.next()?;
     axes.next().is_none().then_some(axis)
-}
-
-/// The tensor `expr` loads, widened by a cast if at all, and its index.
-fn load(expr: &TensorExpr) -> Option<(TensorParamId, Vec<ptxc_loop::ExprId>)> {
-    let read = match expr {
-        TensorExpr::Cast { value, .. } => value.as_ref(),
-        other => other,
-    };
-    match read {
-        TensorExpr::Load { tensor, index, padding: None } => Some((*tensor, index.clone())),
-        _ => None,
-    }
-}
-
-/// Every axis `index` reads, in any of its expressions.
-fn axes_of(compute: &ComputeDef, index: &[ptxc_loop::ExprId]) -> Vec<IterVarId> {
-    index
-        .iter()
-        .flat_map(|&expr| compute.exprs().vars(expr))
-        .filter_map(|var| match compute.vars()[var] {
-            IndexVar::Iter(axis) => Some(axis),
-            IndexVar::Loaded { .. } => None,
-        })
-        .collect()
 }
 
 /// `target`'s `m16n8k16` of `dtype`, f16 or bf16, with an f32 sum.
