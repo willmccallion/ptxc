@@ -73,6 +73,14 @@ pub(crate) fn local_extents(
     tree.local_caches().iter().map(|&local| lowerer.local_extents(local)).collect()
 }
 
+/// `stmt` with the registers of `locals` allocated around it.
+pub(super) fn allocate_locals(locals: &[LocalTile], stmt: Stmt) -> Stmt {
+    locals
+        .iter()
+        .rev()
+        .fold(stmt, |body, local| Stmt::Alloc { buffer: local.buffer, body: Box::new(body) })
+}
+
 impl Lowerer<'_, '_> {
     /// The extents of `local`'s box: each coordinate of its input's tile over
     /// the loops inside `local.at` that no axis binds.

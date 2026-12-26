@@ -2,7 +2,7 @@
 //! indices, loads and values become kernel-level ones.
 
 use super::cache::{Tile, allocate_tiles};
-use super::local::LocalTile;
+use super::local::{LocalTile, allocate_locals};
 use super::parts::KernelParts;
 use super::source::{InputSource, Placement};
 use crate::compute::{
@@ -388,11 +388,7 @@ impl<'s, 'k> Lowerer<'s, 'k> {
                     Stmt::For { var, extent, kind, body: Box::new(body) }
                 }
             };
-            let looped = allocate_tiles(&tiles, looped);
-            locals.iter().rev().fold(looped, |body, local| Stmt::Alloc {
-                buffer: local.buffer,
-                body: Box::new(body),
-            })
+            allocate_locals(&locals, allocate_tiles(&tiles, looped))
         })
     }
 
