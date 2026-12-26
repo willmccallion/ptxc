@@ -1,0 +1,161 @@
+kernel attention(%q: bf16[128] read, %k: bf16[8192] read, %v: bf16[8192] read, %y: bf16[128] write)
+  grid(1, 1, 1) block(32, 32, 1) smem 16640
+  %row = blockIdx.x
+  %key.3 = threadIdx.y
+  %d.1 = threadIdx.x
+  %e.1 = threadIdx.x
+  alloc %product: f32[2] local {
+    alloc %logit: f32[2] local {
+      alloc %weight: f32[2] local {
+        alloc %max: f32[1] local {
+          alloc %peak: f32[1] local {
+            alloc %total: f32[1] local {
+              alloc %rescale: f32[1] local {
+                alloc %shift: f32[1] local {
+                  alloc %weighted: f32[4] local {
+                    %max[0] = -inf:f32
+                    %total[0] = 0.0:f32
+                    for %e.0 in 1 unroll {
+                      for %e.2 in 4 unroll {
+                        %weighted[%e.2 + %e.0 * 4] = 0.0:f32
+                      }
+                    }
+                    alloc %q_local: f32[4] local {
+                      for %key.0 in 1 {
+                        alloc %q_bytes: bf16[4] local {
+                          for %q_run in 4 vectorize {
+                            %q_bytes[0 * 4 + %q_run] = %q[%row * 128 + %d.1 * 4 + %q_run]
+                          }
+                          for %q_run in 4 unroll {
+                            %q_local[0 + %q_run] = cast<f32>(%q_bytes[0 * 4 + %q_run])
+                          }
+                        }
+                        for %key.1 in 1 {
+                          for %key.2 in 2 unroll {
+                            %product[%key.2] = 0.0:f32
+                          }
+                          for %key.2 in 2 unroll {
+                            alloc %k_local: f32[4] local {
+                              for %d.0 in 1 unroll {
+                                alloc %k_bytes: bf16[4] local {
+                                  for %k_run in 4 vectorize {
+                                    %k_bytes[0 * 4 + %k_run] = %k[%key.3 * 128 + %key.2 * 4096 + %key.1 * 8192 + %key.0 * 8192 + %d.1 * 4 + %d.0 * 128 + %k_run]
+                                  }
+                                  for %k_run in 4 unroll {
+                                    %k_local[0 + %k_run] = cast<f32>(%k_bytes[0 * 4 + %k_run])
+                                  }
+                                }
+                                for %d.2 in 4 unroll {
+                                  %product[%key.2] = fma(%q_local[%d.2 + %d.0 * 128], %k_local[%d.2], %product[%key.2])
+                                }
+                              }
+                            }
+                          }
+                          alloc %theirs: f32[1] local {
+                            for %key.2 in 2 unroll {
+                              %theirs[0] <- shuffle_across %product[%key.2] by 1
+                              %product[%key.2] = add(%product[%key.2], %theirs[0])
+                              %theirs[0] <- shuffle_across %product[%key.2] by 2
+                              %product[%key.2] = add(%product[%key.2], %theirs[0])
+                              %theirs[0] <- shuffle_across %product[%key.2] by 4
+                              %product[%key.2] = add(%product[%key.2], %theirs[0])
+                              %theirs[0] <- shuffle_across %product[%key.2] by 8
+                              %product[%key.2] = add(%product[%key.2], %theirs[0])
+                              %theirs[0] <- shuffle_across %product[%key.2] by 16
+                              %product[%key.2] = add(%product[%key.2], %theirs[0])
+                            }
+                          }
+                          %peak[0] = %max[0]
+                          for %key.2 in 2 unroll {
+                            %logit[%key.2] = mul(0.5:f32, %product[%key.2])
+                          }
+                          for %key.2 in 2 unroll {
+                            %peak[0] = max(%peak[0], %logit[%key.2])
+                          }
+                          %shift[0] = select(isinf<negative>(%peak[0]), 0.0:f32, %peak[0])
+                          %rescale[0] = exp(sub(%max[0], %shift[0]))
+                          %total[0] = mul(%total[0], %rescale[0])
+                          %max[0] = %peak[0]
+                          for %key.2 in 2 unroll {
+                            %weight[%key.2] = exp(sub(%logit[%key.2], %shift[0]))
+                            %total[0] = add(%total[0], %weight[%key.2])
+                          }
+                          for %e.0 in 1 unroll {
+                            for %e.2 in 4 unroll {
+                              %weighted[%e.2 + %e.0 * 4] = mul(%weighted[%e.2 + %e.0 * 4], %rescale[0])
+                            }
+                          }
+                          for %key.2 in 2 unroll {
+                            alloc %v_local: f32[4] local {
+                              for %e.0 in 1 unroll {
+                                alloc %v_bytes: bf16[4] local {
+                                  for %v_run in 4 vectorize {
+                                    %v_bytes[0 * 4 + %v_run] = %v[%key.3 * 128 + %key.2 * 4096 + %key.1 * 8192 + %key.0 * 8192 + %e.1 * 4 + %e.0 * 128 + %v_run]
+                                  }
+                                  for %v_run in 4 unroll {
+                                    %v_local[0 + %v_run] = cast<f32>(%v_bytes[0 * 4 + %v_run])
+                                  }
+                                }
+                                for %e.2 in 4 unroll {
+                                  %weighted[%e.2 + %e.0 * 4] = fma(%weight[%key.2], %v_local[%e.2], %weighted[%e.2 + %e.0 * 4])
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                    alloc %warp_max: f32[32] shared {
+                      alloc %warp_total: f32[32] shared {
+                        alloc %warp_weighted: f32[4096] shared {
+                          if %e.1 < 1 {
+                            %warp_max[%key.3] = %max[0]
+                            %warp_total[%key.3] = %total[0]
+                          }
+                          for %e.0 in 1 unroll {
+                            for %e.2 in 4 unroll {
+                              %warp_weighted[%key.3 * 128 + %e.2 * 32 + %e.1 + %e.0 * 128] = %weighted[%e.2 + %e.0 * 4]
+                            }
+                          }
+                          barrier
+                          if %key.3 < 1 {
+                            %peak[0] = %max[0]
+                            for %warp in 32 {
+                              %peak[0] = max(%peak[0], %warp_max[%warp])
+                            }
+                            %shift[0] = select(isinf<negative>(%peak[0]), 0.0:f32, %peak[0])
+                            %max[0] = -inf:f32
+                            %total[0] = 0.0:f32
+                            for %e.0 in 1 unroll {
+                              for %e.2 in 4 unroll {
+                                %weighted[%e.2 + %e.0 * 4] = 0.0:f32
+                              }
+                            }
+                            for %warp in 32 {
+                              %rescale[0] = exp(sub(%warp_max[%warp], %shift[0]))
+                              %total[0] = fma(%rescale[0], %warp_total[%warp], %total[0])
+                              for %e.0 in 1 unroll {
+                                for %e.2 in 4 unroll {
+                                  %weighted[%e.2 + %e.0 * 4] = fma(%rescale[0], %warp_weighted[%e.2 * 32 + %e.1 + %e.0 * 128 + %warp * 128], %weighted[%e.2 + %e.0 * 4])
+                                }
+                              }
+                            }
+                            for %e.0 in 1 unroll {
+                              for %e.2 in 4 unroll {
+                                %y[%row * 128 + %e.2 + %e.1 * 4 + %e.0 * 128] = cast<bf16>(div(%weighted[%e.2 + %e.0 * 4], %total[0]))
+                              }
+                            }
+                          }
+                          barrier
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }

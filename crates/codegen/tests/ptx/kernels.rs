@@ -100,10 +100,11 @@ fn a_softmax_sum_on_tensor_cores_assembles() {
 }
 
 /// One query over a cache filled to a count read at run time: its keys
-/// shared between warps, whose lanes swap partial products by butterflies.
+/// shared between warps, whose lanes load runs of a key and a value and swap
+/// partial products by butterflies.
 #[test]
 fn a_softmax_sum_whose_warps_share_its_keys_assembles() {
-    let extents = Attention { rows: 1, keys: 64, depth: 32, width: 32 };
+    let extents = Attention { rows: 1, keys: 64, depth: 128, width: 64 };
     let module = emitted(keyed_attention(extents, (false, Keys::Filled), DType::Bf16));
 
     assemble(&module);

@@ -2,7 +2,7 @@
 //! query and a key over one axis, weighing a value.
 
 use ptxc_loop::{
-    BinaryOp, ComputeDef, ExprId, IndexVar, IterVarId, ReduceOp, TensorExpr, TensorParamId,
+    BinaryOp, ComputeDef, Expr, ExprId, IndexVar, IterVarId, ReduceOp, TensorExpr, TensorParamId,
 };
 
 /// Attention's operands, and the axes it sums over.
@@ -16,10 +16,19 @@ pub(crate) struct AttentionShape {
     pub(crate) depth: IterVarId,
 }
 
-/// An operand, and every axis its load's index reads.
+/// An operand, its load's index, and every axis that reads.
 pub(crate) struct OperandRead {
     pub(crate) tensor: TensorParamId,
     pub(crate) axes: Vec<IterVarId>,
+    index: Vec<ExprId>,
+}
+
+impl OperandRead {
+    /// Whether adjacent points of `axis` read adjacent elements along each
+    /// dimension of the operand that they move along.
+    pub(crate) fn is_adjacent_along(&self, compute: &ComputeDef, axis: IterVarId) -> bool {
+        self.index.iter().all(|&part| is_offset_by(compute, part, axis))
+    }
 }
 
 /// `compute` as attention: a softmax sum whose logit sums the product of a
@@ -46,7 +55,16 @@ fn operand_read(compute: &ComputeDef, expr: &TensorExpr) -> Option<OperandRead> 
         other => other,
     };
     let TensorExpr::Load { tensor, index, padding: None } = read else { return None };
-    Some(OperandRead { tensor: *tensor, axes: axes_of(compute, index) })
+    Some(OperandRead { tensor: *tensor, axes: axes_of(compute, index), index: index.clone() })
+}
+
+/// Whether `expr` reads `axis` only as itself, added to what else it reads.
+fn is_offset_by(compute: &ComputeDef, expr: ExprId, axis: IterVarId) -> bool {
+    match compute.exprs().get(expr) {
+        Expr::Var(_) => true,
+        Expr::Add(a, b) => is_offset_by(compute, a, axis) && is_offset_by(compute, b, axis),
+        _ => !axes_of(compute, &[expr]).contains(&axis),
+    }
 }
 
 /// Every axis `index` reads, in any of its expressions.
