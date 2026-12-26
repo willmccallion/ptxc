@@ -11,8 +11,7 @@ use std::ops::Range;
 /// `Reshape` as a copy: a reshape that splits axes reads each input axis
 /// at its output axes' row-major position, an affine index a stage it is
 /// inlined into can tile, and any other through the flat position. A
-/// row-major reshape moves nothing, so the memory plan can make it an
-/// alias (a `View` group); until it does, it is a stage like any other.
+/// row-major reshape alone in its group is a view and never gets here.
 pub(in crate::ops) fn reshape(
     cx: &NodeContext<'_>,
     target: &Shape,

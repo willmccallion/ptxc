@@ -182,9 +182,9 @@ Groups are numbered so each comes after the groups computing its inputs. A
 group's outputs are only the values read outside it. In M2,
 `Partitioned::one_node_per_group` is the only partitioner.
 
-`View` groups (reshape, or squeeze on contiguous data) produce no kernel:
-they become buffer aliases in the memory plan. Until the memory plan aliases
-them, lowering gives a reshape a copy stage like any other op.
+A group that is one reshape between row-major tensors, or one transpose that
+moves only axes of length 1, produces no kernel: its output is a view of its
+input's buffer (D131, D188).
 
 ### Graph optimisation (`ptxc-graph-opt`)
 
