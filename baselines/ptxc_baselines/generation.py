@@ -8,12 +8,14 @@ vLLM and TensorRT-LLM each run in an environment of their own, in
 
 import json
 import os
+import re
 import shutil
 import statistics
 import subprocess
 import tomllib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import gpu, paths, results, timing
@@ -30,6 +32,10 @@ ROOM = max(PROMPTS) + NEW_TOKENS + 16
 #: averages `NEW_TOKENS` tokens, so few are needed.
 REPEATS = 10
 WARMUPS = 2
+
+#: The runs `llama-bench` makes before its timed ones, and again after them:
+#: enough that `nvidia-smi` answers within them on the shortest prompt.
+SPARE_RUNS = 10
 
 #: The engines run by `worker.py`, by name, and their packages.
 WORKERS = {"vllm": "vllm", "tensorrt-llm": "tensorrt-llm"}
@@ -204,14 +210,46 @@ def gguf(model: Path) -> Path:
     return out
 
 
-def llama_bench(model: Path, *options: str) -> dict:
-    """`llama-bench`'s one result for `options`, all layers on the GPU."""
-    command = ["llama-bench", "-m", str(model), "-ngl", "99", "-fa", "1", "-r", str(REPEATS)]
-    done = subprocess.run(
-        [*command, "-o", "json", *options], capture_output=True, text=True, check=True
-    )
-    (result,) = json.loads(done.stdout)
-    return result
+@dataclass(frozen=True)
+class LlamaRuns:
+    """A `llama-bench` test's timed runs: llama.cpp's build, each run's
+    seconds, and the GPU's state before the first and after the last."""
+
+    build: str
+    seconds: list[float]
+    before: gpu.GpuState
+    after: gpu.GpuState
+
+
+def llama_bench(model: Path, *options: str) -> LlamaRuns:
+    """`REPEATS` runs of `llama-bench`'s one test for `options`, all layers
+    on the GPU. The GPU falls idle as soon as `llama-bench` exits, so its
+    state is read during spare runs, before and after those timed."""
+    timed = slice(SPARE_RUNS, SPARE_RUNS + REPEATS)
+    command = ["llama-bench", "-m", str(model), "-ngl", "99", "-fa", "1", "-o", "json"]
+    command += ["-r", str(timed.stop + SPARE_RUNS), "--progress", *options]
+    states, log = [], []
+    with subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+    ) as process:
+        for line in process.stderr:
+            log.append(line)
+            if prompt_run(line) in (1, timed.stop + 1):
+                states.append(gpu.state())
+        printed = process.stdout.read()
+    if process.returncode != 0:
+        raise RuntimeError(f"llama-bench failed:\n{''.join(log)}")
+    (test,) = json.loads(printed)
+    before, after = states
+    seconds = [ns / 1e9 for ns in test["samples_ns"][timed]]
+    return LlamaRuns(f"{test['build_number']}-{test['build_commit']}", seconds, before, after)
+
+
+def prompt_run(line: str) -> int | None:
+    """The number, from 1, of the run whose prompt `llama-bench` starts to
+    read as it prints `line`, if it does."""
+    started = re.search(r": prompt run (\d+)/", line)
+    return int(started[1]) if started else None
 
 
 def time_llama(model: Path) -> tuple[str, list[dict]]:
@@ -219,13 +257,11 @@ def time_llama(model: Path) -> tuple[str, list[dict]]:
     test and reads random tokens."""
     timed, build = [], ""
     for length in PROMPTS:
-        before = gpu.state()
         read = llama_bench(model, "-p", str(length), "-n", "0")
         both = llama_bench(model, "-p", "0", "-n", "0", "-pg", f"{length},{NEW_TOKENS}")
-        clocks = (before, gpu.state())
-        reading, writing = ([ns / 1e9 for ns in test["samples_ns"]] for test in (read, both))
-        timed += cases(length, clocks, reading, token_times(reading, writing, NEW_TOKENS))
-        build = f"{both['build_number']}-{both['build_commit']}"
+        tokens = token_times(read.seconds, both.seconds, NEW_TOKENS)
+        timed += cases(length, (read.before, both.after), read.seconds, tokens)
+        build = both.build
     return build, timed
 
 
