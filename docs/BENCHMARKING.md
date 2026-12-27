@@ -359,7 +359,10 @@ One file per suite and framework:
     the problems ptxc wins and its slowest, then the M3 exit's metric;
   - convolution: ptxc's NCHW layers against cuDNN's NCHW, its
     channels-last layers against cuDNN's channels-last, and its
-    channels-last speed-up over its NCHW, for each batch size.
+    channels-last speed-up over its NCHW, for each batch size;
+  - text generation: the time to read each prompt, and in a table of its own
+    the tokens written a second after it, against each engine, with ptxc's
+    speed against the fastest.
 - It writes every case, with its time, its throughput and each baseline's,
   to `<suite>.md` beside the results, under the GPU, driver, SM clock and
   each framework's version and commit, and the summary links to it.

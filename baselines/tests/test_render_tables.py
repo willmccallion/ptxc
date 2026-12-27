@@ -8,6 +8,7 @@ from ptxc_baselines import (
     build_tables,
     conv_tables,
     gemm_tables,
+    generation_tables,
     models_tables,
     render_tables,
     tables,
@@ -338,6 +339,73 @@ def test_the_full_models_table_gives_every_framework_s_spread_and_ptxcs_copies()
 
     assert "| resnet50 | f32 | 1 | 1.00 | 0.99 to 1.01 | 2.00 | 1.98 to 2.02 |" in full
     assert "| 5.00 | 4.95 to 5.05 | 0.10 | 0.05 |" in full
+
+
+def loaded_generation(timings):
+    """ptxc's and each engine's results for `timings`, each a type, a prompt
+    length and, for ptxc then the engines in `generation_tables.ENGINES`'
+    order, the prompt's and a token's time; `None` for an engine that did
+    not run it."""
+    files = {name: [] for name in ("ptxc", *generation_tables.ENGINES)}
+    for dtype, prompt, *frameworks in timings:
+        params = {"model": "qwen3-0.6b", "dtype": dtype, "prompt": prompt, "new": 256}
+        case_id = f"generation/qwen3-0.6b/{dtype}/p{prompt}"
+        for name, times in zip(files, frameworks, strict=True):
+            if times is not None:
+                files[name].append(case(f"{case_id}/prompt", params, times[0]))
+                files[name].append(case(f"{case_id}/token", params, times[1]))
+    docs = [document("generation", name, cases) for name, cases in files.items()]
+    return {doc["framework"]["name"]: tables.results(doc) for doc in docs}
+
+
+def test_the_generation_summary_compares_reading_and_writing_apart():
+    loaded = loaded_generation(
+        [("bf16", 2048, (80_000.0, 5000.0), (64_000.0, 8000.0), (90_000.0, 4000.0), (1e5, 1e4))]
+    )
+
+    summary = generation_tables.summary(generation_tables.rows(loaded))
+
+    reading, writing = summary.split("Writing after it:")
+    assert "| qwen3-0.6b | bf16 | 2,048 | 80.00 | 64.00 | 90.00 | 100.00 | 0.80x |" in reading
+    assert "| qwen3-0.6b | bf16 | 2,048 | 200.0 | 125.0 | 250.0 | 100.0 | 0.80x |" in writing
+
+
+def test_a_quantized_model_no_engine_ran_has_only_ptxcs_generation_times():
+    loaded = loaded_generation([("int8", 128, (10_000.0, 4000.0), None, None, None)])
+
+    summary = generation_tables.summary(generation_tables.rows(loaded))
+
+    nothing = " | ".join([tables.NONE] * 4)
+    assert f"| qwen3-0.6b | int8 | 128 | 10.00 | {nothing} |" in summary
+    assert f"| qwen3-0.6b | int8 | 128 | 250.0 | {nothing} |" in summary
+
+
+def test_the_full_generation_tables_give_each_phase_s_spread():
+    loaded = loaded_generation([("bf16", 128, (10_000.0, 5000.0), None, (20_000.0, 1e4), None)])
+
+    full = generation_tables.full(generation_tables.rows(loaded))
+
+    reading, writing = full.split("## Writing a token after it")
+    nothing = f"{tables.NONE} | {tables.NONE}"
+    ours, theirs = "10.00 | 9.90 to 10.10", "20.00 | 19.80 to 20.20"
+    assert f"| 128 | {ours} | {nothing} | {theirs} | {nothing} |" in reading
+    ours, theirs = "5.00 | 4.95 to 5.05", "10.00 | 9.90 to 10.10"
+    assert f"| 128 | {ours} | {nothing} | {theirs} | {nothing} |" in writing
+
+
+def test_a_run_that_generated_text_renders_its_tables(tmp_path):
+    params = {"model": "qwen3-0.6b", "dtype": "bf16", "prompt": 128, "new": 256}
+    token = case("generation/qwen3-0.6b/bf16/p128/token", params, 5000.0, events=["sw_power_cap"])
+    write(tmp_path, [document("generation", "ptxc", [token])])
+    readme = tmp_path / "README.md"
+    readme.write_text("<!-- bench:generation:begin -->\n<!-- bench:generation:end -->\n")
+
+    rendered = render_tables.render(tmp_path, readme)
+
+    assert rendered == ["generation"]
+    assert "| 128 | 200.0† |" in readme.read_text()
+    page = (tmp_path / "generation.md").read_text()
+    assert page.startswith("# Text generation against TensorRT-LLM, vLLM and llama.cpp\n")
 
 
 def build_document(name, cases, *, dirty=False):

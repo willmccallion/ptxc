@@ -14,7 +14,14 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
-from . import build_tables, conv_tables, gemm_tables, models_tables, tuning_tables
+from . import (
+    build_tables,
+    conv_tables,
+    gemm_tables,
+    generation_tables,
+    models_tables,
+    tuning_tables,
+)
 from .tables import RenderError, Results, capped_note, load, replace_between, write_full
 
 __all__ = ["RenderError", "render"]
@@ -33,6 +40,12 @@ SUITES: dict[str, tuple[str, Callable[[dict[str, Results]], list], Callable, Cal
         models_tables.rows,
         models_tables.summary,
         models_tables.full,
+    ),
+    "generation": (
+        "Text generation against TensorRT-LLM, vLLM and llama.cpp",
+        generation_tables.rows,
+        generation_tables.summary,
+        generation_tables.full,
     ),
 }
 
