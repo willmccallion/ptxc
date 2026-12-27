@@ -2,8 +2,7 @@
 
 Each milestone ends with a demo that can be run and exit criteria that are
 measured, not asserted. README numbers change only at milestones, from
-committed code. v0.1.0 followed M6, v0.2.0 M7 and v0.3.0 M8; v0.4.0 will
-follow M9.
+committed code. v0.1.0 followed M6, v0.2.0 M7, v0.3.0 M8 and v0.4.0 M9.
 
 The percentage targets for M3 to M6 are goals to calibrate against once M2
 gives us real measurements. They will be revised in DECISIONS.md, with the

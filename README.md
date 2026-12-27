@@ -5,8 +5,7 @@ model, optimises and fuses its graph, schedules each fused kernel for the
 GPU, emits PTX directly, and runs the result through the CUDA driver API
 with a statically planned memory arena and CUDA graphs.
 
-**Status:** M9, text generation, is done; the latest release is v0.3.0, from
-M8.
+**Status:** M9, text generation, is done, and released as v0.4.0.
 - `ptxc chat` holds a conversation with Qwen3-0.6B in the terminal. On one
   conversation at a time in bf16, ptxc reads prompts of 128 to 2048 tokens
   faster than TensorRT-LLM, vLLM and llama.cpp, and writes at 0.97x to 0.99x
