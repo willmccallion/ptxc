@@ -275,6 +275,9 @@ a model of sequences has its length in its id, as
   averages 256 tokens, so the methodology's 100 samples are not taken.
 - vLLM and TensorRT-LLM are timed around their `generate` call, llama.cpp
   by `llama-bench`. Caches of earlier prompts are off.
+- The GPU falls idle once `llama-bench` exits, so its clocks are read while
+  it runs: of 30 runs the middle ten are timed, and the clocks are read
+  during the first ten and the last.
 - **ptxc,** by `ptxc-bench generation`, answers the same requests, timed
   on the host from a prompt's ids to the last token's, each token the
   likeliest. No prompt starts as the one before it does, so its cache is

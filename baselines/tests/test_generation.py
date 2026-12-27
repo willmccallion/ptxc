@@ -1,6 +1,7 @@
 """The text-generation baselines, without a GPU or an engine."""
 
 import json
+import os
 import sys
 
 import pytest
@@ -8,6 +9,7 @@ import pytest
 from ptxc_baselines import generation, gpu
 
 IDLE = gpu.GpuState(sm_mhz=2295, mem_mhz=8751, temperature_c=45, events=[])
+LOADED = gpu.GpuState(sm_mhz=2295, mem_mhz=8751, temperature_c=55, events=[])
 
 
 def test_prompts_have_their_length_and_differ_by_seed():
@@ -108,13 +110,13 @@ def test_a_worker_that_stops_early_or_crashes_is_an_error(fake_engine):
 
 
 def test_llama_s_results_are_its_reading_and_its_whole_requests(monkeypatch):
-    monkeypatch.setattr(gpu, "state", lambda: IDLE)
+    warmer = gpu.GpuState(sm_mhz=2295, mem_mhz=8751, temperature_c=60, events=[])
 
     def bench(model, *options):
         whole = "-pg" in options
         seconds = 0.02 + (0.005 * generation.NEW_TOKENS if whole else 0)
-        samples = [seconds * 1e9] * generation.REPEATS
-        return {"samples_ns": samples, "build_number": 12977, "build_commit": "1579b02"}
+        states = (IDLE, warmer) if whole else (LOADED, IDLE)
+        return generation.LlamaRuns("12977-1579b02", [seconds] * generation.REPEATS, *states)
 
     monkeypatch.setattr(generation, "llama_bench", bench)
 
@@ -123,4 +125,54 @@ def test_llama_s_results_are_its_reading_and_its_whole_requests(monkeypatch):
     assert build == "12977-1579b02"
     assert timed[0]["median_us"] == pytest.approx(20_000)
     assert timed[1]["median_us"] == pytest.approx(5_000)
+    assert timed[0]["clocks"]["before"] == LOADED.as_json()
+    assert timed[0]["clocks"]["after"] == warmer.as_json()
     assert json.dumps(timed)
+
+
+@pytest.fixture
+def fake_llama_bench(tmp_path, monkeypatch):
+    """A `llama-bench` whose every run takes as many seconds as its number,
+    from 1, and which fails for a model called `broken`."""
+    program = tmp_path / "llama-bench"
+    program.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        "if 'broken' in sys.argv: sys.exit('failed to load model')\n"
+        "runs = int(sys.argv[sys.argv.index('-r') + 1])\n"
+        "print('llama-bench: benchmark 1/1: warmup prompt run', file=sys.stderr)\n"
+        "for run in range(1, runs + 1):\n"
+        "    for kind in ('prompt', 'generation'):\n"
+        "        print(f'llama-bench: benchmark 1/1: {kind} run {run}/{runs}', file=sys.stderr)\n"
+        "samples = [run * 10**9 for run in range(1, runs + 1)]\n"
+        "print(json.dumps([{'samples_ns': samples, 'build_number': 7, 'build_commit': 'abc'}]))\n"
+    )
+    program.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+
+
+def test_llama_bench_s_clocks_are_read_as_it_runs_and_its_middle_runs_kept(
+    fake_llama_bench, monkeypatch
+):
+    states = iter([LOADED, IDLE])
+    monkeypatch.setattr(gpu, "state", lambda: next(states))
+
+    runs = generation.llama_bench("model.gguf", "-p", "128")
+
+    first = generation.SPARE_RUNS + 1
+    assert runs.seconds == list(range(first, first + generation.REPEATS))
+    assert (runs.build, runs.before, runs.after) == ("7-abc", LOADED, IDLE)
+    assert next(states, None) is None
+
+
+def test_a_llama_bench_that_fails_is_an_error_with_what_it_printed(fake_llama_bench):
+    with pytest.raises(RuntimeError, match="failed to load model"):
+        generation.llama_bench("broken")
+
+
+def test_only_a_line_that_starts_a_prompt_names_its_run():
+    line = "llama-bench: benchmark 1/2: {} run 21/30\n"
+
+    assert generation.prompt_run(line.format("prompt")) == 21
+    assert generation.prompt_run(line.format("generation")) is None
+    assert generation.prompt_run("llama-bench: benchmark 1/2: warmup prompt run\n") is None
