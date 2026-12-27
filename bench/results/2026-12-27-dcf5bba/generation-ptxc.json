@@ -1,0 +1,1000 @@
+{
+  "schema": 1,
+  "suite": "generation",
+  "framework": {
+    "name": "ptxc",
+    "version": "0.3.0",
+    "commit": "dcf5bba3416e",
+    "dirty": false
+  },
+  "environment": {
+    "gpu": "NVIDIA GeForce RTX 4060 Ti",
+    "driver": "620.85.02"
+  },
+  "cases": [
+    {
+      "id": "generation/qwen3-0.6b/bf16/p128/prompt",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16",
+        "prompt": 128,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 45,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 46,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        7046.862,
+        6996.0689999999995,
+        6989.618,
+        6989.553,
+        6977.546,
+        6980.821,
+        6987.648,
+        6991.06,
+        6984.484,
+        6982.088
+      ],
+      "median_us": 6988.6005000000005,
+      "p10_us": 6980.4935,
+      "p90_us": 7001.1483
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16/p128/token",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16",
+        "prompt": 128,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 45,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 46,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        5308.426978515625,
+        5308.8588066406255,
+        5309.054787109376,
+        5311.902025390625,
+        5310.843162109375,
+        5308.188103515625,
+        5309.359283203125,
+        5311.805779296876,
+        5311.314986328125,
+        5314.629517578125
+      ],
+      "median_us": 5310.101222656251,
+      "p10_us": 5308.403091015625,
+      "p90_us": 5312.174774609375
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16/p512/prompt",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16",
+        "prompt": 512,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 47,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 47,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        18216.768,
+        18098.699,
+        18092.701999999997,
+        18111.899,
+        18113.311,
+        18125.953999999998,
+        18130.721999999998,
+        18091.495,
+        18095.233,
+        18125.395
+      ],
+      "median_us": 18112.605000000003,
+      "p10_us": 18092.581299999998,
+      "p90_us": 18139.326599999997
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16/p512/token",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16",
+        "prompt": 512,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 47,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 47,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        5493.2283671875,
+        5493.0912421875,
+        5496.8950117187505,
+        5494.219796875,
+        5493.277187500001,
+        5493.3906640625,
+        5497.725167968751,
+        5494.2855625,
+        5493.1254765625,
+        5496.42106640625
+      ],
+      "median_us": 5493.80523046875,
+      "p10_us": 5493.122053125,
+      "p90_us": 5496.978027343751
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16/p2048/prompt",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16",
+        "prompt": 2048,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 48,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 49,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        75935.703,
+        75805.19600000001,
+        75888.407,
+        75904.363,
+        75983.161,
+        75992.545,
+        75954.861,
+        76014.51,
+        76058.292,
+        76004.11499999999
+      ],
+      "median_us": 75969.011,
+      "p10_us": 75880.0859,
+      "p90_us": 76018.8882
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16/p2048/token",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16",
+        "prompt": 2048,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 48,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 49,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        6235.784039062501,
+        6241.28744140625,
+        6235.3448515625005,
+        6235.1961640625,
+        6234.385726562501,
+        6235.20404296875,
+        6235.50305078125,
+        6235.407453125001,
+        6230.1314726562505,
+        6229.83328125
+      ],
+      "median_us": 6235.274447265625,
+      "p10_us": 6230.101653515626,
+      "p90_us": 6236.334379296875
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16-int8/p128/prompt",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16-int8",
+        "prompt": 128,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 46,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 47,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        7378.352000000001,
+        7322.157999999999,
+        7333.2429999999995,
+        7337.070000000001,
+        7334.62,
+        7329.563,
+        7325.3679999999995,
+        7324.289000000001,
+        7336.148,
+        7329.371
+      ],
+      "median_us": 7331.403,
+      "p10_us": 7324.075900000001,
+      "p90_us": 7341.198200000001
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16-int8/p128/token",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16-int8",
+        "prompt": 128,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 46,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 47,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        3174.8626093749995,
+        3174.2978789062495,
+        3173.6234921875,
+        3173.42356640625,
+        3173.16867578125,
+        3174.3569648437497,
+        3173.26494140625,
+        3173.78485546875,
+        3173.71342578125,
+        3173.6120507812498
+      ],
+      "median_us": 3173.668458984375,
+      "p10_us": 3173.25531484375,
+      "p90_us": 3174.4075292968746
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16-int8/p512/prompt",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16-int8",
+        "prompt": 512,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 47,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 48,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        19304.004,
+        19267.453,
+        19263.85,
+        19264.664,
+        19277.967,
+        19250.234,
+        19253.081,
+        19247.707,
+        19259.142,
+        19260.771
+      ],
+      "median_us": 19262.3105,
+      "p10_us": 19249.9813,
+      "p90_us": 19280.5707
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16-int8/p512/token",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16-int8",
+        "prompt": 512,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 47,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 48,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        3356.3464199218747,
+        3355.416763671875,
+        3356.386806640625,
+        3355.076509765625,
+        3355.565673828125,
+        3355.599037109375,
+        3355.619138671875,
+        3355.6288378906247,
+        3355.091896484375,
+        3361.4048847656245
+      ],
+      "median_us": 3355.6090878906252,
+      "p10_us": 3355.0903578125,
+      "p90_us": 3356.888614453125
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16-int8/p2048/prompt",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16-int8",
+        "prompt": 2048,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 48,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 49,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        80542.148,
+        80400.28600000001,
+        80338.513,
+        80426.72300000001,
+        80379.775,
+        80419.71,
+        80400.01400000001,
+        80332.39,
+        80273.003,
+        80278.94600000001
+      ],
+      "median_us": 80389.8945,
+      "p10_us": 80278.35170000001,
+      "p90_us": 80438.26550000001
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16-int8/p2048/token",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16-int8",
+        "prompt": 2048,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 48,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 49,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        4089.564869140625,
+        4088.608482421875,
+        4088.572392578126,
+        4088.225498046875,
+        4088.023658203125,
+        4087.6749511718754,
+        4088.680748046875,
+        4088.218888671876,
+        4088.493830078125,
+        4087.7519277343754
+      ],
+      "median_us": 4088.3596640625,
+      "p10_us": 4087.7442300781254,
+      "p90_us": 4088.76916015625
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16-int4/p128/prompt",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16-int4",
+        "prompt": 128,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 46,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 47,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        7552.911,
+        7300.616999999999,
+        7285.704,
+        7303.934,
+        7250.572999999999,
+        7232.3769999999995,
+        7213.429,
+        7220.917,
+        7227.455,
+        7213.753
+      ],
+      "median_us": 7241.474999999999,
+      "p10_us": 7213.7206,
+      "p90_us": 7328.831700000001
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16-int4/p128/token",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16-int4",
+        "prompt": 128,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 46,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 47,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        2522.5604492187504,
+        2523.26754296875,
+        2523.37683203125,
+        2521.5011328125,
+        2521.552125,
+        2522.0345625000004,
+        2521.668609375,
+        2521.30484765625,
+        2521.541609375,
+        2521.48890234375
+      ],
+      "median_us": 2521.6103671875,
+      "p10_us": 2521.4704968749998,
+      "p90_us": 2523.2784718750004
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16-int4/p512/prompt",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16-int4",
+        "prompt": 512,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 48,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 46,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        20746.26,
+        20711.801,
+        20714.174,
+        20688.591999999997,
+        20729.231,
+        20737.929,
+        20728.461,
+        20710.326,
+        20700.286,
+        20728.373
+      ],
+      "median_us": 20721.2735,
+      "p10_us": 20699.1166,
+      "p90_us": 20738.7621
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16-int4/p512/token",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16-int4",
+        "prompt": 512,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 48,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 46,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        2704.397369140625,
+        2704.151169921875,
+        2703.903232421875,
+        2704.941759765625,
+        2704.4839824218748,
+        2703.4809003906253,
+        2703.663994140625,
+        2704.4030058593753,
+        2703.9384863281252,
+        2703.448833984375
+      ],
+      "median_us": 2704.044828125,
+      "p10_us": 2703.47769375,
+      "p90_us": 2704.5297601562497
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16-int4/p2048/prompt",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16-int4",
+        "prompt": 2048,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 49,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 50,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        85238.367,
+        85200.151,
+        85263.424,
+        85192.906,
+        85212.391,
+        85216.483,
+        85298.079,
+        85293.50099999999,
+        85246.60100000001,
+        85152.836
+      ],
+      "median_us": 85227.42499999999,
+      "p10_us": 85188.899,
+      "p90_us": 85293.9588
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16-int4/p2048/token",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16-int4",
+        "prompt": 2048,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 49,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 50,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        3437.4824179687503,
+        3438.016046875,
+        3437.2898671875,
+        3438.3581132812496,
+        3437.2074062500005,
+        3437.847640625,
+        3437.3714023437497,
+        3437.99051171875,
+        3437.6488515624997,
+        3437.6860234375
+      ],
+      "median_us": 3437.6674375,
+      "p10_us": 3437.28162109375,
+      "p90_us": 3438.050253515625
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16-smooth-int8/p128/prompt",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16-smooth-int8",
+        "prompt": 128,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 45,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 45,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        5444.989,
+        5408.996,
+        5401.795,
+        5397.3,
+        5401.58,
+        5400.373,
+        5403.818,
+        5403.432,
+        5404.438999999999,
+        5399.329
+      ],
+      "median_us": 5402.6134999999995,
+      "p10_us": 5399.1260999999995,
+      "p90_us": 5412.5953
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16-smooth-int8/p128/token",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16-smooth-int8",
+        "prompt": 128,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 45,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 45,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        3241.974423828125,
+        3242.1801582031253,
+        3242.779755859375,
+        3242.098189453125,
+        3241.486205078125,
+        3241.4792167968753,
+        3242.104275390625,
+        3242.685123046875,
+        3244.194345703125,
+        3244.056845703125
+      ],
+      "median_us": 3242.142216796875,
+      "p10_us": 3241.48550625,
+      "p90_us": 3244.070595703125
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16-smooth-int8/p512/prompt",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16-smooth-int8",
+        "prompt": 512,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 46,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 47,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        13289.05,
+        13238.133,
+        13278.359999999999,
+        13287.605,
+        13260.786,
+        13241.538,
+        13260.826,
+        13275.676,
+        13236.508,
+        13273.279
+      ],
+      "median_us": 13267.0525,
+      "p10_us": 13237.9705,
+      "p90_us": 13287.7495
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16-smooth-int8/p512/token",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16-smooth-int8",
+        "prompt": 512,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 46,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 47,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        3427.112087890625,
+        3427.489185546875,
+        3427.450361328125,
+        3426.738197265625,
+        3437.568177734375,
+        3433.958435546875,
+        3427.0430175781253,
+        3426.527849609375,
+        3426.646537109375,
+        3427.019107421875
+      ],
+      "median_us": 3427.077552734375,
+      "p10_us": 3426.634668359375,
+      "p90_us": 3434.319409765625
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16-smooth-int8/p2048/prompt",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16-smooth-int8",
+        "prompt": 2048,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 48,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 49,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        56429.999,
+        56395.328,
+        56483.033,
+        56375.293,
+        56299.387,
+        56361.688,
+        56440.797,
+        56286.995,
+        56375.313,
+        56285.554000000004
+      ],
+      "median_us": 56375.303,
+      "p10_us": 56286.850900000005,
+      "p90_us": 56445.020599999996
+    },
+    {
+      "id": "generation/qwen3-0.6b/bf16-smooth-int8/p2048/token",
+      "params": {
+        "model": "qwen3-0.6b",
+        "dtype": "bf16-smooth-int8",
+        "prompt": 2048,
+        "new": 256
+      },
+      "verified": true,
+      "clocks": {
+        "before": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 48,
+          "events": []
+        },
+        "after": {
+          "sm_mhz": 2295,
+          "mem_mhz": 8751,
+          "temperature_c": 49,
+          "events": []
+        },
+        "held": true
+      },
+      "iterations_per_sample": 1,
+      "samples_us": [
+        4161.28894921875,
+        4160.474999999999,
+        4161.279136718749,
+        4160.4753125,
+        4160.317550781249,
+        4162.08311328125,
+        4164.0203046875,
+        4160.7769140625,
+        4160.685328125,
+        4160.918664062499
+      ],
+      "median_us": 4160.8477890625,
+      "p10_us": 4160.459255078124,
+      "p90_us": 4162.276832421875
+    }
+  ]
+}

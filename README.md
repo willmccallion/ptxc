@@ -5,8 +5,14 @@ model, optimises and fuses its graph, schedules each fused kernel for the
 GPU, emits PTX directly, and runs the result through the CUDA driver API
 with a statically planned memory arena and CUDA graphs.
 
-**Status:** M8, calibration, is done (D157) and released as v0.3.0; M9,
-text generation, is next.
+**Status:** M9, text generation, is done; the latest release is v0.3.0, from
+M8.
+- `ptxc chat` holds a conversation with Qwen3-0.6B in the terminal. On one
+  conversation at a time in bf16, ptxc reads prompts of 128 to 2048 tokens
+  faster than TensorRT-LLM, vLLM and llama.cpp, and writes at 0.97x to 0.99x
+  the speed of the fastest of them, which meets M9's exit bars (D158). Its
+  perplexity on WikiText-2 is within 0.1% of PyTorch's, and its likeliest
+  tokens are PyTorch's but for near-ties (D186).
 - `ptxc quantize` turns a float ONNX model into an int8 one any ONNX runtime
   reads. Averaged over five calibration sets, its default method keeps
   BERT-base at 91.31% on SST-2, against 90.05% for ONNX Runtime's best
@@ -49,6 +55,7 @@ See [the roadmap](docs/ROADMAP.md).
   - Matrix multiply against cuBLAS.
   - Whole models against PyTorch eager, torch.compile, the ONNX Runtime CUDA
     execution provider and TensorRT, in f16, int8 and FP8.
+  - Text generation against TensorRT-LLM, vLLM and llama.cpp.
   - Tuning time against TVM/Ansor, and build time against TensorRT.
   - Published with the methodology in
     [docs/BENCHMARKING.md](docs/BENCHMARKING.md), including the cases where
@@ -60,11 +67,11 @@ See [the roadmap](docs/ROADMAP.md).
 
 ## Results
 
-M5's GEMM, convolution and tuning sweeps, M7's whole-model and build
-series of ptxc, and M6's of the baselines, whose driver and libraries are
-unchanged since, on an RTX 4060 Ti with its SM locked at 2295 MHz, timed as
-[docs/BENCHMARKING.md](docs/BENCHMARKING.md) describes and rendered from
-the committed results by `ptxc-baselines render`. Percentages are of the
+M5's GEMM, convolution and tuning sweeps, M7's whole-model and build series
+of ptxc beside M6's of the baselines, on the same driver and libraries, and
+M9's text generation, all on an RTX 4060 Ti with its SM locked at 2295 MHz,
+timed as [docs/BENCHMARKING.md](docs/BENCHMARKING.md) describes and rendered
+from the committed results by `ptxc-baselines render`. Percentages are of the
 baseline's throughput, as a geometric mean over the problems.
 
 ### GEMM against cuBLAS
@@ -176,6 +183,62 @@ is ptxc's speed against the fastest baseline for the case.
 
 Every case: [bench/results/2026-12-22-3140795/models.md](bench/results/2026-12-22-3140795/models.md).
 <!-- bench:models:end -->
+
+### Text generation against TensorRT-LLM, vLLM and llama.cpp
+
+Qwen3-0.6B, one conversation at a time: the time to read a prompt, and apart
+from it the rate of the 256 tokens written after it (D158). Every framework
+runs it in bf16; the other types are files `ptxc quantize` made, which the
+engines are not timed on. "vs fastest" is ptxc's speed against the
+fastest engine.
+
+<!-- bench:generation:begin -->
+Reading the prompt:
+
+| Model | Type | Prompt tokens | ptxc ms | TensorRT-LLM ms | vLLM ms | llama.cpp ms | vs fastest |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| qwen3-0.6b | bf16 | 128 | 6.99 | 8.85 | 7.95 | 7.99 | 1.14x |
+| qwen3-0.6b | bf16 | 512 | 18.11 | 18.60 | 18.85 | 23.00 | 1.03x |
+| qwen3-0.6b | bf16 | 2,048 | 75.97 | 77.96 | 78.08 | 97.90 | 1.03x |
+| qwen3-0.6b | bf16-int8 | 128 | 7.33 | – | – | – | – |
+| qwen3-0.6b | bf16-int8 | 512 | 19.26 | – | – | – | – |
+| qwen3-0.6b | bf16-int8 | 2,048 | 80.39 | – | – | – | – |
+| qwen3-0.6b | bf16-int4 | 128 | 7.24 | – | – | – | – |
+| qwen3-0.6b | bf16-int4 | 512 | 20.72 | – | – | – | – |
+| qwen3-0.6b | bf16-int4 | 2,048 | 85.23 | – | – | – | – |
+| qwen3-0.6b | bf16-smooth-int8 | 128 | 5.40 | – | – | – | – |
+| qwen3-0.6b | bf16-smooth-int8 | 512 | 13.27 | – | – | – | – |
+| qwen3-0.6b | bf16-smooth-int8 | 2,048 | 56.38 | – | – | – | – |
+
+Writing after it:
+
+| Model | Type | Prompt tokens | ptxc tokens/s | TensorRT-LLM tokens/s | vLLM tokens/s | llama.cpp tokens/s | vs fastest |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| qwen3-0.6b | bf16 | 128 | 188.3 | 187.7 | 189.8 | 189.7 | 0.99x |
+| qwen3-0.6b | bf16 | 512 | 182.0 | 184.7 | 182.5 | 184.6 | 0.99x |
+| qwen3-0.6b | bf16 | 2,048 | 160.4 | 164.8 | 162.1 | 164.7 | 0.97x |
+| qwen3-0.6b | bf16-int8 | 128 | 315.1 | – | – | – | – |
+| qwen3-0.6b | bf16-int8 | 512 | 298.0 | – | – | – | – |
+| qwen3-0.6b | bf16-int8 | 2,048 | 244.6 | – | – | – | – |
+| qwen3-0.6b | bf16-int4 | 128 | 396.6 | – | – | – | – |
+| qwen3-0.6b | bf16-int4 | 512 | 369.8 | – | – | – | – |
+| qwen3-0.6b | bf16-int4 | 2,048 | 290.9 | – | – | – | – |
+| qwen3-0.6b | bf16-smooth-int8 | 128 | 308.4 | – | – | – | – |
+| qwen3-0.6b | bf16-smooth-int8 | 512 | 291.8 | – | – | – | – |
+| qwen3-0.6b | bf16-smooth-int8 | 2,048 | 240.3 | – | – | – | – |
+
+Every case: [bench/results/2026-12-27-dcf5bba/generation.md](bench/results/2026-12-27-dcf5bba/generation.md).
+<!-- bench:generation:end -->
+
+What quantizing costs, as perplexity on WikiText-2's test split, where lower
+is better, against PyTorch's 23.8833 in bf16 (D173):
+
+| Type | Quantized by `ptxc quantize` | Perplexity | Against PyTorch |
+| --- | --- | ---: | ---: |
+| bf16 | nothing | 23.8636 | -0.08% |
+| bf16-smooth-int8 | int8 weights, and most of what they multiply | 23.8756 | -0.03% |
+| bf16-int8 | int8 weights | 24.0137 | +0.55% |
+| bf16-int4 | int4 matrices, int8 embeddings | 24.7445 | +3.61% |
 
 ### Tuning against TVM's MetaSchedule
 
