@@ -6,8 +6,8 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from .models_tables import label, milliseconds, times
-from .tables import NONE, RenderError, Results, Timing, speed, table
+from .models_tables import label
+from .tables import NONE, RenderError, Results, Timing, milliseconds, speed, table, times
 
 #: The frameworks the models suite records tuned runs as.
 PTXC, PTXC_TUNED, TVM = "ptxc", "ptxc-tuned", "tvm-metaschedule"

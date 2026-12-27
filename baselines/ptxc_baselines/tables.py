@@ -3,6 +3,7 @@ checked for publishing, joined on case id, and written as Markdown."""
 
 import json
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -158,9 +159,40 @@ def mark(timing: Timing) -> str:
     return CAPPED if timing.capped else ""
 
 
+def milliseconds(timing: Timing | None) -> str:
+    """`timing`'s median in milliseconds, marked if the GPU capped it."""
+    return NONE if timing is None else f"{timing.median_us / 1000:,.2f}{mark(timing)}"
+
+
+def spread(timing: Timing | None) -> str:
+    """`timing`'s 10th and 90th percentiles in milliseconds."""
+    if timing is None:
+        return NONE
+    return f"{timing.p10_us / 1000:,.2f} to {timing.p90_us / 1000:,.2f}"
+
+
 def speed(ours: Timing, theirs: Timing | None) -> float | None:
     """How fast `ours` runs against `theirs`, 1 for the same time."""
     return None if theirs is None else theirs.median_us / ours.median_us
+
+
+def times(ratio: float | None) -> str:
+    """How many times as fast, such as `1.25x`."""
+    return NONE if ratio is None else f"{ratio:.2f}x"
+
+
+def timings_of(
+    loaded: dict[str, Results], case: str, names: Iterable[str]
+) -> dict[str, Timing | None]:
+    """The timing of `case` by each framework of `names`, `None` for one
+    that did not run it."""
+    return {name: loaded[name].timings.get(case) if name in loaded else None for name in names}
+
+
+def fastest(timings: Iterable[Timing | None]) -> Timing | None:
+    """The shortest of `timings`, if there is any."""
+    timed = [timing for timing in timings if timing is not None]
+    return min(timed, key=lambda timing: timing.median_us, default=None)
 
 
 def table(header: list[str], rows: list[list[str]]) -> str:

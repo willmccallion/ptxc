@@ -7,8 +7,8 @@ import statistics
 from dataclasses import dataclass
 from pathlib import Path
 
-from .models_tables import label, times
-from .tables import NONE, RenderError, table
+from .models_tables import label
+from .tables import NONE, RenderError, table, times
 
 #: The files `ptxc-bench build` and `ptxc-baselines bench-build` write, and
 #: the schema both follow.
